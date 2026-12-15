@@ -46,12 +46,11 @@ static const char *hw_region(uint32_t a)
     return NULL;
 }
 
-static void on_segv(int sig, siginfo_t *si, void *ucv)
+static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
 {
-    ucontext_t *uc = ucv;
-    uintptr_t fa = (uintptr_t)si->si_addr, base = (uintptr_t)g_mem;
+    uintptr_t base = (uintptr_t)g_mem;
     cpu_t *c = &g_cpu;
-    uint32_t jpc = jit_guest_pc((uintptr_t)uc->uc_mcontext.gregs[REG_RIP]);
+    uint32_t jpc = jit_guest_pc(rip);
     dos_flush_all();
     fflush(stdout);
     if (fa >= base && fa < base + ((uintptr_t)1 << 32) + 65536) {
@@ -67,12 +66,22 @@ static void on_segv(int sig, siginfo_t *si, void *ucv)
                     ga & 0xFFFFFF, hw);
         cpu_dump(c);
     } else {
-        fprintf(stderr, "\n*** ami68x internal error: signal %d at host address %p\n", sig, si->si_addr);
+        fprintf(stderr, "\n*** ami68x internal error: signal %d at host address %p (host pc %p)\n", sig, (void *)fa, (void *)rip);
         if (c->cur) cpu_dump(c);
     }
     audio_shutdown();          /* close a WAV capture properly */
     _exit(20);
 }
+
+#ifdef _WIN32
+static void on_win_fault(uintptr_t addr, uintptr_t pc) { on_fault(SIGSEGV, addr, pc); }
+#else
+static void on_segv(int sig, siginfo_t *si, void *ucv)
+{
+    ucontext_t *uc = ucv;
+    on_fault(sig, (uintptr_t)si->si_addr, (uintptr_t)uc->uc_mcontext.gregs[REG_RIP]);
+}
+#endif
 
 static void usage(void)
 {
@@ -134,6 +143,9 @@ static void mkdirs(const char *p)
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    win_init();
+#endif
     uint32_t fast_mb = 64, stack_kb = 256;
     const char *extra_assigns[32], *mounts[16];
     int nextra = 0, nmount = 0, wb = 0, defer_assign[32] = { 0 };
@@ -174,11 +186,15 @@ int main(int argc, char **argv)
     }
     if (on_device && wb) { fprintf(stderr, "ami68x: -w: the program must be a host file\n"); return 20; }
 
+#ifdef _WIN32
+    win_fault_handler(on_win_fault);
+#else
     struct sigaction sa = { 0 };
     sa.sa_sigaction = on_segv;
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
+#endif
 
     mem_init(fast_mb);
     translate_init();
@@ -207,6 +223,9 @@ int main(int argc, char **argv)
         char *eq = strchr(extra_assigns[k], '=');
         if (!eq) usage();
         *eq = 0;
+#ifdef _WIN32
+        for (char *q = eq + 1; *q; q++) if (*q == '\\') *q = '/';   /* C:\Amiga\libs -> C:/Amiga/libs */
+#endif
         struct stat ast;
         if (strchr(eq + 1, ':') && stat(eq + 1, &ast) != 0) defer_assign[k] = 1;   /* DEV:path */
         else dos_add_assign(extra_assigns[k], eq + 1);

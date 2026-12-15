@@ -4,7 +4,7 @@
 # Needs, extracted under tests/aminet/: vbcc_bin_amigaos68k, vbcc_target_m68k-amiga
 # and NDK3.2 (all from Aminet).
 cd "$(dirname "$0")/.."
-A=$PWD/ami68x
+A=${AMI68X:-$PWD/ami68x}
 V=$PWD/tests/aminet/vbcc_bin_amigaos68k/vbcc_bin_amigaos68k
 T=$PWD/tests/aminet/vbcc_target_m68k-amiga/vbcc_target_m68k-amigaos/targets/m68k-amigaos
 N=$PWD/tests/aminet/NDK3.2/Include_H

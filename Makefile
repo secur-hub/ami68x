@@ -7,33 +7,60 @@ SRC = src/main.c src/cpu.c src/translate.c src/jit_x64.c src/mem.c src/util.c \
       src/os.c src/os_exec.c src/os_task.c src/os_icon.c src/os_dos.c src/os_misc.c src/hunk.c src/lvo_tables.c \
       src/gfx.c src/intuition.c src/font8x8.c src/audio.c src/iffparse.c src/dtformats.c
 
+BUILD = build
+EXE   = ami68x
+
+ifeq ($(WIN),1)
+# Windows build with mingw-w64 (make windows SDL2_WIN=.../SDL2-2.x/x86_64-w64-mingw32):
+# one ami68x.exe, SDL2 linked in, POSIX calls mapped by src/win/compat.h
+CC      = x86_64-w64-mingw32-gcc
+BUILD   = build-win
+EXE     = ami68x.exe
+SRC    += src/win32.c src/display_sdl.c
+CFLAGS += -include src/win/compat.h -Isrc/win -DHAVE_SDL -DSDL_MAIN_HANDLED -I$(SDL2_WIN)/include -I$(SDL2_WIN)/include/SDL2
+ifneq ($(PNG_WIN),)
+# PNG pictures for the datatypes: zlib and libpng built for mingw, installed in PNG_WIN
+CFLAGS += -DHAVE_PNG -I$(PNG_WIN)/include
+PNG_LIBS_WIN = -L$(PNG_WIN)/lib -lpng16 -lz
+endif
+LDLIBS  = -static -L$(SDL2_WIN)/lib -lSDL2 $(PNG_LIBS_WIN) -lm -lpthread -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 \
+          -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -ldinput8
+else
 # Windows (intuition/graphics) need SDL2; without it ami68x still runs CLI programs.
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
-ifneq ($(SDL_LIBS),)
+endif
+ifeq ($(WIN),1)
+else ifneq ($(SDL_LIBS),)
 SRC    += src/display_sdl.c
 CFLAGS += $(SDL_CFLAGS) -DHAVE_SDL
 LDLIBS += $(SDL_LIBS)
 else
 SRC    += src/display_none.c
 endif
-PNG_LIBS := $(shell pkg-config --libs libpng 2>/dev/null)
+PNG_LIBS := $(if $(filter 1,$(WIN)),,$(shell pkg-config --libs libpng 2>/dev/null))
 ifneq ($(PNG_LIBS),)
 CFLAGS += -DHAVE_PNG $(shell pkg-config --cflags libpng)
 LDLIBS += $(PNG_LIBS)
 endif
-OBJ = $(SRC:src/%.c=build/%.o)
+OBJ = $(SRC:src/%.c=$(BUILD)/%.o)
 
-all: ami68x
+all: $(EXE)
 
-ami68x: $(OBJ)
+$(EXE): $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
-build/%.o: src/%.c | build
+$(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-build:
-	mkdir -p build
+$(BUILD):
+	mkdir -p $(BUILD)
+
+# ami68x.exe for Windows: needs gcc-mingw-w64-x86-64 and SDL2's mingw package
+# (SDL2-devel-2.x-mingw.tar.gz from github.com/libsdl-org/SDL/releases); PNG_WIN,
+# optional, is a prefix with zlib and libpng built for mingw
+windows:
+	$(MAKE) WIN=1 SDL2_WIN=$(SDL2_WIN) PNG_WIN=$(PNG_WIN)
 
 CORE = src/cpu.c src/mem.c src/translate.c src/jit_x64.c src/util.c
 
@@ -63,8 +90,8 @@ lvo:
 	python3 tools/gen_lvo.py > src/lvo_tables.c
 
 clean:
-	rm -rf build ami68x tests/cputest tests/jittest
+	rm -rf build build-win ami68x ami68x.exe tests/cputest tests/jittest
 
 -include $(OBJ:.o=.d)
 
-.PHONY: all clean lvo check difftest test-programs
+.PHONY: all clean lvo check difftest test-programs windows

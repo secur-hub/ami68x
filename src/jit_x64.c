@@ -543,8 +543,13 @@ static void fallback(const insn_t *in)
     st_imm(4, O_PC, in->next);
     e8(0x48); e8(0xB8); e64((uint64_t)(uintptr_t)in);             /* mov rax, in */
     op_m(8, "\x89", 1, RAX, MT_RBX, O_CUR);                         /* mov [rbx+cur], rax */
+#ifdef _WIN32
+    e8(0x48); e8(0x89); e8(0xC2);                                   /* mov rdx, rax (Win64: rcx, rdx) */
+    e8(0x48); e8(0x89); e8(0xD9);                                   /* mov rcx, rbx */
+#else
     e8(0x48); e8(0x89); e8(0xC6);                                   /* mov rsi, rax */
     e8(0x48); e8(0x89); e8(0xDF);                                   /* mov rdi, rbx */
+#endif
     call_abs((void *)in->fn);
     if (in->flow) {
         ld(1, 0, RAX, MT_RBX, O_EXIT);
@@ -1109,7 +1114,12 @@ void *jit_compile(block_t *b)
     uint8_t *entry = ep;
     e8(0x53); e8(0x41); e8(0x54); e8(0x41); e8(0x55);               /* push rbx, r12, r13 */
     e8(0x41); e8(0x56); e8(0x41); e8(0x57);                         /* push r14, r15 */
+#ifdef _WIN32
+    e8(0x48); e8(0x83); e8(0xEC); e8(0x20);                         /* sub rsp, 32: Win64 shadow space */
+    e8(0x48); e8(0x89); e8(0xCB);                                   /* mov rbx, rcx */
+#else
     e8(0x48); e8(0x89); e8(0xFB);                                   /* mov rbx, rdi */
+#endif
     e8(0x49); e8(0xBC); e64((uint64_t)(uintptr_t)g_mem);            /* mov r12, g_mem */
     e8(0x49); e8(0xBD); e64((uint64_t)(uintptr_t)g_codepage);       /* mov r13, g_codepage */
     uint8_t *body = ep, *body_reg = ep;
@@ -1151,8 +1161,12 @@ void *jit_compile(block_t *b)
         patch32(stubs[i].jcc_at, ep);
         cache_sync(1);                                               /* leaving: the cpu_t must be current */
         if (stubs[i].resume != PC_ALREADY_SET) st_imm(4, O_PC, stubs[i].resume);
+#ifdef _WIN32
+        e8(0xBA); e32(stubs[i].len);                                /* mov edx, len (address already in ecx) */
+#else
         e8(0x89); e8(0xCF);                                         /* mov edi, ecx */
         e8(0xBE); e32(stubs[i].len);                                /* mov esi, len */
+#endif
         call_abs((void *)smc_write);
         exit_generic();
     }
@@ -1312,6 +1326,9 @@ void jit_init(void)
     jend = jbuf + JIT_SIZE;
     ep = jbuf;
     exit_code = ep;
+#ifdef _WIN32
+    e8(0x48); e8(0x83); e8(0xC4); e8(0x20);                         /* add rsp, 32 */
+#endif
     e8(0x41); e8(0x5F); e8(0x41); e8(0x5E);                         /* pop r15, pop r14 */
     e8(0x41); e8(0x5D); e8(0x41); e8(0x5C); e8(0x5B); e8(0xC3);     /* pop r13, pop r12, pop rbx, ret */
     jptr = exit_code + 16;

@@ -221,12 +221,12 @@ static void pen_map(dto_t *d, gscreen_t *s, uint8_t *map)
     for (int i = 0; i < 256; i++) {
         uint32_t c = d->pic.pal[i];
         int best = 0;
-        long bd = 1L << 30;
+        int64_t bd = (int64_t)1 << 30;
         for (int k = 0; s && k < np; k++) {
-            long dr = (long)((s->pal[k] >> 16) & 255) - ((c >> 16) & 255);
-            long dg = (long)((s->pal[k] >> 8) & 255) - ((c >> 8) & 255);
-            long db = (long)(s->pal[k] & 255) - (c & 255);
-            long e = dr * dr + dg * dg + db * db;
+            int64_t dr = (int64_t)((s->pal[k] >> 16) & 255) - ((c >> 16) & 255);
+            int64_t dg = (int64_t)((s->pal[k] >> 8) & 255) - ((c >> 8) & 255);
+            int64_t db = (int64_t)(s->pal[k] & 255) - (c & 255);
+            int64_t e = dr * dr + dg * dg + db * db;
             if (e < bd) { bd = e; best = k; }
         }
         map[i] = (uint8_t)(s ? best : i);
