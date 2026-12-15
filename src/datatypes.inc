@@ -353,16 +353,9 @@ static void snd_play(dto_t *d)
 
 static uint8_t *read_host_file(const char *apath, size_t *n, uint32_t *err)
 {
-    char *h = dos_to_host(apath);
-    FILE *fp = h ? fopen(h, "rb") : NULL;
-    free(h);
-    if (!fp) { *err = ERROR_OBJECT_NOT_FOUND; return NULL; }
-    fseek(fp, 0, SEEK_END);
-    long sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    uint8_t *b = malloc(sz > 0 ? (size_t)sz : 1);
-    *n = fread(b, 1, sz > 0 ? (size_t)sz : 0, fp);
-    fclose(fp);
+    int e = 0;
+    uint8_t *b = dos_read_file(apath, n, &e);     /* on the host or on a disk image */
+    if (!b) *err = e ? (uint32_t)e : ERROR_OBJECT_NOT_FOUND;
     return b;
 }
 

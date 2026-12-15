@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <utime.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/statvfs.h>
 #include <sys/select.h>
 #include <setjmp.h>
@@ -289,6 +290,10 @@ static hfile_t *hf_get(uint32_t bptr)
 static int32_t hd_read_raw(hfile_t *h, uint8_t *dst, uint32_t n);
 static void hd_write_host(hfile_t *h, const uint8_t *p, size_t n);
 static void hd_close(hfile_t *h);
+static uint32_t hd_parent_lock(const char *aname);
+static void any_unlock(uint32_t l);
+static uint32_t hd_duplock(uint32_t lock);
+static uint32_t hd_lock_port(uint32_t lock);
 
 static uint32_t hf_new(int rfd, int wfd, int own, const char *path)
 {
@@ -1049,7 +1054,7 @@ NATIVE(dos_UnLock) { if (nmounts && hd_UnLock(c)) return 0; lk_free(D(1)); retur
 char *dos_to_host(const char *apath) { return amiga_to_host(apath, cur_dir_host()); }
 void dos_to_amiga(const char *host, char *out, size_t max) { host_to_amiga(host, out, max); }
 uint32_t dos_lock_host(const char *host) { return lk_new(host, SHARED_LOCK); }
-void dos_unlock(uint32_t bptr) { lk_free(bptr); }
+void dos_unlock(uint32_t bptr) { any_unlock(bptr); }
 int dos_assign_get(int i, const char **name, const char **host)
 {
     if (i < 0 || i >= nassigns) return 0;
@@ -2410,8 +2415,16 @@ NATIVE(dos_FreeDosObject)
 
 NATIVE(dos_LoadSeg)
 {
+    int err = 0, handled = 0;
+    char *an = host_str(D(1));
+    uint32_t hs = dos_load_seg_handler(an, &err, &handled);
+    free(an);
+    if (handled) {
+        if (!hs && err) dos_ioerr_set((uint32_t)err);
+        D(0) = hs;
+        return 0;
+    }
     char *path = resolve(D(1));
-    int err = 0;
     uint32_t sl = path ? load_seg(path, &err) : 0;
     if (!sl && err) dos_ioerr_set((uint32_t)err);
     free(path);
@@ -2481,15 +2494,31 @@ static int is_file(const char *p)
     return p && stat(p, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+static int hd_exists(const char *aname);
+
+/* a command on a handler's device: "\001" and its Amiga name */
+static char *handler_command(const char *aname)
+{
+    if (!nmounts || !hd_exists(aname)) return NULL;
+    size_t n = strlen(aname);
+    char *r = malloc(n + 2);
+    r[0] = 1;
+    memcpy(r + 1, aname, n + 1);
+    return r;
+}
+
 static char *find_command(const char *name)
 {
     char *p;
     if (strchr(name, ':') || strchr(name, '/')) {
+        p = handler_command(name);
+        if (p) return p;
         p = amiga_to_host(name, cur_dir_host());
         if (is_file(p)) return p;
         free(p);
         return NULL;
     }
+    if ((p = handler_command(name))) return p;     /* the current directory is a handler's */
     p = amiga_to_host(name, cur_dir_host());
     if (is_file(p)) return p;
     free(p);
@@ -2504,14 +2533,16 @@ static char *find_command(const char *name)
         if (is_file(p)) return p;
         free(p);
     }
-    return NULL;
+    char cn[300];
+    snprintf(cn, sizeof cn, "C:%.290s", name);    /* C: assigned to a handler's directory */
+    return handler_command(cn);
 }
 
 static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, const char *args,
                            uint32_t in, uint32_t out)
 {
-    int err = 0;
-    uint32_t seg = load_seg(hostpath, &err);
+    int err = 0, onh = hostpath[0] == 1;           /* on a handler's device (find_command) */
+    uint32_t seg = onh ? dos_load_seg_any(hostpath + 1, &err) : load_seg(hostpath, &err);
     if (!seg) { dos_ioerr_set(err ? (uint32_t)err : ERROR_OBJECT_NOT_FOUND); return -1; }
     if (child_depth >= 16) { unload_seg(seg); dos_ioerr_set(ERROR_NO_FREE_STORE); return -1; }
 
@@ -2544,8 +2575,8 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
     char dir[PATH_MAX];
     snprintf(dir, sizeof dir, "%s", hostpath);
     path_pop(dir);
-    uint32_t home = lk_new(dir, SHARED_LOCK);
-    uint32_t cd = lk_new(cur_dir_host(), SHARED_LOCK);
+    uint32_t home = onh ? hd_parent_lock(hostpath + 1) : lk_new(dir, SHARED_LOCK);
+    uint32_t cd = hd_lock_port(old_cd) ? hd_duplock(old_cd) : lk_new(cur_dir_host(), SHARED_LOCK);
     wr32(pr + PR_HOMEDIR, home);
     wr32(pr + PR_CURRENTDIR, cd);
     uint32_t stacksize = cli ? rd32(cli + CLI_DEFAULTSTACK) * 4 : 0;
@@ -2593,8 +2624,8 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
     wr32(pr + TC_SIGALLOC, old_sigalloc);
     wr32(pr + PR_RETURNADDR, old_ret);
     if (cli) wr32(cli + CLI_COMMANDNAME, old_cmdname);
-    lk_free(home);
-    lk_free(cd);
+    if (home) any_unlock(home);
+    if (cd) any_unlock(cd);
     mem_free(BADDR(bname), (uint32_t)strlen(name) + 2);
     mem_free(gargs, (uint32_t)al + 2);
     mem_free(stack, stacksize);
@@ -3186,6 +3217,7 @@ NATIVE(dos_AssignPath)
 }
 
 #include "dos_handler.inc"
+#include "adffs.inc"
 
 static const native_def_t dos_natives[] = {
     { "Open", dos_Open }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
@@ -3236,6 +3268,7 @@ void dos_init(void)
 {
     hle_register("dos.library", dos_natives);
     hle_register("dos.library", dos_handler_natives);
+    hle_register("ami68x-fs", afs_natives);
     dummy_port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
     g_dos_handler_port = dummy_port;
     dos_packets_init();

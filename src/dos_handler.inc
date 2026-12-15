@@ -53,11 +53,19 @@ typedef struct {
     uint32_t dn;          /* the DosList entry (guest memory) */
     char *handler;        /* host path of the handler to load, NULL: none */
     int failed;           /* the handler did not start: do not try again */
+    char *image;          /* a disk image that ami68x's own file system serves (adffs.inc) */
+    uint32_t devdn;       /* a volume of such a disk: the device it is in */
+    uint64_t imgoff;      /* where its partition starts in the image */
 } hmount_t;
 
 #define MAXMOUNT 32
 static hmount_t mounts[MAXMOUNT];
 static int nmounts;   /* also declared earlier in os_dos.c */
+
+/* adffs.inc */
+static int afs_is_image(const char *path);
+static int afs_mount(const char *name, const char *file);
+static uint32_t afs_seglist(void);
 
 /* the name of a DosList entry (a BSTR at dol_Name) equals name[0..n) */
 static int dn_name_is(uint32_t dn, const char *name, size_t n)
@@ -179,17 +187,23 @@ static uint32_t hd_start(int i)
     uint32_t dn = m->dn, port = rd32(dn + 8);
     if (port) return port;
     int type = (int32_t)rd32(dn + 4);
+    if (type == DLT_VOLUME && m->devdn) {          /* a disk's volume: start its device */
+        for (int k = 0; k < nmounts; k++) if (mounts[k].dn == m->devdn) return hd_start(k);
+        dos_ioerr_set(ERROR_DEVICE_NOT_MOUNTED);
+        return 0;
+    }
     if (type == DLT_DIRECTORY) {                   /* an assign to one of the handler's directories */
         uint32_t p = hd_lock_port(rd32(dn + 12));
         if (!p) dos_ioerr_set(ERROR_DEVICE_NOT_MOUNTED);
         return p;
     }
-    if (type != DLT_DEVICE || !m->handler || m->failed) { dos_ioerr_set(ERROR_DEVICE_NOT_MOUNTED); return 0; }
+    if (type != DLT_DEVICE || (!m->handler && !m->image) || m->failed) { dos_ioerr_set(ERROR_DEVICE_NOT_MOUNTED); return 0; }
     char *name = dn_name(dn);
     int32_t gv = (int32_t)rd32(dn + 36);
     if (gv != -1 && gv != -2)
         warn("%s: GlobVec %d is for a BCPL handler; starting it as a C handler", name, gv);
     uint32_t seg = rd32(dn + 32);
+    if (!seg && m->image) seg = afs_seglist();
     if (!seg) {
         int err = 0;
         seg = load_seg(m->handler, &err);
@@ -206,7 +220,7 @@ static uint32_t hd_start(int i)
     if (stack < 4096) stack = 4096;
     uint32_t pr = hd_new_process(name, seg, stack, (int)(int32_t)rd32(dn + 24));
     if (!pr) { m->failed = 1; free(name); dos_ioerr_set(ERROR_NO_FREE_STORE); return 0; }
-    if (g_verbose) warn("handler %s: started from %s", name, m->handler);
+    if (g_verbose && m->handler) warn("handler %s: started from %s", name, m->handler);
     /* the startup packet: the device name, dn_Startup and the DeviceNode */
     char full[300];
     snprintf(full, sizeof full, "%s:", name);
@@ -233,6 +247,13 @@ static int hd_route(const char *aname, uint32_t *port, uint32_t *lock)
 {
     if (!nmounts) return 0;
     const char *colon = strchr(aname, ':');
+    if (colon && colon - aname == 7 && !strncasecmp(aname, "PROGDIR", 7)) {
+        uint32_t home = rd32(cur_proc() + PR_HOMEDIR), p = hd_lock_port(home);
+        if (!p) return 0;                          /* the program is in a directory of ours */
+        *port = p;
+        *lock = home;
+        return 1;
+    }
     if (colon && colon != aname) {
         int i = hd_find(aname, (size_t)(colon - aname));
         if (i < 0) return 0;
@@ -393,7 +414,7 @@ static int hd_UnLock(cpu_t *c)
     return 1;
 }
 
-static uint32_t hd_duplock(uint32_t lock)
+static __attribute__((noinline)) uint32_t hd_duplock(uint32_t lock)
 {
     uint32_t p = hd_lock_port(lock);
     return p ? (uint32_t)hd_pkt(p, ACTION_COPY_DIR, lock, 0, 0, 0, NULL) : 0;
@@ -698,6 +719,83 @@ static uint32_t hd_open_name(const char *aname, int mode, int *handled)
     return fh;
 }
 
+/* the whole contents of a file a handler serves (malloc'd); *handled = 0
+ * when the name is not a handler's */
+static uint8_t *hd_slurp(const char *aname, size_t *len, int *handled, int *err)
+{
+    *len = 0;
+    *err = 0;
+    uint32_t fh = hd_open_name(aname, MODE_OLDFILE, handled);
+    if (!*handled) return NULL;
+    if (!fh) {
+        *err = (int)rd32(cur_proc() + PR_RESULT2);
+        if (!*err) *err = ERROR_OBJECT_NOT_FOUND;
+        return NULL;
+    }
+    hfile_t *h = hf_get(fh);
+    size_t cap = 65536, n = 0;
+    uint8_t *b = malloc(cap);
+    for (;;) {
+        if (n + 32768 > cap) { cap *= 2; b = realloc(b, cap); }
+        int32_t r = hd_read_raw(h, b + n, 32768);
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    hf_close(h);
+    *len = n;
+    return b;
+}
+
+/* write a whole file through a handler: 1 done, 0 failed, -1 not a handler's name */
+static int hd_spill(const char *aname, const uint8_t *p, size_t n)
+{
+    int handled = 0;
+    uint32_t fh = hd_open_name(aname, MODE_NEWFILE, &handled);
+    if (!handled) return -1;
+    if (!fh) return 0;
+    hfile_t *h = hf_get(fh);
+    hd_write_host(h, p, n);
+    hf_close(h);
+    return 1;
+}
+
+/* a handler's lock on aname, 0 if it is not a handler's or not there */
+static uint32_t hd_lock_name_of(const char *aname, uint32_t *port)
+{
+    uint32_t lock;
+    if (hd_route(aname, port, &lock) <= 0) return 0;
+    uint32_t b = hd_bstr(aname);
+    uint32_t l = (uint32_t)hd_pkt(*port, ACTION_LOCATE_OBJECT, lock, MKBADDR(b), (uint32_t)SHARED_LOCK, 0, NULL);
+    hd_bfree(b);
+    return l;
+}
+
+/* the directory of a file a handler serves, locked */
+static __attribute__((noinline)) uint32_t hd_parent_lock(const char *aname)
+{
+    uint32_t port = 0, l = hd_lock_name_of(aname, &port);
+    if (!l) return 0;
+    uint32_t p = (uint32_t)hd_pkt(port, ACTION_PARENT, l, 0, 0, 0, NULL);
+    hd_pkt(port, ACTION_FREE_LOCK, l, 0, 0, 0, NULL);
+    return p;
+}
+
+static int hd_exists(const char *aname)
+{
+    uint32_t port = 0, l = hd_lock_name_of(aname, &port);
+    if (!l) return 0;
+    hd_pkt(port, ACTION_FREE_LOCK, l, 0, 0, 0, NULL);
+    return 1;
+}
+
+/* UnLock() of our locks and of a handler's */
+static void any_unlock(uint32_t l)
+{
+    uint32_t p = hd_lock_port(l);
+    if (p) hd_pkt(p, ACTION_FREE_LOCK, l, 0, 0, 0, NULL);
+    else lk_free(l);
+}
+
 /* ---- GetDeviceProc(), DeviceProc() ---- */
 
 static int hd_GetDeviceProc(cpu_t *c)
@@ -768,6 +866,9 @@ static int hd_add(uint32_t dn, char *handler)
     mounts[nmounts].dn = dn;
     mounts[nmounts].handler = handler;
     mounts[nmounts].failed = 0;
+    mounts[nmounts].image = NULL;
+    mounts[nmounts].devdn = 0;
+    mounts[nmounts].imgoff = 0;
     nmounts++;
     return 1;
 }
@@ -820,6 +921,7 @@ NATIVE(dos_RemDosEntry)
     for (int i = 0; i < nmounts; i++) {
         if (mounts[i].dn != D(1)) continue;
         free(mounts[i].handler);
+        free(mounts[i].image);
         mounts[i] = mounts[--nmounts];
         D(0) = DOSTRUE;
         break;
@@ -908,6 +1010,7 @@ int dos_mount(const char *dev, const char *file)
     if (nl && name[nl - 1] == ':') name[--nl] = 0;
     if (!nl) return ERROR_BAD_NUMBER;
     if (hd_find(name, nl) >= 0) return ERROR_OBJECT_EXISTS;
+    if (afs_is_image(file)) return afs_mount(name, file);   /* an ADF or HDF */
     FILE *f = fopen(file, "rb");
     if (!f) { warn("Mount %s: %s not found", name, file); return ERROR_OBJECT_NOT_FOUND; }
     fseek(f, 0, SEEK_END);

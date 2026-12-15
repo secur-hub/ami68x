@@ -1364,26 +1364,26 @@ static int font_sizes(const char *dir, const char *base, int *sizes, int max)
     int n = 0;
     char p[600];
     snprintf(p, sizeof p, "%s%s.font", dir, base);
-    char *h = dos_to_host(p);
-    FILE *fp = h ? fopen(h, "rb") : NULL;
-    free(h);
-    if (fp) {
-        uint8_t hdr[4];
-        if (fread(hdr, 1, 4, fp) == 4 && (((hdr[0] << 8) | hdr[1]) == 0x0F00 || ((hdr[0] << 8) | hdr[1]) == 0x0F02)) {
-            int cnt = (hdr[2] << 8) | hdr[3], esz = ((hdr[0] << 8) | hdr[1]) == 0x0F02 ? 260 : 260;
-            uint8_t e[260];
-            for (int i = 0; i < cnt && n < max && fread(e, 1, (size_t)esz, fp) == (size_t)esz; i++) {
-                int ys = (e[256] << 8) | e[257];
-                const char *sl = strrchr((const char *)e, '/');
-                if (sl && atoi(sl + 1) > 0) ys = atoi(sl + 1);
-                sizes[n++] = ys;
-            }
+    size_t len = 0;
+    int err = 0;
+    uint8_t *fc = dos_read_file(p, &len, &err);      /* the FontContentsHeader */
+    if (fc && len >= 4 && (((fc[0] << 8) | fc[1]) == 0x0F00 || ((fc[0] << 8) | fc[1]) == 0x0F02)) {
+        int cnt = (fc[2] << 8) | fc[3];
+        for (int i = 0; i < cnt && n < max && 4 + (size_t)(i + 1) * 260 <= len; i++) {
+            char e[257];
+            const uint8_t *ent = fc + 4 + (size_t)i * 260;
+            memcpy(e, ent, 256);
+            e[256] = 0;
+            int ys = (ent[256] << 8) | ent[257];
+            const char *sl = strrchr(e, '/');
+            if (sl && atoi(sl + 1) > 0) ys = atoi(sl + 1);
+            sizes[n++] = ys;
         }
-        fclose(fp);
     }
+    free(fc);
     if (!n) {                                        /* no contents file: the size files */
         snprintf(p, sizeof p, "%s%s", dir, base);
-        h = dos_to_host(p);
+        char *h = dos_to_host(p);
         DIR *d = h ? opendir(h) : NULL;
         struct dirent *de;
         while (d && (de = readdir(d)) && n < max) if (atoi(de->d_name) > 0) sizes[n++] = atoi(de->d_name);
@@ -1419,10 +1419,8 @@ uint32_t gfx_open_disk_font(const char *name, int ysize)
     if (tf) { wr16(tf + TF_ACCESSORS, rd16(tf + TF_ACCESSORS) + 1); return tf; }
     char p[600];
     snprintf(p, sizeof p, "%s%s/%d", dir, base, sizes[best]);
-    char *h = dos_to_host(p);
     int err = 0;
-    uint32_t seg = h ? load_seg(h, &err) : 0;
-    free(h);
+    uint32_t seg = dos_load_seg_any(p, &err);
     if (!seg) return 0;
     uint32_t dfh = BADDR(seg) + 4 + 4;               /* after "moveq #-1,d0; rts" */
     if (rd16(dfh + 14) != 0x0F80) { unload_seg(seg); return 0; }

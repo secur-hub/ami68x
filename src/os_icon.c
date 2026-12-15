@@ -156,30 +156,13 @@ bad:
     return 0;
 }
 
-static uint8_t *read_host(const char *path, size_t *len)
-{
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return NULL;
-    fseek(fp, 0, SEEK_END);
-    long n = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (n <= 0 || n > (16 << 20)) { fclose(fp); return NULL; }
-    uint8_t *b = malloc((size_t)n);
-    if (fread(b, 1, (size_t)n, fp) != (size_t)n) { free(b); fclose(fp); return NULL; }
-    fclose(fp);
-    *len = (size_t)n;
-    return b;
-}
-
 uint32_t icon_get(const char *name)
 {
     char path[1024];
     snprintf(path, sizeof path, "%s.info", name);
-    char *h = dos_to_host(path);
-    if (!h) return 0;
     size_t len = 0;
-    uint8_t *b = read_host(h, &len);
-    free(h);
+    int err = 0;
+    uint8_t *b = dos_read_file(path, &len, &err);   /* on the host or on a disk image */
     if (!b) { dos_ioerr_set(205); return 0; }       /* ERROR_OBJECT_NOT_FOUND */
     uint32_t d = parse_icon(b, len);
     free(b);
@@ -286,11 +269,7 @@ static int icon_put(const char *name, uint32_t dob)
     if (dd && rd32(dob + DO_GADGET + G_USERDATA) == 1) ob_guest(&o, dd + 56, 6);
     char path[1024];
     snprintf(path, sizeof path, "%s.info", name);
-    char *h = dos_to_host(path);
-    FILE *fp = h ? fopen(h, "wb") : NULL;
-    free(h);
-    int ok = fp && fwrite(o.b, 1, o.n, fp) == o.n;
-    if (fp) fclose(fp);
+    int ok = dos_write_file(path, o.b, o.n);
     free(o.b);
     return ok;
 }

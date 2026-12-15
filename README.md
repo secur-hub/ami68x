@@ -422,7 +422,45 @@ test, con file, cartelle e un volume suo) e con due handler veri di Aminet:
 **NOP-Handler** (`util/misc/NOP-Handler`, stream di lunghezza a richiesta) e
 **Random-Handler** (`util/cli/random-handler`, tredici generatori di numeri
 casuali; apre `input.device`, che ora c'è). Non sono supportati i
-filesystem su device a blocchi (`FileSystem =`) né gli handler BCPL.
+filesystem Amiga caricati da un mount (`FileSystem =` con `Device =`) né gli
+handler BCPL: le immagini di disco le legge il filesystem di ami68x (sotto).
+
+## Immagini di dischetto e di hard disk (ADF/HDF)
+
+Un file `.adf` o `.hdf` dato a `-M` diventa un disco Amiga:
+
+```sh
+ami68x -M DF0=disco.adf DF0:c/programma            # un programma preso dal dischetto
+ami68x -M DF0=giochi.adf -M DH0=lavoro.hdf programma
+tools/mkadf.py disco.adf -n Prova --ofs src=Sorgenti leggimi   # creare un'immagine
+```
+
+Il filesystem è scritto da zero in `src/adffs.inc` e gira come handler del
+device: un processo che riceve i pacchetti DOS come un handler vero, quindi
+tutto quello che vale per gli handler (sopra) vale anche qui, e il volume
+(`Prova:`, il nome del disco) compare nella DosList. Legge e scrive
+**OFS e FFS**, con o senza nomi internazionali (`DOS\0`..`DOS\3`); i dischi
+DirCache (`DOS\4`, `DOS\5`) solo in lettura. Le scritture vanno subito nel
+file immagine, con checksum, blocchi di estensione, catene di hash ordinate
+e bitmap aggiornati: le immagini restano integre per `xdftool fsck` e per
+WinUAE. Un disco con la bitmap non valida viene rivalidato all'avvio. Gli
+HDF possono essere partizioni nude (anche con la geometria a cilindri di
+WinUAE/xdftool) o dischi con **RDB**: si monta la partizione col nome del
+device, altrimenti la prima.
+
+Dal disco si possono anche avviare programmi: `ami68x -M DF0=x.adf DF0:c/prog`
+carica `prog` dall'immagine, con `PROGDIR:` sul disco; `LoadSeg`, i comandi
+della shell (anche da `C:` assegnato al disco), `OpenLibrary`/`OpenDevice`
+da `LIBS:`/`DEVS:`, i font, le icone (`GetDiskObject`/`PutDiskObject`), i
+datatypes e il requester ASL leggono i file attraverso l'handler.
+
+Provato con `tests/vbcc/disco.c` (file lunghi a pezzi, `SetFileSize`,
+cartelle, rinomina, protezioni, commenti, cento file nella stessa cartella,
+disco pieno con `ERROR_DISK_FULL`) su OFS e FFS, e con `tests/vbcc/sudisco.c`
+avviato dal dischetto; le immagini usate dopo i test passano `xdftool fsck`.
+Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
+a programma avviato, il `Delete` integrato della mini-shell lavora solo
+sull'host.
 
 ## Perché non come WinUAE
 
@@ -532,7 +570,8 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -A NOME=dir  aggiungi un assign
   -P dir       aggiungi una directory al path dei comandi (processi figli)
   -M NOME=file monta un device servito da un handler AmigaDOS: file è una
-               voce DOSDrivers, una MountList o l'handler stesso
+               voce DOSDrivers, una MountList, l'handler stesso o
+               un'immagine di disco (ADF/HDF), es. -M DF0=disco.adf
   -z N         scala delle finestre (default 2)
 ```
 
@@ -655,9 +694,11 @@ tradotta inline.
 
 ## Prossimi passi
 
-1. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
-2. Filesystem su device a blocchi (immagini ADF/HDF con FastFileSystem).
-3. Allocazione dei registri x86 più ampia (oggi quattro registri 68k).
+1. Una shell con script (`Execute`, `If`, `Skip`, variabili) per far girare la
+   `Startup-Sequence` di un dischetto.
+2. Un desktop in stile Workbench sui dischi montati (o la `workbench.library`
+   di AmigaOS 3.1.4/3.2, che non sta in ROM).
+3. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura
 
@@ -669,6 +710,7 @@ src/mem.[ch]         spazio di indirizzamento guest
 src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
 src/os_task.c        multitasking: task exec su coroutine, scheduler, timer
 src/dos_handler.inc  handler AmigaDOS da disco: mount, DosList, pacchetti
+src/adffs.inc        filesystem OFS/FFS per immagini ADF/HDF (anche RDB)
 src/hunk.c           loader degli eseguibili (LoadSeg)
 src/gfx.c            graphics.library: disegno su canvas o BitMap planari
 src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget
@@ -685,6 +727,6 @@ src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
-tools/               gen_lvo.py, elf2hunk.py; tools/fd: .fd assenti da amitools
+tools/               gen_lvo.py, elf2hunk.py, mkadf.py (crea ADF/HDF); tools/fd: .fd assenti da amitools
 tests/               difftest.py, jittest.c, cputest.c, programmi Amiga di prova
 ```

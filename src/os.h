@@ -216,6 +216,18 @@ void     dos_child_exit(int code);            /* longjmps out of a child program
 __attribute__((noreturn)) void os_exit(int code);
 int      dos_mount(const char *dev, const char *hostfile);  /* dos_handler.inc: 0 or an error code */
 uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist BPTR */
+uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err);
+/* files by Amiga name, on the host or on a handler's device (os_dos.c) */
+uint8_t *dos_read_file(const char *aname, size_t *len, int *err);   /* malloc'd */
+int      dos_write_file(const char *aname, const void *p, size_t n);
+uint32_t dos_load_seg_handler(const char *aname, int *err, int *handled);
+uint32_t dos_load_seg_any(const char *aname, int *err);
+void     dos_home_from(const char *aname);
+uint32_t dos_boot_seglist(const char *aname);  /* the main program on a mounted device */
+/* the entries of a directory a handler serves (-1: not a handler's name) */
+int      dos_handler_list(const char *aname, void (*cb)(void *ud, const char *name, int dir, long long size), void *ud);
+const char *dos_handler_volume(int i);        /* the name of the i-th mounted device or volume */
+uint32_t dos_lock_amiga(const char *aname);    /* a shared lock, ours or a handler's */
 void     unload_seg(uint32_t seglist);
 uint32_t dos_ioerr_set(uint32_t err);
 char    *dos_to_host(const char *apath);           /* Amiga path (current dir) -> malloc'd host path */
