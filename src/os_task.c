@@ -189,6 +189,12 @@ static void deadlock(void)
     os_exit(20);
 }
 
+static int task_pri(htask_t *t) { return (int8_t)rd8(t->task + LN_PRI); }
+
+/* a task of higher priority than the running one became ready: switch at the
+ * next system call (Signal, PutMsg, ReplyMsg, SetTaskPri set this) */
+static int g_resched;
+
 /* run something else until the current task can go on (or never, if dead) */
 static void schedule(void)
 {
@@ -208,14 +214,22 @@ static void schedule(void)
                 }
             }
         }
-        int me = 0;
+        /* the ready task of highest priority; among equals, the next one after
+         * the current task (which comes last: round robin) */
+        int me = 0, best = -1, bestpri = -1000;
         for (int i = 0; i < ntasks; i++) if (tasks[i] == cur) me = i;
         for (int k = 1; k <= ntasks; k++) {
             int idx = (me + k) % ntasks;
             htask_t *t = tasks[idx];
             if (t->state != T_READY) continue;
-            rr = idx;
+            int p = task_pri(t);
+            if (p > bestpri) { bestpri = p; best = idx; }
+        }
+        if (best >= 0) {
+            htask_t *t = tasks[best];
+            rr = best;
             slice_start = now_us();
+            g_resched = 0;
             if (t != cur) switch_to(t);
             return;
         }
@@ -314,14 +328,24 @@ void exec_sleep_us(uint64_t us)
 void exec_maybe_yield(void)
 {
     static unsigned n;
-    if (ntasks < 2 || (++n & 15)) return;
+    if (ntasks < 2) return;
     if ((int8_t)rd8(g_execbase + EB_TDNEST) >= 0) return;     /* Forbid() */
+    if (g_resched) {                                          /* preemption by priority */
+        g_resched = 0;
+        for (int i = 0; i < ntasks; i++)
+            if (tasks[i] != cur && tasks[i]->state == T_READY && task_pri(tasks[i]) > task_pri(cur)) { schedule(); return; }
+    }
+    if (++n & 15) return;
     if (now_us() - slice_start < 20000) return;
-    int other = 0;
-    for (int i = 0; i < ntasks; i++) if (tasks[i] != cur && tasks[i]->state == T_READY) other = 1;
+    int other = 0;                    /* the time slice goes to tasks of the same or higher priority */
+    for (int i = 0; i < ntasks; i++)
+        if (tasks[i] != cur && tasks[i]->state == T_READY && task_pri(tasks[i]) >= task_pri(cur)) other = 1;
     if (!other) { slice_start = now_us(); return; }
     schedule();
 }
+
+/* SetTaskPri() changed a priority: maybe another task should run now */
+void exec_priority_changed(void) { g_resched = 1; }
 
 /* Signal(): wakes the task if it waits for one of these signals */
 void exec_signal(uint32_t task, uint32_t sigs)
@@ -337,6 +361,7 @@ void exec_signal(uint32_t task, uint32_t sigs)
         wr8(task + TC_STATE, TS_READY);
         list_addtail(g_execbase + EB_TASKREADY, task);
     }
+    if (cur && t != cur && task_pri(t) > task_pri(cur)) g_resched = 1;
 }
 
 /* FindTask(name): the running task and the ready/waiting ones */

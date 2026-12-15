@@ -147,6 +147,7 @@ void     exec_kill_task(uint32_t task);
 void     exec_block(uint32_t mask, uint64_t delay_us);
 void     exec_sleep_us(uint64_t us);
 void     exec_maybe_yield(void);
+void     exec_priority_changed(void);
 uint32_t exec_find_task(const char *name);
 void     exec_timer_add(uint32_t io, uint64_t delay_us);
 int      exec_timer_remove(uint32_t io);

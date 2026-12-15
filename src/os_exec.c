@@ -369,6 +369,7 @@ NATIVE(ex_SetTaskPri)
     uint32_t t = A(1) ? A(1) : g_this_task;
     uint32_t old = (uint32_t)(int8_t)rd8(t + LN_PRI);
     wr8(t + LN_PRI, D(0));
+    exec_priority_changed();
     D(0) = old;
     return 0;
 }
