@@ -42,9 +42,9 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|
 | ![asl](docs/asl.png) |
 
-| Font da disco con diskfont.library (`tests/vbcc/font.c`) |
-|---|
-| ![font](docs/font.png) |
+| Font da disco con diskfont.library (`tests/vbcc/font.c`) | Finestre sovrapposte su uno schermo custom (`tests/vbcc/livelli.c`) |
+|---|---|
+| ![font](docs/font.png) | ![livelli](docs/livelli.png) |
 
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
@@ -122,6 +122,17 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   frecce, tasti funzione e Help) e `CDInputHandler`; `layers.library` (le
   finestre sono superfici dell'host, quindi lock e clip non servono) e
   `locale.library` con le funzioni di classificazione dei caratteri.
+* **Schermi custom a livelli**: ogni finestra di uno schermo custom disegna
+  in un proprio backing store e lo schermo visibile viene ricomposto dal suo
+  livello di fondo (barra del titolo, RastPort dello schermo) più le finestre
+  in ordine di profondità, come con finestre smart refresh: il contenuto
+  coperto non si perde. Le finestre si trascinano dalla barra del titolo, si
+  ridimensionano con il gadget apposito e cambiano profondità con il gadget di
+  profondità o con `WindowToFront`/`WindowToBack`/`MoveWindowInFrontOf`;
+  `MoveWindow`, `SizeWindow` e `ChangeWindowBox` funzionano anche qui.
+* **Regioni e ritaglio**: `NewRegion`, `OrRectRegion`, `AndRectRegion`,
+  `XorRectRegion`, `ClearRectRegion`, le operazioni tra regioni, e
+  `InstallClipRegion` di layers.library con ritaglio vero di tutto il disegno.
 * **Gadget proporzionali classici** (`PROPGADGET` con `PropInfo`, knob
   automatico o immagine, `ModifyProp`/`NewModifyProp`).
 * **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e
@@ -343,8 +354,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
   font bitmap (niente font scalabili/outline); gli hook
   `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; sulle
   finestre Workbench piccole menu molto lunghi vengono tagliati al
-  bordo della finestra; sugli schermi custom le finestre che si sovrappongono
-  non vengono ritagliate (manca layers.library) e non si possono trascinare.
+  bordo della finestra; dei layer veri c'è solo quanto serve alle finestre
+  (niente `CreateUpfrontLayer` per layer creati a mano).
 * **Multitasking cooperativo:** i task cambiano solo dentro le chiamate al
   sistema, quindi un ciclo di puro calcolo che non chiama mai il sistema non
   cede il processore. Le priorità dei task sono ignorate (round-robin). Se
@@ -359,8 +370,7 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Prossimi passi
 
 1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
-2. layers.library per le finestre sovrapposte sugli schermi custom, poi MUI
-   e reqtools.
+2. MUI e reqtools (servono a provarli i binari di Aminet).
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.

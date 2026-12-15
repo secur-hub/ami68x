@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -131,6 +131,14 @@ for name, ok in tests:
 sys.exit(1 if bad else 0)
 PY
 fi
+
+# regions (the expected values come from a pixel-set computation) and InstallClipRegion
+for e in "or: area 17500, limiti 0,0-149,149" "and: area 8750, limiti 25,25-124,124" "xor: area 10000, limiti 0,0-124,124" \
+         "clear: area 5875, limiti 25,60-124,124" "or regioni: area 24250, limiti 25,0-199,199" \
+         "and regioni: area 3000, limiti 50,100-199,119" "xor regioni: area 1000, limiti 0,100-49,119" \
+         "dentro la regione: 3 3, fuori: 0 0" "linea solo nella regione: 2 0 2" "senza regione si disegna ovunque: 1"; do
+    check regioni "$e" ""
+done
 
 # diskfont.library: Amiga fonts made from the X11 "Clean" fonts
 X=/usr/share/fonts/X11/misc
