@@ -532,25 +532,220 @@ NATIVE(ex_FindSemaphore) { D(0) = find_name(g_execbase + EB_SEMLIST, A(1)); retu
 /* ------------------------------------------------------------------ */
 /* Libraries and devices                                               */
 
-NATIVE(ex_OpenLibrary)
+/* Libraries on disk: real 68k code, loaded with LoadSeg and started through
+ * their RomTag exactly as ramlib does on an Amiga.  Their functions are then
+ * translated like any other guest code. */
+
+#define RT_MATCHWORD 0
+#define RT_MATCHTAG 2
+#define RT_FLAGS 10
+#define RT_VERSION 11
+#define RT_TYPE 12
+#define RT_NAME 14
+#define RT_INIT 22
+#define RTF_AUTOINIT 0x80
+
+/* call 68k code at addr with the given registers; returns D0, keeps the rest */
+static uint32_t call68k(cpu_t *c, uint32_t addr, uint32_t d0, uint32_t d1, uint32_t a0, uint32_t a1, uint32_t a6)
 {
-    char *name = host_str(A(1));
-    D(0) = os_open_library(name, D(0));
-    free(name);
+    uint32_t sd[8], sa[8];
+    memcpy(sd, c->d, sizeof sd);
+    memcpy(sa, c->a, sizeof sa);
+    c->d[0] = d0; c->d[1] = d1; c->a[0] = a0; c->a[1] = a1; c->a[6] = a6;
+    cpu_call(c, addr);
+    uint32_t r = c->d[0];
+    sa[7] = c->a[7];
+    memcpy(c->d, sd, sizeof sd);
+    memcpy(c->a, sa, sizeof sa);
+    return r;
+}
+
+static void init_struct(uint32_t table, uint32_t mem, uint32_t size)
+{
+    for (uint32_t i = 0; i < size; i++) wr8(mem + i, 0);
+    uint32_t p = table, dst = mem;
+    for (int guard = 0; guard < 100000; guard++) {
+        p = (p + 1) & ~1u;                         /* commands are word aligned */
+        uint32_t cmd = rd8(p++);
+        if (!cmd) break;
+        uint32_t dd = cmd >> 6, ss = (cmd >> 4) & 3, n = (cmd & 15) + 1;
+        if (ss == 3) break;
+        uint32_t sz = ss == 0 ? 4 : ss == 1 ? 2 : 1;
+        if (dd == 2) { dst = mem + rd8(p); p++; }
+        else if (dd == 3) { dst = mem + ((uint32_t)rd8(p) << 16 | (uint32_t)rd8(p + 1) << 8 | rd8(p + 2)); p += 3; }
+        if (sz > 1) p = (p + 1) & ~1u;
+        for (uint32_t k = 0; k < n; k++) {
+            uint32_t src = dd == 1 ? p : p + k * sz;
+            uint32_t v = sz == 4 ? rd32(src) : sz == 2 ? rd16(src) : rd8(src);
+            if (sz == 4) wr32(dst, v); else if (sz == 2) wr16(dst, v); else wr8(dst, v);
+            dst += sz;
+        }
+        p += dd == 1 ? sz : n * sz;
+    }
+}
+
+NATIVE(ex_InitStruct) { init_struct(A(1), A(2), D(0)); return 0; }
+
+static uint32_t make_functions(uint32_t target, uint32_t arr, uint32_t base)
+{
+    uint32_t n = 0;
+    for (;; n++) {
+        uint32_t fn;
+        if (base) {
+            int16_t off = (int16_t)rd16(arr + 2 * n);
+            if (off == -1) break;
+            fn = base + (uint32_t)(int32_t)off;
+        } else {
+            fn = rd32(arr + 4 * n);
+            if (fn == 0xFFFFFFFFu) break;
+        }
+        uint32_t slot = target - 6 * (n + 1);
+        wr16(slot, 0x4EF9);
+        wr32(slot + 2, fn);
+    }
+    return n;
+}
+
+static uint32_t count_vectors(uint32_t arr)
+{
+    uint32_t n = 0;
+    if (rd16(arr) == 0xFFFF) { while (rd16(arr + 2 + 2 * n) != 0xFFFF && n < 4096) n++; }
+    else while (rd32(arr + 4 * n) != 0xFFFFFFFFu && n < 4096) n++;
+    return n;
+}
+
+static uint32_t make_library68k(cpu_t *c, uint32_t funcs, uint32_t sinit, uint32_t linit, uint32_t dsize, uint32_t seg)
+{
+    uint32_t nv = count_vectors(funcs);
+    uint32_t neg = (nv * 6 + 3) & ~3u, pos = (dsize + 3) & ~3u;
+    uint32_t mem = mem_alloc(neg + pos, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!mem) return 0;
+    uint32_t base = mem + neg;
+    if (rd16(funcs) == 0xFFFF) make_functions(base, funcs + 2, funcs);
+    else make_functions(base, funcs, 0);
+    if (sinit) init_struct(sinit, base, 0);
+    wr16(base + LIB_NEGSIZE, neg);
+    wr16(base + LIB_POSSIZE, dsize);
+    if (linit) base = call68k(c, linit, base, 0, seg, 0, g_execbase);
+    return base;
+}
+
+NATIVE(ex_MakeLibrary) { D(0) = make_library68k(c, A(0), A(1), A(2), D(0), D(1)); return 0; }
+
+static uint32_t init_resident(cpu_t *c, uint32_t rt, uint32_t seg)
+{
+    uint32_t init = rd32(rt + RT_INIT);
+    if (!(rd8(rt + RT_FLAGS) & RTF_AUTOINIT)) return init ? call68k(c, init, 0, 0, seg, 0, g_execbase) : 0;
+    uint32_t lib = make_library68k(c, rd32(init + 4), rd32(init + 8), rd32(init + 12), rd32(init), seg);
+    if (lib) {
+        int dev = rd8(rt + RT_TYPE) == NT_DEVICE;
+        list_addtail(g_execbase + (dev ? EB_DEVICELIST : EB_LIBLIST), lib);
+    }
+    return lib;
+}
+
+NATIVE(ex_InitResident) { D(0) = init_resident(c, A(1), D(1)); return 0; }
+
+static uint32_t find_romtag(uint32_t seglist)
+{
+    for (uint32_t s = seglist; s; s = rd32(BADDR(s))) {
+        uint32_t start = BADDR(s) + 4, len = rd32(BADDR(s) - 4);
+        if (len < 8) continue;
+        for (uint32_t p = start; p + 26 <= BADDR(s) - 4 + len; p += 2)
+            if (rd16(p) == 0x4AFC && rd32(p + RT_MATCHTAG) == p) return p;
+    }
     return 0;
 }
 
-NATIVE(ex_OldOpenLibrary)
+/* libraries loaded from disk, so CloseLibrary knows to call their Close */
+static uint32_t disk_libs[64];
+static int ndisk_libs;
+
+static int is_disk_lib(uint32_t b)
 {
-    char *name = host_str(A(1));
-    D(0) = os_open_library(name, 0);
-    free(name);
+    for (int i = 0; i < ndisk_libs; i++) if (disk_libs[i] == b) return 1;
     return 0;
 }
+
+static uint32_t find_lib_by_name(uint32_t list, const char *name)
+{
+    for (uint32_t n = rd32(list); n && rd32(n); n = rd32(n)) {
+        uint32_t nm = rd32(n + LN_NAME);
+        if (!nm) continue;
+        char *h = host_str(nm);
+        int eq = !strcasecmp(h, name);
+        free(h);
+        if (eq) return n;
+    }
+    return 0;
+}
+
+/* load "name" from LIBS: (or DEVS:), PROGDIR:libs, PROGDIR: or a path */
+static uint32_t load_disk_module(cpu_t *c, const char *name, int device)
+{
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : strchr(name, ':') ? strchr(name, ':') + 1 : name;
+    uint32_t have = find_lib_by_name(g_execbase + (device ? EB_DEVICELIST : EB_LIBLIST), base);
+    if (have) return have;
+    char cand[4][300];
+    int nc = 0;
+    if (strchr(name, ':') || strchr(name, '/')) snprintf(cand[nc++], sizeof cand[0], "%s", name);
+    else {
+        snprintf(cand[nc++], sizeof cand[0], "%s:%s", device ? "DEVS" : "LIBS", name);
+        snprintf(cand[nc++], sizeof cand[0], "PROGDIR:%s/%s", device ? "devs" : "libs", name);
+        snprintf(cand[nc++], sizeof cand[0], "PROGDIR:%s", name);
+        snprintf(cand[nc++], sizeof cand[0], "%s/%s", device ? "devs" : "libs", name);
+    }
+    for (int i = 0; i < nc; i++) {
+        uint32_t saved = rd32(g_this_task + PR_RESULT2);
+        char *h = dos_to_host(cand[i]);
+        wr32(g_this_task + PR_RESULT2, saved);
+        if (!h) continue;
+        if (access(h, R_OK) != 0) { free(h); continue; }
+        int err = 0;
+        uint32_t seg = load_seg(h, &err);
+        if (g_verbose) warn("%s: loading %s from %s", device ? "OpenDevice" : "OpenLibrary", name, h);
+        free(h);
+        if (!seg) continue;
+        uint32_t rt = find_romtag(seg);
+        if (!rt) { warn("%s: no RomTag", cand[i]); unload_seg(seg); continue; }
+        uint32_t lib = init_resident(c, rt, seg);
+        if (!lib) { warn("%s: initialisation failed", cand[i]); continue; }
+        if (ndisk_libs < 64) disk_libs[ndisk_libs++] = lib;
+        return lib;
+    }
+    return 0;
+}
+
+uint32_t exec_open_disk_device(cpu_t *c, const char *name)
+{
+    return load_disk_module(c, name, 1);
+}
+
+int exec_is_disk_lib(uint32_t b) { return is_disk_lib(b); }
+
+static uint32_t open_library(cpu_t *c, uint32_t namep, uint32_t version)
+{
+    char *name = host_str(namep);
+    uint32_t b = os_open_library(name, version);
+    if (!b) {
+        uint32_t lib = load_disk_module(c, name, 0);
+        if (lib && rd16(lib + LIB_VERSION) >= version)
+            b = call68k(c, lib - 6, version, 0, 0, 0, lib);          /* the library's Open() */
+        else if (lib && g_verbose)
+            warn("OpenLibrary(\"%s\", %u): only version %u on disk", name, version, rd16(lib + LIB_VERSION));
+    }
+    free(name);
+    return b;
+}
+
+NATIVE(ex_OpenLibrary) { D(0) = open_library(c, A(1), D(0)); return 0; }
+NATIVE(ex_OldOpenLibrary) { D(0) = open_library(c, A(1), 0); return 0; }
 
 NATIVE(ex_CloseLibrary)
 {
     uint32_t b = A(1);
+    if (b && is_disk_lib(b)) { call68k(c, b - 12, 0, 0, 0, 0, b); return 0; }   /* its Close(); never expunged */
     if (b) {
         uint32_t n = rd16(b + LIB_OPENCNT);
         if (n) wr16(b + LIB_OPENCNT, n - 1);
@@ -569,25 +764,11 @@ NATIVE(ex_SetFunction)
 }
 
 NATIVE(ex_AddLibrary) { list_addtail(g_execbase + EB_LIBLIST, A(1)); return 0; }
+NATIVE(ex_AddDevice) { list_addtail(g_execbase + EB_DEVICELIST, A(1)); return 0; }
 
 NATIVE(ex_MakeFunctions)
 {
-    uint32_t target = A(0), arr = A(1), base = A(2), n = 0;
-    for (;; n++) {
-        uint32_t fn;
-        if (base) {
-            int16_t off = (int16_t)rd16(arr + 2 * n);
-            if (off == -1) break;
-            fn = base + off;
-        } else {
-            fn = rd32(arr + 4 * n);
-            if (fn == 0xFFFFFFFFu) break;
-        }
-        uint32_t slot = target - 6 * (n + 1);
-        wr16(slot, 0x4EF9);
-        wr32(slot + 2, fn);
-    }
-    D(0) = 6 * n;
+    D(0) = 6 * make_functions(A(0), A(1), A(2));
     return 0;
 }
 
@@ -598,18 +779,50 @@ void     dev_beginio(cpu_t *c, uint32_t io);
 NATIVE(ex_OpenDevice)
 {
     char *name = host_str(A(0));
-    D(0) = dev_open(name, D(0), A(1), D(1));
+    uint32_t unit = D(0), io = A(1), flags = D(1);
+    D(0) = dev_open(name, unit, io, flags);
+    if (D(0) == (uint32_t)-1) {
+        /* not one of ours: a 68k device from DEVS: */
+        uint32_t dev = load_disk_module(c, name, 1);
+        if (dev) {
+            wr8(io + IO_ERROR, 0);
+            wr32(io + IO_DEVICE, dev);
+            call68k(c, dev - 6, unit, flags, 0, io, dev);              /* the device's Open() */
+            if (rd8(io + IO_ERROR)) wr32(io + IO_DEVICE, 0);
+            D(0) = (uint32_t)(int8_t)rd8(io + IO_ERROR);
+        }
+    }
     free(name);
     return 0;
 }
 
-NATIVE(ex_CloseDevice) { return 0; }
+NATIVE(ex_CloseDevice)
+{
+    uint32_t io = A(1), dev = rd32(io + IO_DEVICE);
+    if (dev && is_disk_lib(dev)) call68k(c, dev - 12, 0, 0, 0, io, dev);
+    return 0;
+}
+
+/* BeginIO of a device from disk; it must complete the request synchronously */
+static int disk_beginio(cpu_t *c, uint32_t io)
+{
+    uint32_t dev = rd32(io + IO_DEVICE);
+    if (!dev || !is_disk_lib(dev)) return 0;
+    call68k(c, dev - 30, 0, 0, 0, io, dev);
+    if (!(rd8(io + IO_FLAGS) & 1) && rd8(io + LN_TYPE) != NT_REPLYMSG)
+        warn("a device from DEVS: queued a request; without multitasking it will not complete");
+    return 1;
+}
 
 NATIVE(ex_DoIO)
 {
     uint32_t io = A(1);
     wr8(io + IO_FLAGS, rd8(io + IO_FLAGS) | 1);   /* IOF_QUICK */
-    dev_beginio(c, io);
+    if (!disk_beginio(c, io)) dev_beginio(c, io);
+    else if (!(rd8(io + IO_FLAGS) & 1)) {           /* replied through its port: take it back */
+        uint32_t rp = rd32(io + MN_REPLYPORT);
+        if (rp && rd8(io + LN_TYPE) == NT_REPLYMSG) list_remove(io);
+    }
     D(0) = (uint32_t)(int8_t)rd8(io + IO_ERROR);
     return 0;
 }
@@ -618,6 +831,7 @@ NATIVE(ex_SendIO)
 {
     uint32_t io = A(1);
     wr8(io + IO_FLAGS, rd8(io + IO_FLAGS) & ~1u);
+    if (disk_beginio(c, io)) return 0;             /* the device replies itself */
     dev_beginio(c, io);
     /* everything completes synchronously: reply right away */
     uint32_t rp = rd32(io + MN_REPLYPORT);
@@ -697,7 +911,7 @@ static const native_def_t exec_natives[] = {
     { "ReplyMsg", ex_ReplyMsg }, { "WaitPort", ex_WaitPort }, { "FindPort", ex_FindPort },
     { "AddLibrary", ex_AddLibrary }, { "RemLibrary", ex_Zero }, { "OldOpenLibrary", ex_OldOpenLibrary },
     { "CloseLibrary", ex_CloseLibrary }, { "SetFunction", ex_SetFunction }, { "SumLibrary", ex_Nop },
-    { "AddDevice", ex_Nop }, { "RemDevice", ex_Zero }, { "OpenDevice", ex_OpenDevice }, { "CloseDevice", ex_CloseDevice },
+    { "AddDevice", ex_AddDevice }, { "RemDevice", ex_Zero }, { "OpenDevice", ex_OpenDevice }, { "CloseDevice", ex_CloseDevice },
     { "DoIO", ex_DoIO }, { "SendIO", ex_SendIO }, { "CheckIO", ex_CheckIO }, { "WaitIO", ex_WaitIO }, { "AbortIO", ex_AbortIO },
     { "AddResource", ex_Nop }, { "RemResource", ex_Nop }, { "OpenResource", ex_Zero },
     { "RawIOInit", ex_Nop }, { "RawMayGetChar", ex_RawMayGetChar }, { "RawPutChar", ex_RawPutChar },
@@ -716,7 +930,8 @@ static const native_def_t exec_natives[] = {
     { "FreePooled", ex_FreePooled }, { "AttemptSemaphoreShared", ex_AttemptSemaphore },
     { "ColdReboot", ex_ColdReboot }, { "StackSwap", ex_StackSwap },
     { "CachePreDMA", ex_Zero }, { "CachePostDMA", ex_Nop }, { "AddMemHandler", ex_Nop }, { "RemMemHandler", ex_Nop },
-    { "MakeFunctions", ex_MakeFunctions },
+    { "MakeFunctions", ex_MakeFunctions }, { "MakeLibrary", ex_MakeLibrary },
+    { "InitStruct", ex_InitStruct }, { "InitResident", ex_InitResident },
     { 0, 0 }
 };
 

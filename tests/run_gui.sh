@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the Intuition test programs with vbcc (running under ami68x) and the
+# Build the Intuition (and shared library) test programs with vbcc (running under ami68x) and the
 # official NDK headers, then run them headless with scripted input.
 # Needs, extracted under tests/aminet/: vbcc_bin_amigaos68k, vbcc_target_m68k-amiga
 # and NDK3.2 (all from Aminet).
@@ -12,18 +12,21 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl; do
+for p in finestra schermo menu gadtools asl provalib provadev; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
 status=0
+mkdir -p libs devs
+"$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o libs/prova.library provalib.s >/dev/null || { echo "FAIL: vasm provalib"; exit 1; }
+"$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o devs/prova.device provadev.s >/dev/null || { echo "FAIL: vasm provadev"; exit 1; }
 mkdir -p dati/Documenti dati/Immagini
 printf 'ciao\n' > dati/leggimi.txt; printf '12345678901234567890' > dati/note.txt
 head -c 3000 /dev/zero > dati/programma; : > dati/programma.info; : > dati/Documenti/lettera.txt
 check() {   # program, expected output line, events
-    out=$(SDL_VIDEODRIVER=dummy AMI68X_REQUEST=0 AMI68X_EVENTS="$3" timeout 30 "$A" -A dati="$W/dati" "$1" 2>/dev/null)
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_REQUEST=0 AMI68X_EVENTS="$3" timeout 30 "$A" -A dati="$W/dati" -A LIBS="$W/libs" -A DEVS="$W/devs" "$1" 2>/dev/null)
     if echo "$out" | grep -qF "$2"; then echo "ok    $1: $2"; else echo "FAIL  $1: expected \"$2\""; echo "$out"; status=1; fi
 }
 EV1="300:click:60:125;500:key:x;700:click:45:146;900:click:45:146;1100:close"
@@ -64,5 +67,15 @@ for e in 'file: drawer "dati:" file "note.txt" -> dati:note.txt (pattern #?.txt)
     check asl "$e" "$EV5"
 done
 check asl "schermo: annullato" "300:key:esc;500:key:esc;700:key:esc;900:click:200:5;950:key:esc"
+# a 68k shared library loaded from LIBS: through its RomTag
+for e in "aperta: prova.library versione 2.1, aperture 1" "somma 40+2 = 42" "saluto: ciao dal codice 68k" "chiamate: 2" \
+         "versione 3: rifiutata" "seconda apertura: stessa base, aperture 2" "aperture dopo chiusura: 0"; do
+    check provalib "$e" ""
+done
+# a 68k exec device loaded from DEVS:
+for e in "unita' 1 rifiutata" "device: prova.device v1, aperture 1" "DoIO: errore 0, letti 20: dati dal device 68k" \
+         "CMD_WRITE: errore -3" "SendIO+WaitIO: dati"; do
+    check provadev "$e" ""
+done
 rm -rf "$W"
 exit $status
