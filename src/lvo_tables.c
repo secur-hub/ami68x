@@ -1222,6 +1222,41 @@ static const lvo_fn_t fn_timer_device[] = {
 static const lvo_fn_t fn_input_device[] = {
     { "PeekQualifier", "" },
 };
+static const lvo_fn_t fn_cybergraphics_library[] = {
+    { "", "" },
+    { "", "" },
+    { "", "" },
+    { "", "" },
+    { "IsCyberModeID", "displayID/D0" },
+    { "BestCModeIDTagList", "BestModeIDTags/A0" },
+    { "CModeRequestTagList", "ModeRequest/A0,ModeRequestTags/A1" },
+    { "AllocCModeListTagList", "ModeListTags/A1" },
+    { "FreeCModeList", "ModeList/A0" },
+    { "", "" },
+    { "ScalePixelArray", "srcRect/A0,SrcW/D0,SrcH/D1,SrcMod/D2,RastPort/A1,DestX/D3,DestY/D4,DestW/D5,DestH/D6,SrcFormat/D7" },
+    { "GetCyberMapAttr", "CyberGfxBitmap/A0,CyberAttrTag/D0" },
+    { "GetCyberIDAttr", "CyberIDAttr/D0,CyberDisplayModeID/D1" },
+    { "ReadRGBPixel", "RastPort/A1,x/D0,y/D1" },
+    { "WriteRGBPixel", "RastPort/A1,x/D0,y/D1,argb/D2" },
+    { "ReadPixelArray", "destRect/A0,destX/D0,destY/D1,destMod/D2,RastPort/A1,SrcX/D3,SrcY/D4,SizeX/D5,SizeY/D6,DestFormat/D7" },
+    { "WritePixelArray", "srcRect/A0,SrcX/D0,SrcY/D1,SrcMod/D2,RastPort/A1,DestX/D3,DestY/D4,SizeX/D5,SizeY/D6,SrcFormat/D7" },
+    { "MovePixelArray", "SrcX/D0,SrcY/D1,RastPort/A1,DestX/D2,DestY/D3,SizeX/D4,SizeY/D5" },
+    { "", "" },
+    { "InvertPixelArray", "RastPort/A1,DestX/D0,DestY/D1,SizeX/D2,SizeY/D3" },
+    { "FillPixelArray", "RastPort/A1,DestX/D0,DestY/D1,SizeX/D2,SizeY/D3,ARGB/D4" },
+    { "DoCDrawMethodTagList", "Hook/A0,RastPort/A1,TagList/A2" },
+    { "CVideoCtrlTagList", "ViewPort/A0,TagList/A1" },
+    { "LockBitMapTagList", "BitMap/A0,TagList/A1" },
+    { "UnLockBitMap", "Handle/A0" },
+    { "UnLockBitMapTagList", "Handle/A0,TagList/A1" },
+    { "ExtractColor", "RastPort/A0,BitMap/A1,Colour/D0,SrcX/D1,SrcY/D2,Width/D3,Height/D4" },
+    { "", "" },
+    { "WriteLUTPixelArray", "srcRect/A0,SrcX/D0,SrcY/D1,SrcMod/D2,RastPort/A1,ColorTab/A2,DestX/D3,DestY/D4,SizeX/D5,SizeY/D6,CTFormat/D7" },
+    { "", "" },
+    { "", "" },
+    { "WritePixelArrayAlpha", "srcRect/A0,SrcX/D0,SrcY/D1,SrcMod/D2,RastPort/A1,DestX/D3,DestY/D4,SizeX/D5,SizeY/D6,globalalpha/D7" },
+    { "BltTemplateAlpha", "src/A0,srcx/D0,srcmod/D1,rastport/A1,destx/D2,desty/D3,width/D4,height/D5" },
+};
 
 const lvo_lib_t lvo_libs[] = {
     { "exec.library", 30, 158, fn_exec_library },
@@ -1249,5 +1284,6 @@ const lvo_lib_t lvo_libs[] = {
     { "console.device", 42, 6, fn_console_device },
     { "timer.device", 42, 5, fn_timer_device },
     { "input.device", 42, 1, fn_input_device },
+    { "cybergraphics.library", 30, 33, fn_cybergraphics_library },
     { 0, 0, 0, 0 }
 };

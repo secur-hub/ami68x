@@ -36,7 +36,10 @@ LIBS = [
     ("console.device", "console_lib.fd"),
     ("timer.device", "timer_lib.fd"),
     ("input.device", "input_lib.fd"),
+    ("cybergraphics.library", "cybergraphics_lib.fd"),   # tools/fd: not in amitools
 ]
+
+LOCAL_FD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fd")
 
 
 def default_fd_dir():
@@ -90,6 +93,8 @@ def main():
     table = []
     for lib, fd in LIBS:
         path = os.path.join(fd_dir, fd)
+        if not os.path.exists(path):
+            path = os.path.join(LOCAL_FD, fd)
         if not os.path.exists(path):
             continue
         bias, funcs = parse(path)

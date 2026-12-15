@@ -33,11 +33,13 @@ void    disp_resize(disp_t *d, int w, int h);
 void    disp_move(disp_t *d, int x, int y);
 void    disp_raise(disp_t *d);
 void    disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
+void    disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x00RRGGBB */
 int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
 void    disp_desktop_size(int *w, int *h);              /* in Amiga pixels */
 /* modal message box; returns the index of the chosen button, -1 if impossible */
 int     disp_message_box(const char *title, const char *text, const char **buttons, int nbuttons);
 int     disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint32_t *pal);
+int     disp_save_bmp_rgb(const char *path, const uint32_t *rgb, int w, int h);
 void    disp_beep(void);
 
 #endif

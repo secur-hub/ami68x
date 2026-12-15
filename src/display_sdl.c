@@ -116,6 +116,39 @@ void disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *p
     SDL_UpdateWindowSurface(d->win);
 }
 
+void disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
+{
+    if (!d) return;
+    SDL_Surface *s = SDL_GetWindowSurface(d->win);
+    if (!s) return;
+    int sc = g_disp_scale;
+    SDL_LockSurface(s);
+    int sw = s->w, sh = s->h;
+    SDL_PixelFormat *f = s->format;
+    if (f->BytesPerPixel == 4) {
+        int native = f->Rmask == 0xFF0000 && f->Gmask == 0xFF00 && f->Bmask == 0xFF;
+        for (int y = 0; y < sh; y++) {
+            uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
+            int sy = y / sc;
+            if (sy >= h) { memset(row, 0, (size_t)sw * 4); continue; }
+            const uint32_t *src = rgb + (size_t)sy * w;
+            if (native && sc == 1) {
+                int n = sw < w ? sw : w;
+                memcpy(row, src, (size_t)n * 4);
+                if (sw > n) memset(row + n, 0, (size_t)(sw - n) * 4);
+                continue;
+            }
+            for (int x = 0; x < sw; x++) {
+                int sx = x / sc;
+                uint32_t c = sx < w ? src[sx] : 0;
+                row[x] = native ? c : SDL_MapRGB(f, (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+            }
+        }
+    }
+    SDL_UnlockSurface(s);
+    SDL_UpdateWindowSurface(d->win);
+}
+
 static disp_t *from_id(uint32_t id)
 {
     SDL_Window *w = SDL_GetWindowFromID(id);
@@ -317,6 +350,17 @@ int disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint
         uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
         for (int x = 0; x < w; x++) row[x] = pal[pix[(size_t)y * w + x]] & 0xFFFFFF;
     }
+    int r = SDL_SaveBMP(s, path) == 0;
+    SDL_FreeSurface(s);
+    return r;
+}
+
+int disp_save_bmp_rgb(const char *path, const uint32_t *rgb, int w, int h)
+{
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_XRGB8888);
+    if (!s) return 0;
+    for (int y = 0; y < h; y++)
+        memcpy((uint8_t *)s->pixels + (size_t)y * s->pitch, rgb + (size_t)y * w, (size_t)w * 4);
     int r = SDL_SaveBMP(s, path) == 0;
     SDL_FreeSurface(s);
     return r;

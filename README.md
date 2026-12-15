@@ -46,9 +46,9 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|---|
 | ![font](docs/font.png) | ![livelli](docs/livelli.png) |
 
-| Finestra console `CON:` (`tests/vbcc/console.c`) |
-|---|
-| ![console](docs/console.png) |
+| Finestra console `CON:` (`tests/vbcc/console.c`) | Schermo RTG a 24 bit con cybergraphics.library (`tests/vbcc/rtg.c`) |
+|---|---|
+| ![console](docs/console.png) | ![rtg](docs/rtg.png) |
 
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
@@ -148,6 +148,27 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   ridimensionano con il gadget apposito e cambiano profondità con il gadget di
   profondità o con `WindowToFront`/`WindowToBack`/`MoveWindowInFrontOf`;
   `MoveWindow`, `SizeWindow` e `ChangeWindowBox` funzionano anche qui.
+* **Grafica RTG (cybergraphics.library)**: uno schermo aperto con
+  `SA_Depth` oltre 8 (15, 16, 24, 32) o con un modo RTG è truecolor: ogni
+  pixel ha il suo colore a 24 bit, le penne passano dalla palette al momento
+  del disegno (cambiare la palette dopo non ricolora quanto già disegnato,
+  come su una scheda grafica vera) e la finestra nativa mostra direttamente
+  i colori. Ci sono 16 modi (da 320×240 a 1024×768, a 8, 16, 24 e 32 bit) per
+  `BestCModeIDTagList`, `AllocCModeListTagList`, `IsCyberModeID`,
+  `GetCyberIDAttr` e `GetVPModeID`; `WritePixelArray`/`ReadPixelArray`
+  (RGB, RGBA, ARGB, LUT8, GREY8, RAW), `WriteLUTPixelArray`,
+  `ScalePixelArray`, `WritePixelArrayAlpha`, `BltTemplateAlpha`,
+  `ReadRGBPixel`/`WriteRGBPixel`, `FillPixelArray`, `InvertPixelArray`,
+  `MovePixelArray`, `DoCDrawMethodTagList`, `GetCyberMapAttr`.
+  `AllocBitMap` più profonda di 8 bit (o amica di una bitmap truecolor)
+  crea una bitmap chunky ARGB32 in memoria guest: `LockBitMapTagList` ne dà
+  l'indirizzo e il programma ci scrive direttamente; i blit tra bitmap RTG,
+  finestre e bitmap planari convertono i colori. Bloccare la `BitMap` dello
+  schermo dà una copia di ciò che si vede, e `UnLockBitMap` riporta i pixel
+  cambiati nel livello (finestra o fondo) che li mostra. `CModeRequestTagList`
+  non apre un requester: sceglie il primo modo adatto o quello indicato da
+  `AMI68X_CGX_MODE` (es. `800x600x24`). Le bitmap RTG sono sempre ARGB32,
+  anche nei modi a 15/16 bit.
 * **Regioni e ritaglio**: `NewRegion`, `OrRectRegion`, `AndRectRegion`,
   `XorRectRegion`, `ClearRectRegion`, le operazioni tra regioni, e
   `InstallClipRegion` di layers.library con ritaglio vero di tutto il disegno.
@@ -412,8 +433,7 @@ tradotta inline.
 
 1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
 2. MUI e reqtools (servono a provarli i binari di Aminet).
-3. Analisi dei flag che segue i salti nei blocchi successivi; registri tenuti
-   nei registri x86 anche tra un blocco e l'altro.
+3. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura
@@ -431,9 +451,11 @@ src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget
 src/gadtools.inc     gadtools.library: gadget e menu
 src/boopsi.inc       BOOPSI: classi, oggetti, classi di sistema
 src/asl.inc          asl.library: requester di file, font e modo schermo
+src/console.inc      finestre console CON:/RAW:
+src/rtg.inc          cybergraphics.library: modi RTG, pixel array, bitmap chunky
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
-tools/               gen_lvo.py, elf2hunk.py
+tools/               gen_lvo.py, elf2hunk.py; tools/fd: .fd assenti da amitools
 tests/               difftest.py, jittest.c, cputest.c, programmi Amiga di prova
 ```

@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -164,6 +164,36 @@ for e in "interattiva: si" "letto (6): Amiga" "finestra: 13 righe, 47 colonne" "
          "tasti raw: 9b 41 78" "WaitForChar senza input: no" "fine"; do
     check console "$e" "$EV8"
 done
+
+# RTG: cybergraphics.library on a 24-bit screen; the window is dragged and
+# its truecolor contents move with it
+EV8="300:snap:r1;400:down:@150:35;450:move:@250:135;500:up:@250:135;600:snap:r2;700:close"
+for e in "modo migliore: RTG 640x480 24 bit" "modi da 15 bit in su: 12, il primo AMI68X: 320x240x16" \
+         "schermo 640x480, bitmap 24 bit, cybergfx 1, formato 11" "sfumatura in (200,50): c800c8" \
+         "riempimento arancio: ff8000" "pixel scritto: 123456" "invertito: 007fff" "penna 5: 20c040" \
+         "bitmap: 24 bit, lineare 1" "lock: si, formato 11, 256 byte per riga, larga 64" "dalla bitmap: 0080bf" \
+         "schermo bloccato: ffff00" "fine"; do
+    check rtg "$e" "$EV8"
+done
+SDL_VIDEODRIVER=dummy AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="$EV8" timeout 30 "$A" rtg >/dev/null 2>&1
+if python3 -c "import PIL" 2>/dev/null; then
+    python3 - "$W/snap" <<'PY' || status=1
+import sys
+from PIL import Image
+d = sys.argv[1]
+px = lambda n, x, y: "%02x%02x%02x" % Image.open("%s/%s.bmp" % (d, n)).convert("RGB").getpixel((x, y))
+tests = [("sfumatura a 24 bit sullo schermo", px("r1", 234, 96) == "c800c8"),
+         ("bitmap chunky copiata nella finestra", px("r1", 66, 172) == "0080bf"),
+         ("schermo bloccato scritto nella finestra", px("r1", 150, 180) == "ffff00"),
+         ("finestra trascinata: la sfumatura la segue", px("r2", 334, 196) == "c800c8"),
+         ("finestra trascinata: il giallo la segue", px("r2", 250, 280) == "ffff00" and px("r2", 60, 60) == "aaaaaa")]
+bad = 0
+for name, ok in tests:
+    print("%s rtg: %s" % ("ok   " if ok else "FAIL ", name))
+    bad += not ok
+sys.exit(1 if bad else 0)
+PY
+fi
 
 # the JIT drops condition codes its successor overwrites: patching that
 # successor must retranslate the block (exit code 0; 255 = stale flags)
