@@ -877,6 +877,29 @@ void gfx_rp_text(uint32_t rp, int x, int ytop, const uint8_t *s, int n, int fg, 
     if (tgt_get(rp, &t)) t_text(&t, x, ytop, s, n, fg, bg, mode, 0);
 }
 
+void gfx_rp_rgb_pixels(uint32_t rp, int x, int y, int w, int h, const uint32_t *px)
+{
+    static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    tgt_t t;
+    if (!tgt_get(rp, &t)) return;
+    int depth = t.cv ? (t.cv->scr ? t.cv->scr->depth : 8) : t.depth;
+    int step = t.tc ? 0 : depth <= 3 ? 96 : depth <= 5 ? 48 : 16;   /* dither amplitude for few colours */
+    for (int yy = 0; yy < h; yy++)
+        for (int xx = 0; xx < w; xx++) {
+            uint32_t c = px[(size_t)yy * w + xx];
+            if (!(c >> 24)) continue;
+            if (step) {
+                int d = (bayer[(y + yy) & 3][(x + xx) & 3] - 8) * step / 16, ch[3];
+                for (int k = 0; k < 3; k++) {
+                    int v = (int)((c >> (16 - 8 * k)) & 0xFF) + d;
+                    ch[k] = v < 0 ? 0 : v > 255 ? 255 : v;
+                }
+                c = (uint32_t)ch[0] << 16 | (uint32_t)ch[1] << 8 | (uint32_t)ch[2];
+            }
+            tput_rgb(&t, x + xx, y + yy, c);
+        }
+}
+
 /* Intuition Image: planar data with PlanePick / PlaneOnOff */
 void gfx_rp_image(uint32_t rp, uint32_t img, int x, int y)
 {

@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -201,6 +201,16 @@ for e in "ordine di fine: alta poi bassa" "giri di bassa quando alta ha finito: 
          "task a priorita' 10 svegliato subito: si" "SetTaskPri restituisce la vecchia: 0" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    priorita: $e"; else echo "FAIL  priorita: expected \"$e\""; echo "$out"; status=1; fi
 done
+# colorwheel.gadget and gradientslider.gadget: libraries, conversions,
+# attributes, the slider as the wheel's brightness, clicks and a drag
+EV9="500:click:203:69;700:click:110:25;900:click:110:70;1100:down:240:24;1200:move:240:50;1300:move:240:69;1400:up:240:69;1800:close"
+for e in "librerie: colorwheel gradientslider" "HSB rosso -> RGB ffffffff 00000000 00000000" \
+         "RGB verde -> tinta 55 saturazione ff luminosita' ff" "la classe della libreria e' quella dell'oggetto: si" \
+         "blu: tinta aa saturazione ff" "cursore a c000 -> luminosita' 3fff3fff" "luminosita' piena -> cursore 0000" \
+         "ruota: tinta 00 saturazione fa" "ruota: tinta 3f saturazione fa" "ruota: tinta d2 saturazione 03" \
+         "cursore: 8000, luminosita' 7fff7fff" "aggiornamenti dalla ruota: si" "fine"; do
+    check ruota "$e" "$EV9"
+done
 
 # DOS packets sent to a filehandle's handler port (as asyncio.library does)
 out=$(timeout 30 "$A" pacchetti 2>/dev/null)
@@ -303,6 +313,14 @@ print(100 * sum(p != bg for p in px) // max(len(px), 1))" "$W/muisnap/$d.bmp" 2>
     SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/muisnap" AMI68X_EVENTS="3000:click:135:155;5000:snap:lv;5500:close;6500:close" \
         timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" "$MUI/Demos/MUI-Demo" >/dev/null 2>&1
     if [ -f "$W/muisnap/lv.bmp" ]; then echo "ok    mui: MUI-Demo apre la finestra Listviews"; else echo "FAIL  mui: niente finestra Listviews"; status=1; fi
+    # BoopsiDoor: a colorwheel.gadget inside MUI; a click on it moves the Hue and Saturation gauges
+    SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/muisnap" AMI68X_EVENTS="2000:snap:bd0;2300:click:30:75;2800:snap:bd1;3000:close;3500:close" \
+        timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" "$MUI/Demos/BoopsiDoor" >/dev/null 2>&1
+    n=$(python3 -c "
+from PIL import Image; import sys
+a = Image.open(sys.argv[1]).convert('RGB'); b = Image.open(sys.argv[2]).convert('RGB')
+print(sum(a.getpixel((x, y)) != b.getpixel((x, y)) for x in range(100, 160) for y in range(12, 32)))" "$W/muisnap/bd0.bmp" "$W/muisnap/bd1.bmp" 2>/dev/null)
+    if [ "${n:-0}" -ge 40 ]; then echo "ok    mui: BoopsiDoor, la ruota muove gli indicatori"; else echo "FAIL  mui: BoopsiDoor (${n:-0} pixel cambiati)"; status=1; fi
 else
     echo "skip: mui (needs tests/aminet/mui38usr and Python PIL)"
 fi
@@ -333,6 +351,18 @@ print(a.size == (334, 84) and pat == 2 and btn > 30, f.size == (330, 282) and ls
     if [ "$1" = True ]; then echo "ok    reqtools: requester con sfondo a trama e pulsante"; else echo "FAIL  reqtools: requester ($res)"; status=1; fi
     if [ "$2" = True ]; then echo "ok    reqtools: il file requester elenca il cassetto"; else echo "FAIL  reqtools: file requester ($res)"; status=1; fi
     if [ "$3" = True ]; then echo "ok    reqtools: palette requester aperto"; else echo "FAIL  reqtools: palette requester ($res)"; status=1; fi
+    # the preferences editor saves "Fancy color wheel" (a binary ENV variable);
+    # then the palette requester holds a colorwheel.gadget and a gradientslider.gadget
+    mkdir -p rtenv
+    (cd "$RT/Prefs" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="1500:click:100:70;2000:click:100:70;3000:click:55:167" \
+        timeout 30 "$A" -A LIBS="$RT/libs" -A ENV="$W/rtenv" -A ENVARC="$W/rtenv" ./ReqTools >/dev/null 2>&1)
+    ev=""; t=1000
+    for i in $(seq 1 36); do ev="$ev$((t+200)):key:return;"; t=$((t+600)); done
+    (cd "$RT/Demo" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/rtsnap" AMI68X_EVENTS="$ev$((t+800)):snap:rtwheel;$((t+1200)):quit" \
+        timeout 60 "$A" -A LIBS="$RT/libs" -A ENV="$W/rtenv" ./demo >/dev/null 2>&1)
+    sz=$(python3 -c "import sys; from PIL import Image; print('%dx%d' % Image.open(sys.argv[1]).size)" "$W/rtsnap/rtwheel.bmp" 2>/dev/null)
+    if [ -s "$W/rtenv/ReqTools.prefs" ] && [ "$sz" = 331x116 ]; then echo "ok    reqtools: palette requester con la ruota dei colori"
+    else echo "FAIL  reqtools: palette con la ruota ($sz)"; status=1; fi
 else
     echo "skip: reqtools (needs tests/aminet/reqtools and Python PIL)"
 fi

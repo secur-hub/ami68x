@@ -306,12 +306,13 @@ Oltre a LhA e vbcc, girano senza modifiche questi binari originali:
 
 La vera `muimaster.library` 3.8 di Aminet (`util/libs/mui38usr`) gira
 senza modifiche, con le sue classi esterne (`MUI:Libs/mui/*.mui`, `.mcc`).
-Tutte e 17 le demo dell'archivio che non chiedono pezzi di AmigaOS assenti
+Tutte e 18 le demo dell'archivio che non chiedono pezzi di AmigaOS assenti
 si aprono, si disegnano e rispondono: MUI-Demo (con la finestra Listviews:
 directory e volumi), ShowHide, Pages, Slidorama, Layout, Popup, Balancing,
 Virtual, Menus, DragnDrop, Class1-3, EnvBrowser, Subtask, InputHandler,
-AppWindow. BoopsiDoor esce perché chiede `colorwheel.gadget` (una classe di
-AmigaOS 3.x) e WbMan perché cerca `SYS:WBStartup`.
+AppWindow e BoopsiDoor (una `colorwheel.gadget` dentro MUI: cliccando la
+ruota si muovono gli indicatori di tinta e saturazione). WbMan esce perché
+cerca `SYS:WBStartup`.
 
 ```sh
 M=tests/aminet/mui38usr/MUI
@@ -339,7 +340,8 @@ dai file `.sfd` dell'NDK 3.2 (`tools/gen_lvo.py` ora legge anche quelli).
 La vera `reqtools.library` 2.x di Aminet (`util/libs/ReqToolsUsr`) e la sua
 demo girano senza modifiche: requester di messaggio con lo sfondo a trama,
 stringa, numero, file (anche a selezione multipla e di cassetti), font,
-palette, volumi e modi video.
+palette (con la ruota dei colori, se la si sceglie nel suo editor delle
+preferenze, che gira anch'esso), volumi e modi video.
 
 ```sh
 R=tests/aminet/reqtools/ReqTools
@@ -357,8 +359,20 @@ l'ordine di disegno di Intuition (i gadget GadTools, marcati
 creato per ultimo, finisce sotto i pulsanti), il grassetto che non allarga
 il passo dei caratteri, `ParsePattern` che copia tali e quali i pattern
 senza caratteri jolly (un pattern vuoto vuol dire "nessun filtro"),
-`ViewPort.RasInfo` (da cui il palette requester legge la profondità) e
-`InitRequester`.
+`ViewPort.RasInfo` (da cui il palette requester legge la profondità),
+`InitRequester` e le variabili d'ambiente binarie (`GetVar` con
+`GVF_BINARY_VAR`: le preferenze di ReqTools).
+
+### colorwheel.gadget e gradientslider.gadget
+
+Le due classi BOOPSI di AmigaOS 3.x che usano gli editor di palette sono
+native: pubbliche con i loro nomi e apribili come librerie
+(`gadgets/colorwheel.gadget`, con `cl_Class` nella ClassLibrary e
+`ConvertHSBToRGB`/`ConvertRGBToHSB`). La ruota si disegna in RGB (con
+dithering ordinato sugli schermi a pochi colori), segue il mouse,
+notifica `WHEEL_Hue`, `WHEEL_Saturation` e i tre canali RGB, e prende la
+luminosità dal gradientslider collegato con `WHEEL_GradientSlider`; il
+cursore sfuma tra le penne di `GRAD_PenArray`, orizzontale o verticale.
 `AMI68X_WATCH=indirizzo` segnala il blocco che cambia un long in memoria:
 così si è trovata la scrittura su ExecBase.
 
@@ -585,9 +599,8 @@ tradotta inline.
 ## Prossimi passi
 
 1. Handler AmigaDOS caricati da disco (oggi i pacchetti li serve ami68x).
-2. Le classi di AmigaOS 3.x che MUI e altri chiedono (colorwheel, gradientslider).
-3. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
-4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+2. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
+3. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura
 
@@ -609,6 +622,7 @@ src/rtg.inc          cybergraphics.library: modi RTG, pixel array, bitmap chunky
 src/audio.c          mixer, audio.device, ahi.device
 src/iffparse.c       iffparse.library
 src/datatypes.inc    datatypes.library: classi picture e sound
+src/colorwheel.inc   colorwheel.gadget e gradientslider.gadget
 src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)

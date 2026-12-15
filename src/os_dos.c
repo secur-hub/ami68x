@@ -1476,7 +1476,8 @@ static var_t *var_find(const char *name)
 #define GVF_BINARY_VAR  0x400
 #define GVF_SAVE_VAR    0x1000
 
-static char *env_file_read(const char *dirname, const char *name)
+/* the whole file, NUL-terminated after *len bytes (binary variables may hold NULs) */
+static char *env_file_read(const char *dirname, const char *name, size_t *len)
 {
     const char *env = assign_lookup(dirname);
     if (!env) return NULL;
@@ -1487,8 +1488,11 @@ static char *env_file_read(const char *dirname, const char *name)
     char tmp[4096];
     size_t n = fread(tmp, 1, sizeof tmp - 1, f);
     fclose(f);
-    tmp[n] = 0;
-    return strdup(tmp);
+    char *r = malloc(n + 1);
+    memcpy(r, tmp, n);
+    r[n] = 0;
+    if (len) *len = n;
+    return r;
 }
 
 static void env_file_write(const char *dirname, const char *name, const char *val, size_t len)
@@ -1508,17 +1512,25 @@ NATIVE(dos_GetVar)
     char *name = host_str(D(1));
     uint32_t buf = D(2), size = D(3), flags = D(4);
     char *val = NULL;
+    size_t len = 0;
     if (!(flags & GVF_GLOBAL_ONLY)) {
         var_t *v = var_find(name);
-        if (v) val = strdup(v->value);
+        if (v) { val = strdup(v->value); len = strlen(val); }
     }
-    if (!val && !(flags & GVF_LOCAL_ONLY)) val = env_file_read("ENV", name);
+    if (!val && !(flags & GVF_LOCAL_ONLY)) val = env_file_read("ENV", name, &len);
     free(name);
     if (!val) { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = (uint32_t)-1; return 0; }
-    if (!(flags & GVF_BINARY_VAR)) { char *nl = strchr(val, '\n'); if (nl) *nl = 0; }
-    size_t len = strlen(val);
-    if (size) guest_strncpy(buf, val, size);
-    D(0) = size ? (len < size ? (uint32_t)len : size - 1) : 0;
+    if (flags & GVF_BINARY_VAR) {                      /* the bytes as they are, no terminator */
+        uint32_t n = len < size ? (uint32_t)len : size;
+        for (uint32_t i = 0; i < n; i++) wr8(buf + i, (uint8_t)val[i]);
+        D(0) = n;
+    } else {
+        char *nl = strchr(val, '\n');
+        if (nl) *nl = 0;
+        len = strlen(val);
+        if (size) guest_strncpy(buf, val, size);
+        D(0) = size ? (len < size ? (uint32_t)len : size - 1) : 0;
+    }
     dos_ioerr_set((uint32_t)len);
     free(val);
     return 0;
@@ -1529,11 +1541,11 @@ NATIVE(dos_SetVar)
     char *name = host_str(D(1));
     uint32_t len = D(3), flags = D(4);
     char *val;
-    if (len == 0xFFFFFFFFu) val = host_str(D(2));
+    if (len == 0xFFFFFFFFu) { val = host_str(D(2)); len = (uint32_t)strlen(val); }
     else { val = malloc(len + 1); memcpy(val, H(D(2)), len); val[len] = 0; }
     if (flags & GVF_GLOBAL_ONLY) {
-        env_file_write("ENV", name, val, strlen(val));
-        if (flags & GVF_SAVE_VAR) env_file_write("ENVARC", name, val, strlen(val));
+        env_file_write("ENV", name, val, len);
+        if (flags & GVF_SAVE_VAR) env_file_write("ENVARC", name, val, len);
         free(name); free(val);
         D(0) = DOSTRUE;
         return 0;

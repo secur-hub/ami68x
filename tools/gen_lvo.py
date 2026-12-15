@@ -49,6 +49,7 @@ SFD_LIBS = [
     ("rexxsyslib.library", "rexxsyslib_lib.sfd"),
     ("lowlevel.library", "lowlevel_lib.sfd"),
     ("amigaguide.library", "amigaguide_lib.sfd"),
+    ("colorwheel.gadget", "colorwheel_lib.sfd"),
 ]
 SFD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "aminet", "NDK3.2", "SFD")
 

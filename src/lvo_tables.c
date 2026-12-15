@@ -1461,6 +1461,10 @@ static const lvo_fn_t fn_amigaguide_library[] = {
     { "", "db/A0" },
     { "GetAmigaGuideString", "id/D0" },
 };
+static const lvo_fn_t fn_colorwheel_gadget[] = {
+    { "ConvertHSBToRGB", "hsb/A0,rgb/A1" },
+    { "ConvertRGBToHSB", "rgb/A0,hsb/A1" },
+};
 
 const lvo_lib_t lvo_libs[] = {
     { "exec.library", 30, 158, fn_exec_library },
@@ -1495,5 +1499,6 @@ const lvo_lib_t lvo_libs[] = {
     { "rexxsyslib.library", 30, 82, fn_rexxsyslib_library },
     { "lowlevel.library", 30, 23, fn_lowlevel_library },
     { "amigaguide.library", 30, 31, fn_amigaguide_library },
+    { "colorwheel.gadget", 30, 2, fn_colorwheel_gadget },
     { 0, 0, 0, 0 }
 };

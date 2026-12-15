@@ -93,6 +93,8 @@ void      gfx_rp_fill(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int 
 void      gfx_rp_fill_pat(uint32_t rp, int x0, int y0, int x1, int y1, int fg, int bg, int mode, uint32_t pat, int size);
 void      gfx_rp_text(uint32_t rp, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode);
 void      gfx_rp_image(uint32_t rp, uint32_t image, int x, int y);
+/* 0xAARRGGBB pixels (alpha 0: left alone); ordered dither on palette screens */
+void      gfx_rp_rgb_pixels(uint32_t rp, int x, int y, int w, int h, const uint32_t *px);
 void      gfx_rp_pixels(uint32_t rp, int dx, int dy, int w, int h, const uint32_t *rgb, const uint8_t *pens,
                         const uint8_t *penmap, int stride, int cx0, int cy0, int cx1, int cy1);
 int       gfx_rp_truecolor(uint32_t rp);
