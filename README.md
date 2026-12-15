@@ -34,6 +34,10 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|---|
 | ![finestra](docs/finestra.png) | ![schermo](docs/schermo.png) |
 
+| Menu con sottomenu e voci a spunta (`tests/vbcc/menu.c`) |
+|---|
+| ![menu](docs/menu.png) |
+
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
   ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
@@ -55,6 +59,14 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   (`AllocBitMap`, `InitBitMap`, disegno off-screen) e blit (`BltBitMap`,
   `BltBitMapRastPort`, `ClipBlit` con minterm), `WritePixelArray8`, pen e
   palette, `WaitTOF` a 50 Hz.
+* **Menu**: con il tasto destro premuto compaiono la barra dei menu, la
+  tendina e i sottomenu; al rilascio arriva `IDCMP_MENUPICK` con il numero
+  standard menu/voce/sottovoce (o `MENUNULL`). Voci a spunta (`CHECKIT`,
+  `MENUTOGGLE`, `MutualExclude`), voci e menu disabilitati, separatori,
+  scorciatoie Amiga destro + tasto (`COMMSEQ`; sull'host il tasto Win/Cmd o
+  AltGr), `ItemAddress`, `OnMenu`/`OffMenu`. Le strutture `Menu`/`MenuItem`
+  scritte a mano e i menu GadTools (`CreateMenusA`, `LayoutMenusA`,
+  `FreeMenus`, `GT_GetIMsg`...) funzionano allo stesso modo.
 * **Intuition**: gadget booleani (anche TOGGLESELECT) e di testo
   (`STRGADGET` con modifica), `IntuiText`, `Border`, `Image` planari,
   `EasyRequest`/`AutoRequest` come message box native, `DrawInfo`, schermo
@@ -66,8 +78,8 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 Opzioni: `-z N` sceglie la scala (pixel host per pixel Amiga, default 2).
 Per i test senza display: `SDL_VIDEODRIVER=dummy`, `AMI68X_EVENTS` (eventi
 scriptati, es. `"300:click:40:30;600:key:a;900:close"`), `AMI68X_SNAPDIR`
-(salva le finestre in BMP), `AMI68X_REQUEST` (risposta automatica ai
-requester). `tests/run_gui.sh` compila e prova i due programmi di esempio.
+(salva le finestre in BMP; anche con l'evento `snap:nome`), `AMI68X_REQUEST` (risposta automatica ai
+requester). `tests/run_gui.sh` compila e prova i tre programmi di esempio.
 
 Senza SDL2 al momento della compilazione ami68x funziona comunque: i
 programmi da riga di comando girano e `OpenWindow()` fallisce in modo pulito.
@@ -237,11 +249,11 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Limiti attuali
 
-* **Interfaccia grafica parziale:** niente menu visibili (il tasto destro
-  produce `MENUPICK` con `MENUNULL`), niente gadget proporzionali funzionanti,
-  GadTools, BOOPSI, ASL e font diversi dal 8×8; sugli schermi custom le
-  finestre che si sovrappongono non vengono ritagliate (manca layers.library)
-  e non si possono trascinare.
+* **Interfaccia grafica parziale:** niente gadget proporzionali funzionanti,
+  gadget GadTools (i menu GadTools invece sì), BOOPSI, ASL e font diversi dal
+  8×8; sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
+  bordo della finestra; sugli schermi custom le finestre che si sovrappongono
+  non vengono ritagliate (manca layers.library) e non si possono trascinare.
 * **Un solo task alla volta:** i comandi lanciati con `SystemTagList()` girano in
   modo sincrono (anche con `SYS_Asynch`); niente `CreateNewProc`/`AddTask` per
   task paralleli. `Wait()` su segnali che nessuno può inviare viene segnalato
@@ -255,8 +267,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Prossimi passi
 
 1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`.
-2. Menu di Intuition, GadTools, gadget proporzionali, layers.library per le
-   finestre sovrapposte sugli schermi custom, font Amiga su disco.
+2. Gadget GadTools e proporzionali, layers.library per le finestre
+   sovrapposte sugli schermi custom, font Amiga su disco.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
 4. Multitasking (task exec su thread o coroutine) per i programmi che lanciano

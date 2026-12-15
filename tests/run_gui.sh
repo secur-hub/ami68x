@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo; do
+for p in finestra schermo menu; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -32,5 +32,12 @@ EV2="1800:click:141:222;1900:key:bs;2000:key:O;2100:key:K;2200:key:return;2400:c
 check schermo "animazione finita" "$EV2"
 check schermo "testo inserito: \"OKscrivi qui\"" "$EV2"
 check schermo "fine" "$EV2"
+EV3="300:rdown:20:5;350:move:20:15;400:rup:20:15;600:amiga:o;800:rdown:100:5;850:move:100:40;900:move:170:50;1000:rup:170:50;1200:rdown:100:5;1250:move:100:52;1300:rup:100:52;1500:rdown:100:5;1550:move:100:25;1600:rup:100:25;1800:amiga:q"
+check menu "menu 0 voce 0 sub 31: Nuovo" "$EV3"
+check menu "menu 0 voce 1 sub 31: Apri" "$EV3"
+check menu "menu 1 voce 3 sub 1: Lento [spuntato]" "$EV3"
+check menu "menu 1 voce 4 sub 31: Griglia [spuntato]" "$EV3"
+check menu "nessuna voce" "$EV3"
+check menu "menu 0 voce 3 sub 31: Esci" "$EV3"
 rm -rf "$W"
 exit $status

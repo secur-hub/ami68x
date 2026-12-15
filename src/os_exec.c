@@ -388,6 +388,13 @@ static void put_msg(uint32_t port, uint32_t msg, int type)
 
 void exec_put_msg(uint32_t port, uint32_t msg) { put_msg(port, msg, NT_MESSAGE); }
 
+void exec_reply_msg(uint32_t msg)
+{
+    uint32_t rp = rd32(msg + MN_REPLYPORT);
+    if (!rp) wr8(msg + LN_TYPE, NT_FREEMSG);
+    else put_msg(rp, msg, NT_REPLYMSG);
+}
+
 NATIVE(ex_PutMsg) { put_msg(A(0), A(1), NT_MESSAGE); return 0; }
 
 NATIVE(ex_GetMsg)

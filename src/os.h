@@ -139,6 +139,7 @@ uint32_t exec_this_task(void);
 void     exec_signal(uint32_t task, uint32_t sigs);
 uint32_t exec_wait(cpu_t *c, uint32_t mask);
 void     exec_put_msg(uint32_t port, uint32_t msg);
+void     exec_reply_msg(uint32_t msg);
 extern void (*g_gui_pump)(int timeout_ms);   /* gfx.c: set while windows are open */
 void     os_check_break(void);
 extern volatile int g_sigint;

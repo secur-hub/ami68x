@@ -168,6 +168,15 @@ static uint64_t now_ms(void)
 }
 
 static void intui_pump(int timeout_ms);
+static void menu_cancel(void);
+
+/* menus currently shown (see "Menus" below) */
+static struct {
+    iwin_t *iw;
+    uint8_t *saved;
+    int menu, item, sub;
+} ms;
+
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -205,6 +214,13 @@ static gscreen_t *find_screen(uint32_t scr)
 static int pen(gscreen_t *s, int which) { return s->pens[which]; }
 
 static char *guest_title(uint32_t a) { return a ? host_str(a) : strdup(""); }
+
+static int toupper_l1(int ch)
+{
+    ch &= 0xFF;
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 0xE0 && ch <= 0xFE && ch != 0xF7)) return ch - 32;
+    return ch;
+}
 
 static void update_pump(void)
 {
@@ -936,6 +952,7 @@ NATIVE(i_CloseWindow)
 {
     iwin_t *iw = find_win(A(0));
     if (!iw) return 0;
+    if (ms.iw == iw) menu_cancel();
     uint32_t win = iw->win, up = rd32(win + W_USERPORT);
     reclaim();
     if (up) remove_window_msgs(up, win);
@@ -1263,6 +1280,512 @@ NATIVE(i_AutoRequest)
 }
 
 /* ------------------------------------------------------------------ */
+/* Menus                                                               */
+/*                                                                     */
+/* While the right button is held, the menu bar, the open menu and its */
+/* submenu are drawn over the window (or custom screen); the pixels    */
+/* underneath are saved and restored afterwards.  Releasing over an    */
+/* item sends IDCMP_MENUPICK with the standard menu/item/sub number.   */
+
+#define MN_NEXT 0
+#define MN_LEFT 4
+#define MN_WIDTH 8
+#define MN_FLAGS 12
+#define MN_NAME 14
+#define MN_FIRSTITEM 18
+#define MI_NEXT 0
+#define MI_LEFT 4
+#define MI_TOP 6
+#define MI_WIDTH 8
+#define MI_HEIGHT 10
+#define MI_FLAGS 12
+#define MI_MUTEX 14
+#define MI_FILL 18
+#define MI_SELFILL 22
+#define MI_COMMAND 26
+#define MI_SUBITEM 28
+#define MI_NEXTSELECT 32
+
+#define CHECKIT 0x0001
+#define ITEMTEXT 0x0002
+#define COMMSEQ 0x0004
+#define MENUTOGGLE 0x0008
+#define ITEMENABLED 0x0010
+#define HIGHFLAGS 0x00C0
+#define HIGHCOMP 0x0040
+#define HIGHBOX 0x0080
+#define HIGHNONE 0x00C0
+#define CHECKED 0x0100
+#define MENUENABLED 0x0001
+#define MENUNULL 0xFFFF
+#define MENU_BAR 11            /* bar height including the trim line */
+
+static uint32_t scratch_rp;     /* RastPort bound to the canvas being drawn */
+
+static uint32_t nth(uint32_t first, int n)
+{
+    uint32_t p = first;
+    for (int i = 0; p && i < n; i++) p = rd32(p);   /* Next is at offset 0 in Menu and MenuItem */
+    return p;
+}
+
+static void item_pos(uint32_t menu, uint32_t item, int *x, int *y)
+{
+    *x = (int16_t)rd16(menu + MN_LEFT) + (int16_t)rd16(item + MI_LEFT);
+    *y = MENU_BAR + (int16_t)rd16(item + MI_TOP);
+}
+
+/* bounding box of a list of items placed relative to (bx, by) */
+static void list_box(uint32_t first, int bx, int by, int *x0, int *y0, int *x1, int *y1)
+{
+    *x0 = *y0 = 32767; *x1 = *y1 = -32768;
+    for (uint32_t it = first; it; it = rd32(it + MI_NEXT)) {
+        int x = bx + (int16_t)rd16(it + MI_LEFT), y = by + (int16_t)rd16(it + MI_TOP);
+        if (x < *x0) *x0 = x;
+        if (y < *y0) *y0 = y;
+        if (x + (int16_t)rd16(it + MI_WIDTH) - 1 > *x1) *x1 = x + (int16_t)rd16(it + MI_WIDTH) - 1;
+        if (y + (int16_t)rd16(it + MI_HEIGHT) - 1 > *y1) *y1 = y + (int16_t)rd16(it + MI_HEIGHT) - 1;
+    }
+}
+
+/* menu highlighting swaps the menu background and text pens, which is what
+ * complementing looks like on a 4-colour Workbench */
+static int menu_xor(gscreen_t *s)
+{
+    int m = pen(s, P_BARBLOCK) ^ pen(s, P_BARDETAIL);
+    return m ? m : (1 << s->depth) - 1;
+}
+
+static void ghost(canvas_t *cv, int x0, int y0, int x1, int y1, int p)
+{
+    for (int y = y0; y <= y1; y += 2)
+        for (int x = x0 + ((y - y0) / 2 & 1) * 2; x <= x1; x += 4) cv_fill(cv, x, y, x, y, p);
+}
+
+static void draw_item(canvas_t *cv, gscreen_t *s, uint32_t it, int x, int y, int hl, int enabled)
+{
+    uint32_t fl = rd16(it + MI_FLAGS), fill = rd32(it + MI_FILL);
+    int w = (int16_t)rd16(it + MI_WIDTH), h = (int16_t)rd16(it + MI_HEIGHT);
+    if (hl && (fl & HIGHFLAGS) == 0 && rd32(it + MI_SELFILL)) fill = rd32(it + MI_SELFILL);   /* HIGHIMAGE */
+    if (fl & ITEMTEXT) { if (fill) print_itext(scratch_rp, fill, x, y); }
+    else if (fill) gfx_rp_image(scratch_rp, fill, x, y);
+    else cv_line(cv, x + 2, y + h / 2, x + w - 3, y + h / 2, pen(s, P_BARDETAIL));   /* separator */
+    if ((fl & CHECKIT) && (fl & CHECKED)) {                     /* check mark */
+        static const uint8_t tick[7] = { 0x01, 0x02, 0x04, 0x88, 0x50, 0x20, 0x00 };
+        for (int r = 0; r < 7; r++)
+            for (int b = 0; b < 8; b++)
+                if (tick[r] & (0x80 >> b)) cv_fill(cv, x + 3 + b, y + (h - 7) / 2 + r, x + 3 + b, y + (h - 7) / 2 + r, pen(s, P_BARDETAIL));
+    }
+    if ((fl & COMMSEQ) && rd8(it + MI_COMMAND)) {               /* Amiga-key shortcut */
+        char k = (char)rd8(it + MI_COMMAND);
+        int kx = x + w - 22, ky = y + (h - 8) / 2;
+        cv_fill(cv, kx, ky, kx + 8, ky + 7, pen(s, P_BARDETAIL));
+        cv_text(cv, kx + 1, ky, "A", 1, pen(s, P_BARBLOCK), 0, 0);
+        cv_text(cv, kx + 11, ky, &k, 1, pen(s, P_BARDETAIL), 0, 0);
+    }
+    if (hl && enabled) {
+        if ((fl & HIGHFLAGS) == HIGHCOMP) cv_xor_rect(cv, x, y, x + w - 1, y + h - 1, menu_xor(s));
+        else if ((fl & HIGHFLAGS) == HIGHBOX) {
+            int m = menu_xor(s);
+            cv_xor_rect(cv, x, y, x + w - 1, y, m); cv_xor_rect(cv, x, y + h - 1, x + w - 1, y + h - 1, m);
+            cv_xor_rect(cv, x, y + 1, x, y + h - 2, m); cv_xor_rect(cv, x + w - 1, y + 1, x + w - 1, y + h - 2, m);
+        }
+    }
+    if (!enabled) ghost(cv, x, y, x + w - 1, y + h - 1, pen(s, P_BARBLOCK));
+}
+
+static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by, int hl, int enabled)
+{
+    int x0, y0, x1, y1;
+    list_box(first, bx, by, &x0, &y0, &x1, &y1);
+    if (x1 < x0) return;
+    cv_fill(cv, x0 - 2, y0 - 1, x1 + 2, y1 + 1, pen(s, P_BARBLOCK));
+    cv_line(cv, x0 - 2, y0 - 1, x0 - 2, y1 + 1, pen(s, P_BARDETAIL));
+    cv_line(cv, x1 + 2, y0 - 1, x1 + 2, y1 + 1, pen(s, P_BARDETAIL));
+    cv_line(cv, x0 - 2, y1 + 1, x1 + 2, y1 + 1, pen(s, P_BARDETAIL));
+    int i = 0;
+    for (uint32_t it = first; it; it = rd32(it + MI_NEXT), i++)
+        draw_item(cv, s, it, bx + (int16_t)rd16(it + MI_LEFT), by + (int16_t)rd16(it + MI_TOP),
+                  i == hl, enabled && (rd16(it + MI_FLAGS) & ITEMENABLED));
+}
+
+static void menu_render(void)
+{
+    iwin_t *iw = ms.iw;
+    canvas_t *cv = iw->cv;
+    gscreen_t *s = iw->scr;
+    memcpy(cv->pix, ms.saved, (size_t)cv->w * cv->h);
+    gfx_bind(scratch_rp, cv, 0, 0, 0, 0, cv->w - 1, cv->h - 1);
+    uint32_t strip = rd32(iw->win + W_MENUSTRIP);
+    cv_fill(cv, 0, 0, cv->w - 1, MENU_BAR - 2, pen(s, P_BARBLOCK));
+    cv_line(cv, 0, MENU_BAR - 1, cv->w - 1, MENU_BAR - 1, pen(s, P_BARTRIM));
+    int i = 0;
+    for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), i++) {
+        int x = (int16_t)rd16(m + MN_LEFT), w = (int16_t)rd16(m + MN_WIDTH);
+        char *name = guest_title(rd32(m + MN_NAME));
+        cv_text(cv, x + 4, 1, name, (int)strlen(name), pen(s, P_BARDETAIL), 0, 0);
+        free(name);
+        if (!(rd16(m + MN_FLAGS) & MENUENABLED)) ghost(cv, x, 0, x + w - 1, MENU_BAR - 2, pen(s, P_BARBLOCK));
+        if (i == ms.menu) cv_xor_rect(cv, x, 0, x + w - 1, MENU_BAR - 2, menu_xor(s));
+    }
+    uint32_t menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
+    if (menu) {
+        int menu_en = rd16(menu + MN_FLAGS) & MENUENABLED;
+        draw_list(cv, s, rd32(menu + MN_FIRSTITEM), (int16_t)rd16(menu + MN_LEFT), MENU_BAR, ms.sub < 0 ? ms.item : -1, menu_en);
+        uint32_t item = ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
+        if (item && rd32(item + MI_SUBITEM)) {
+            int ix, iy;
+            item_pos(menu, item, &ix, &iy);
+            if (ms.sub >= 0) {   /* keep the parent item highlighted */
+                int en = menu_en && (rd16(item + MI_FLAGS) & ITEMENABLED);
+                if (en && (rd16(item + MI_FLAGS) & HIGHFLAGS) != HIGHNONE)
+                    cv_xor_rect(cv, ix, iy, ix + (int16_t)rd16(item + MI_WIDTH) - 1, iy + (int16_t)rd16(item + MI_HEIGHT) - 1, menu_xor(s));
+            }
+            draw_list(cv, s, rd32(item + MI_SUBITEM), ix, iy, ms.sub, menu_en && (rd16(item + MI_FLAGS) & ITEMENABLED));
+        }
+    }
+    cv->dirty = 1;
+}
+
+static int hit_list(uint32_t first, int bx, int by, int x, int y)
+{
+    int i = 0;
+    for (uint32_t it = first; it; it = rd32(it + MI_NEXT), i++) {
+        int ix = bx + (int16_t)rd16(it + MI_LEFT), iy = by + (int16_t)rd16(it + MI_TOP);
+        if (x >= ix && y >= iy && x < ix + (int16_t)rd16(it + MI_WIDTH) && y < iy + (int16_t)rd16(it + MI_HEIGHT)) return i;
+    }
+    return -1;
+}
+
+static void menu_track(int x, int y)
+{
+    uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP);
+    int m = ms.menu, it = -1, sb = -1;
+    if (y < MENU_BAR) {
+        int i = 0;
+        for (uint32_t mn = strip; mn; mn = rd32(mn + MN_NEXT), i++) {
+            int mx = (int16_t)rd16(mn + MN_LEFT);
+            if (x >= mx && x < mx + (int16_t)rd16(mn + MN_WIDTH)) { m = i; break; }
+        }
+    } else if (m >= 0) {
+        uint32_t menu = nth(strip, m);
+        if (ms.item >= 0) {
+            uint32_t cur = nth(rd32(menu + MN_FIRSTITEM), ms.item);
+            if (cur && rd32(cur + MI_SUBITEM)) {
+                int ix, iy;
+                item_pos(menu, cur, &ix, &iy);
+                sb = hit_list(rd32(cur + MI_SUBITEM), ix, iy, x, y);
+                if (sb >= 0) it = ms.item;
+            }
+        }
+        if (sb < 0) it = hit_list(rd32(menu + MN_FIRSTITEM), (int16_t)rd16(menu + MN_LEFT), MENU_BAR, x, y);
+        if (it < 0 && sb < 0 && ms.item >= 0) {
+            /* between the item and its submenu: keep the submenu open */
+            uint32_t cur = nth(rd32(menu + MN_FIRSTITEM), ms.item);
+            if (cur && rd32(cur + MI_SUBITEM)) {
+                int ix, iy, x0, y0, x1, y1;
+                item_pos(menu, cur, &ix, &iy);
+                list_box(rd32(cur + MI_SUBITEM), ix, iy, &x0, &y0, &x1, &y1);
+                if (x >= x0 - 3 && x <= x1 + 3 && y >= y0 - 2 && y <= y1 + 2) it = ms.item;
+            }
+        }
+    }
+    if (m != ms.menu || it != ms.item || sb != ms.sub) {
+        ms.menu = m; ms.item = it; ms.sub = sb;
+        menu_render();
+    }
+}
+
+static void menu_begin(iwin_t *iw, int x, int y)
+{
+    ms.iw = iw;
+    ms.saved = malloc((size_t)iw->cv->w * iw->cv->h);
+    memcpy(ms.saved, iw->cv->pix, (size_t)iw->cv->w * iw->cv->h);
+    ms.menu = ms.item = ms.sub = -1;
+    menu_render();
+    menu_track(x, y);
+}
+
+static void menu_cancel(void)
+{
+    if (!ms.iw) return;
+    memcpy(ms.iw->cv->pix, ms.saved, (size_t)ms.iw->cv->w * ms.iw->cv->h);
+    ms.iw->cv->dirty = 1;
+    free(ms.saved);
+    ms.saved = NULL;
+    ms.iw = NULL;
+}
+
+/* select an item: check marks, mutual exclusion, NextSelect */
+static void select_item(uint32_t list, uint32_t it)
+{
+    uint32_t fl = rd16(it + MI_FLAGS);
+    if (fl & CHECKIT) {
+        fl = (fl & MENUTOGGLE) ? fl ^ CHECKED : fl | CHECKED;
+        wr16(it + MI_FLAGS, fl);
+        uint32_t mx = rd32(it + MI_MUTEX);
+        int i = 0;
+        for (uint32_t o = list; o && i < 32; o = rd32(o + MI_NEXT), i++)
+            if (o != it && (mx & (1u << i))) wr16(o + MI_FLAGS, rd16(o + MI_FLAGS) & ~CHECKED);
+    }
+    wr16(it + MI_NEXTSELECT, MENUNULL);
+}
+
+static uint32_t menu_code(int m, int it, int sb) { return (uint32_t)(m & 31) | (uint32_t)(it & 63) << 5 | (uint32_t)(sb < 0 ? 31 : sb & 31) << 11; }
+
+static void menu_finish(void)
+{
+    iwin_t *iw = ms.iw;
+    uint32_t strip = rd32(iw->win + W_MENUSTRIP), code = MENUNULL;
+    uint32_t menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
+    uint32_t item = menu && ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
+    if (item && (rd16(menu + MN_FLAGS) & MENUENABLED) && (rd16(item + MI_FLAGS) & ITEMENABLED)) {
+        uint32_t subs = rd32(item + MI_SUBITEM);
+        if (!subs) {
+            select_item(rd32(menu + MN_FIRSTITEM), item);
+            code = menu_code(ms.menu, ms.item, -1);
+        } else if (ms.sub >= 0) {
+            uint32_t sub = nth(subs, ms.sub);
+            if (sub && (rd16(sub + MI_FLAGS) & ITEMENABLED)) {
+                select_item(subs, sub);
+                code = menu_code(ms.menu, ms.item, ms.sub);
+            }
+        }
+    }
+    menu_cancel();
+    post(iw, IDCMP_MENUPICK, code, 0, 0);
+}
+
+/* Right-Amiga + key */
+static int menu_shortcut(iwin_t *iw, int key)
+{
+    uint32_t strip = rd32(iw->win + W_MENUSTRIP);
+    int mi = 0;
+    for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), mi++) {
+        if (!(rd16(m + MN_FLAGS) & MENUENABLED)) continue;
+        int ii = 0;
+        for (uint32_t it = rd32(m + MN_FIRSTITEM); it; it = rd32(it + MI_NEXT), ii++) {
+            uint32_t fl = rd16(it + MI_FLAGS);
+            if ((fl & COMMSEQ) && (fl & ITEMENABLED) && toupper_l1((int)rd8(it + MI_COMMAND)) == toupper_l1(key)) {
+                select_item(rd32(m + MN_FIRSTITEM), it);
+                post(iw, IDCMP_MENUPICK, menu_code(mi, ii, -1), 0, 0);
+                return 1;
+            }
+            int si = 0;
+            for (uint32_t sb = rd32(it + MI_SUBITEM); sb; sb = rd32(sb + MI_NEXT), si++) {
+                uint32_t sf = rd16(sb + MI_FLAGS);
+                if ((sf & COMMSEQ) && (sf & ITEMENABLED) && (fl & ITEMENABLED) && toupper_l1((int)rd8(sb + MI_COMMAND)) == toupper_l1(key)) {
+                    select_item(rd32(it + MI_SUBITEM), sb);
+                    post(iw, IDCMP_MENUPICK, menu_code(mi, ii, si), 0, 0);
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* decode a menu number into the Menu / MenuItem / sub item */
+static uint32_t menu_lookup(uint32_t strip, uint32_t num, uint32_t *menu_out, uint32_t *item_out)
+{
+    if ((num & 0xFFFF) == MENUNULL) return 0;
+    uint32_t m = num & 31, it = (num >> 5) & 63, sb = (num >> 11) & 31;
+    uint32_t menu = m < 31 ? nth(strip, (int)m) : 0;
+    if (menu_out) *menu_out = menu;
+    if (!menu || it == 63) return 0;
+    uint32_t item = nth(rd32(menu + MN_FIRSTITEM), (int)it);
+    if (item_out) *item_out = item;
+    if (!item || sb == 31) return item;
+    return nth(rd32(item + MI_SUBITEM), (int)sb);
+}
+
+NATIVE(i_ItemAddress) { D(0) = menu_lookup(A(0), D(0), NULL, NULL); return 0; }
+
+static void on_off_menu(cpu_t *c, int on)
+{
+    uint32_t strip = rd32(A(0) + W_MENUSTRIP), menu = 0, item = 0, num = D(0);
+    uint32_t target = menu_lookup(strip, num, &menu, &item);
+    if (((num >> 5) & 63) == 63) {                       /* NOITEM: the whole menu */
+        if (menu) wr16(menu + MN_FLAGS, on ? rd16(menu + MN_FLAGS) | MENUENABLED : rd16(menu + MN_FLAGS) & ~MENUENABLED);
+    } else if (target) {
+        wr16(target + MI_FLAGS, on ? rd16(target + MI_FLAGS) | ITEMENABLED : rd16(target + MI_FLAGS) & ~ITEMENABLED);
+    }
+}
+
+NATIVE(i_OnMenu)  { on_off_menu(c, 1); return 0; }
+NATIVE(i_OffMenu) { on_off_menu(c, 0); return 0; }
+
+/* ------------------------------------------------------------------ */
+/* gadtools.library: menus built from NewMenu arrays                   */
+
+#define NM_TITLE 1
+#define NM_ITEM 2
+#define NM_SUB 3
+#define NM_IGNORE 64
+#define MENU_IMAGE 128
+
+typedef struct { uint32_t first; uint32_t *ptr; uint32_t *size; int n, cap; } gtmenu_t;
+static gtmenu_t gtmenus[16];
+
+static uint32_t gt_alloc(gtmenu_t *g, uint32_t size)
+{
+    uint32_t a = mem_alloc(size, MEMF_PUBLIC | MEMF_CLEAR);
+    if (g->n == g->cap) {
+        g->cap = g->cap ? g->cap * 2 : 32;
+        g->ptr = realloc(g->ptr, g->cap * sizeof *g->ptr);
+        g->size = realloc(g->size, g->cap * sizeof *g->size);
+    }
+    g->ptr[g->n] = a; g->size[g->n] = size; g->n++;
+    return a;
+}
+
+static uint32_t gt_item(gtmenu_t *g, uint32_t nm, int frontpen)
+{
+    uint32_t it = gt_alloc(g, 34 + 4);                   /* MenuItem + GTMENUITEM_USERDATA */
+    uint32_t label = rd32(nm + 2), fl = rd16(nm + 10), type = rd8(nm);
+    uint32_t iflags = ITEMENABLED | HIGHCOMP;
+    if (fl & ITEMENABLED) iflags &= ~ITEMENABLED;        /* NM_ITEMDISABLED */
+    iflags |= fl & (CHECKIT | CHECKED | MENUTOGGLE);
+    if (label == 0xFFFFFFFFu) {                          /* NM_BARLABEL: separator */
+        iflags = HIGHNONE;
+    } else if (type & MENU_IMAGE) {
+        wr32(it + MI_FILL, label);
+    } else {
+        uint32_t txt = gt_alloc(g, 20);                  /* IntuiText */
+        wr8(txt, (uint32_t)frontpen);
+        wr8(txt + 1, 0);
+        wr8(txt + 2, JAM1);
+        wr16(txt + 4, (fl & CHECKIT) ? 19 : 0);          /* CHECKWIDTH */
+        wr16(txt + 6, 1);
+        wr32(txt + 12, label);
+        wr32(it + MI_FILL, txt);
+        iflags |= ITEMTEXT;
+    }
+    uint32_t comm = rd32(nm + 6);
+    if (comm && !(fl & COMMSEQ) && rd8(comm)) { iflags |= COMMSEQ; wr8(it + MI_COMMAND, rd8(comm)); }
+    wr16(it + MI_FLAGS, iflags);
+    wr32(it + MI_MUTEX, rd32(nm + 12));
+    wr32(it + 34, rd32(nm + 16));                        /* user data */
+    return it;
+}
+
+NATIVE(gt_CreateMenusA)
+{
+    int gi;
+    for (gi = 0; gi < 16; gi++) if (!gtmenus[gi].first) break;
+    if (gi == 16) { D(0) = 0; return 0; }
+    gtmenu_t *g = &gtmenus[gi];
+    g->n = 0;
+    int frontpen = 1;
+    for (uint32_t p = A(1), t; (t = next_tag(&p));) if (rd32(t) == 0x80080032) frontpen = (int)rd32(t + 4);   /* GTMN_FrontPen */
+    uint32_t first = 0, lastmenu = 0, lastitem = 0, lastsub = 0;
+    for (uint32_t nm = A(0); rd8(nm); nm += 20) {
+        uint32_t type = rd8(nm) & ~(uint32_t)MENU_IMAGE;
+        if (rd8(nm) & NM_IGNORE) continue;
+        if (type == NM_TITLE) {
+            uint32_t m = gt_alloc(g, 30 + 4);            /* Menu + GTMENU_USERDATA */
+            wr32(m + MN_NAME, rd32(nm + 2));
+            wr16(m + MN_FLAGS, (rd16(nm + 10) & MENUENABLED) ? 0 : MENUENABLED);   /* NM_MENUDISABLED */
+            wr32(m + 30, rd32(nm + 16));
+            if (lastmenu) wr32(lastmenu + MN_NEXT, m); else first = m;
+            lastmenu = m; lastitem = 0; lastsub = 0;
+        } else if (type == NM_ITEM && lastmenu) {
+            uint32_t it = gt_item(g, nm, frontpen);
+            if (lastitem) wr32(lastitem + MI_NEXT, it); else wr32(lastmenu + MN_FIRSTITEM, it);
+            lastitem = it; lastsub = 0;
+        } else if (type == NM_SUB && lastitem) {
+            uint32_t sb = gt_item(g, nm, frontpen);
+            if (lastsub) wr32(lastsub + MI_NEXT, sb); else wr32(lastitem + MI_SUBITEM, sb);
+            lastsub = sb;
+        }
+    }
+    g->first = first;
+    if (!first) { for (int i = 0; i < g->n; i++) mem_free(g->ptr[i], g->size[i]); g->n = 0; }
+    D(0) = first;
+    return 0;
+}
+
+NATIVE(gt_FreeMenus)
+{
+    for (int i = 0; i < 16; i++) {
+        gtmenu_t *g = &gtmenus[i];
+        if (!g->first || g->first != A(0)) continue;
+        for (int k = 0; k < g->n; k++) mem_free(g->ptr[k], g->size[k]);
+        g->n = 0;
+        g->first = 0;
+    }
+    return 0;
+}
+
+static int text_width(uint32_t it)
+{
+    uint32_t fl = rd16(it + MI_FLAGS), fill = rd32(it + MI_FILL);
+    int w = 0;
+    if ((fl & ITEMTEXT) && fill) {
+        uint32_t s = rd32(fill + 12), n = 0;
+        while (s && rd8(s + n) && n < 256) n++;
+        w = (int)n * 8 + (int16_t)rd16(fill + 4);
+    } else if (fill) w = (int16_t)rd16(fill + 4) + (int16_t)rd16(fill);
+    if (fl & COMMSEQ) w += 27 + 8;                       /* COMMWIDTH */
+    return w + 8;
+}
+
+static void layout_items(uint32_t first, int x)
+{
+    int w = 40, y = 0;
+    for (uint32_t it = first; it; it = rd32(it + MI_NEXT)) { int tw = text_width(it); if (tw > w) w = tw; }
+    for (uint32_t it = first; it; it = rd32(it + MI_NEXT)) {
+        int bar = !(rd16(it + MI_FLAGS) & ITEMTEXT) && !rd32(it + MI_FILL);
+        int h = bar ? 6 : 10;
+        if (!bar && !(rd16(it + MI_FLAGS) & ITEMTEXT) && rd32(it + MI_FILL)) h = (int16_t)rd16(rd32(it + MI_FILL) + 6) + 2;
+        wr16(it + MI_LEFT, (uint32_t)x);
+        wr16(it + MI_TOP, (uint32_t)y);
+        wr16(it + MI_WIDTH, (uint32_t)w);
+        wr16(it + MI_HEIGHT, (uint32_t)h);
+        y += h;
+        if (rd32(it + MI_SUBITEM)) layout_items(rd32(it + MI_SUBITEM), w - 12);   /* to the right of the parent */
+    }
+}
+
+NATIVE(gt_LayoutMenusA)
+{
+    int x = 5;
+    for (uint32_t m = A(0); m; m = rd32(m + MN_NEXT)) {
+        char *name = guest_title(rd32(m + MN_NAME));
+        int w = (int)strlen(name) * 8 + 8;
+        free(name);
+        wr16(m + MN_LEFT, (uint32_t)x);
+        wr16(m + MN_WIDTH, (uint32_t)w);
+        wr16(m + 10, MENU_BAR - 1);                       /* Height */
+        layout_items(rd32(m + MN_FIRSTITEM), 0);
+        x += w + 8;
+    }
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(gt_LayoutMenuItemsA) { layout_items(A(0), 0); D(0) = DOSTRUE; return 0; }
+NATIVE(gt_GetVisualInfoA) { D(0) = A(0) ? A(0) : 1; return 0; }   /* any non-NULL token */
+
+NATIVE(gt_GetIMsg)
+{
+    uint32_t port = A(0);
+    if (g_gui_pump && !rd32(rd32(port + MP_MSGLIST) + LN_SUCC)) g_gui_pump(0);
+    D(0) = list_remhead(port + MP_MSGLIST);
+    return 0;
+}
+
+NATIVE(gt_ReplyIMsg) { if (A(1)) exec_reply_msg(A(1)); return 0; }
+
+static const native_def_t gadtools_natives[] = {
+    { "CreateMenusA", gt_CreateMenusA }, { "FreeMenus", gt_FreeMenus }, { "LayoutMenusA", gt_LayoutMenusA },
+    { "LayoutMenuItemsA", gt_LayoutMenuItemsA }, { "GetVisualInfoA", gt_GetVisualInfoA }, { "FreeVisualInfo", i_Nop },
+    { "GT_GetIMsg", gt_GetIMsg }, { "GT_ReplyIMsg", gt_ReplyIMsg }, { "GT_RefreshWindow", i_Nop },
+    { "GT_BeginRefresh", i_Nop }, { "GT_EndRefresh", i_Nop },
+    { 0, 0 }
+};
+
+/* ------------------------------------------------------------------ */
 /* Input                                                               */
 
 static iwin_t *win_for_disp(disp_t *d, int sx, int sy, int *wx, int *wy)
@@ -1334,6 +1857,12 @@ static void string_key(iwin_t *iw, int ch, int raw)
 static void handle(const disp_event_t *ev)
 {
     int wx = ev->x, wy = ev->y;
+    if (ms.iw) {                                     /* menus are showing */
+        if (ev->type == DE_MOTION) menu_track(ev->x, ev->y);
+        else if (ev->type == DE_BUTTON && ev->button == 3 && !ev->down) menu_finish();
+        else if ((ev->type == DE_FOCUS && !ev->gained) || ev->type == DE_CLOSE) { iwin_t *mw = ms.iw; menu_cancel(); post(mw, IDCMP_MENUPICK, MENUNULL, 0, 0); }
+        return;
+    }
     iwin_t *iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
     if (!iw) return;
     uint32_t fl = rd32(iw->win + W_FLAGS);
@@ -1414,14 +1943,18 @@ static void handle(const disp_event_t *ev)
         } else if (ev->button == 3) {
             if ((fl & WFLG_RMBTRAP) || !rd32(iw->win + W_MENUSTRIP))
                 post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x69 : 0xE9, (uint32_t)ev->qual, 0);
-            else if (!ev->down)
-                post(iw, IDCMP_MENUPICK, 0xFFFF, (uint32_t)ev->qual, 0);         /* MENUNULL: no menu UI yet */
+            else if (ev->down) {
+                if (!iw->active) activate(iw);
+                menu_begin(iw, ev->x, ev->y);
+            }
         } else {
             post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x6A : 0xEA, (uint32_t)ev->qual, 0);
         }
         break;
     case DE_KEY: {
         uint32_t idcmp = rd32(iw->win + W_IDCMPFLAGS);
+        /* Right-Amiga (host: Win/Cmd key, or AltGr) + key: menu shortcut */
+        if (ev->down && (ev->qual & 0xA0) && ev->key && rd32(iw->win + W_MENUSTRIP) && menu_shortcut(iw, ev->key)) break;
         if (iw->strgad && ev->down) {
             if (ev->vanilla >= 0 || ev->rawkey == 0x4F || ev->rawkey == 0x4E) string_key(iw, ev->vanilla, ev->rawkey);
             break;
@@ -1480,6 +2013,12 @@ static void scripted(void)
             ev.down = 0; handle(&ev);
         } else if (!strcmp(f[1], "move")) {
             ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+        } else if (!strcmp(f[1], "down") || !strcmp(f[1], "up") || !strcmp(f[1], "rdown") || !strcmp(f[1], "rup")) {
+            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+            ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = f[1][f[1][0] == 'r'] == 'd'; handle(&ev);
+        } else if (!strcmp(f[1], "amiga") && nf > 2) {          /* Right-Amiga + key */
+            ev.type = DE_KEY; ev.down = 1; ev.qual = 0x80; ev.key = (unsigned char)f[2][0]; handle(&ev);
+            ev.down = 0; handle(&ev);
         } else if (!strcmp(f[1], "key") && nf > 2) {
             static const struct { const char *n; int raw, van; } named[] = {
                 { "return", 0x44, 13 }, { "esc", 0x45, 27 }, { "bs", 0x41, 8 }, { "tab", 0x42, 9 }, { "del", 0x46, 127 },
@@ -1558,7 +2097,7 @@ static const native_def_t intuition_natives[] = {
     { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_Nop }, { "EndRefresh", i_Nop },
     { "SetPointer", i_Nop }, { "ClearPointer", i_Nop }, { "SetWindowPointerA", i_Nop },
     { "SetMenuStrip", i_SetMenuStrip }, { "ClearMenuStrip", i_ClearMenuStrip }, { "ResetMenuStrip", i_ResetMenuStrip },
-    { "OnMenu", i_Nop }, { "OffMenu", i_Nop }, { "ItemAddress", i_Zero },
+    { "OnMenu", i_OnMenu }, { "OffMenu", i_OffMenu }, { "ItemAddress", i_ItemAddress },
     { "DisplayBeep", i_DisplayBeep }, { "CurrentTime", i_CurrentTime }, { "DoubleClick", i_DoubleClick },
     { "PrintIText", i_PrintIText }, { "DrawBorder", i_DrawBorder }, { "DrawImage", i_DrawImage },
     { "DrawImageState", i_DrawImageState }, { "EraseImage", i_EraseImage }, { "IntuiTextLength", i_IntuiTextLength },
@@ -1574,6 +2113,7 @@ static const native_def_t intuition_natives[] = {
 void intui_init(void)
 {
     hle_register("intuition.library", intuition_natives);
+    hle_register("gadtools.library", gadtools_natives);
 }
 
 void intui_lib_init(uint32_t base)
@@ -1581,4 +2121,5 @@ void intui_lib_init(uint32_t base)
     ibase = base;
     gfx_ensure_font();
     wb_init();
+    if (!scratch_rp) { scratch_rp = mem_alloc(RP_SIZE, MEMF_PUBLIC); gfx_init_rastport(scratch_rp); }
 }
