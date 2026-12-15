@@ -334,7 +334,7 @@ static void rp_text_center(uint32_t rp, int x, int y, int w, int h, uint32_t s, 
     if (!s) return;
     int n = 0;
     while (n < 256 && rd8(s + (uint32_t)n)) n++;
-    char buf[257];
+    char buf[257] = { 0 };
     int k = 0, ul = -1;
     for (int i = 0; i < n; i++) {
         if (rd8(s + (uint32_t)i) == '_' && i + 1 < n && ul < 0) { ul = k; continue; }

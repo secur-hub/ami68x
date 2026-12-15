@@ -194,6 +194,10 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   * Senza scheda audio il mixer va a tempo reale su un suo thread;
     `AMI68X_AUDIO_WAV=file.wav` salva l'uscita (così la verificano i test),
     `AMI68X_AUDIO=none` la scarta.
+* **Pacchetti DOS**: `DoPkt`, `SendPkt`, `WaitPkt`, `ReplyPkt`, e un
+  `PutMsg` di un pacchetto alla porta del filesystem (`fh_Type`) come fa
+  asyncio.library: `ACTION_READ`, `ACTION_WRITE`, `ACTION_SEEK`,
+  `ACTION_END`, `ACTION_FLUSH`, `ACTION_IS_FILESYSTEM`.
 * **iffparse.library** nativa: lettura con `ParseIFF` in modalità SCAN e
   STEP, `PropChunk`, `StopChunk`, `CollectionChunk`, `StopOnExit`,
   `FindProp`, `FindCollection`, `CurrentChunk`, `ParentChunk`,
@@ -484,7 +488,7 @@ tradotta inline.
 
 ## Prossimi passi
 
-1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
+1. Handler AmigaDOS caricati da disco (oggi i pacchetti li serve ami68x), priorità dei task.
 2. MUI e reqtools (servono a provarli i binari di Aminet).
 3. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.

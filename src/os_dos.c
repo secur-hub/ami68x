@@ -267,6 +267,7 @@ typedef struct {
 
 static hfile_t *files[MAXF];
 static uint32_t dummy_port;
+void dos_packets_init(void);
 static uint32_t fh_stdin, fh_stdout, fh_stderr;
 
 static hfile_t *hf_get(uint32_t bptr)
@@ -3031,6 +3032,8 @@ void dos_init(void)
 {
     hle_register("dos.library", dos_natives);
     dummy_port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
+    g_dos_handler_port = dummy_port;
+    dos_packets_init();
     wr8(dummy_port + LN_TYPE, NT_MSGPORT);
     list_init(dummy_port + MP_MSGLIST);
 }
@@ -3138,3 +3141,114 @@ int32_t dos_fh_read(uint32_t fh, uint32_t buf, int32_t n) { return dos_call3(dos
 int32_t dos_fh_write(uint32_t fh, uint32_t buf, int32_t n) { return dos_call3(dos_Write, fh, buf, (uint32_t)n); }
 int32_t dos_fh_seek(uint32_t fh, int32_t off, int32_t mode) { return dos_call3(dos_Seek, fh, (uint32_t)off, (uint32_t)mode); }
 const char *dos_lock_path(uint32_t bptr) { return lk_path(bptr); }
+
+/* ------------------------------------------------------------------ */
+/* DOS packets: programs (asyncio.library, ...) talk to the handler port
+ * of a filehandle (fh_Type) directly.  Every file and lock here points at
+ * one port; a message put there is served at once and replied. */
+
+#define ACTION_READ 82
+#define ACTION_WRITE 87
+#define ACTION_SEEK 1008
+#define ACTION_END 1007
+#define ACTION_FLUSH 27
+#define ACTION_IS_FILESYSTEM 1027
+#define ACTION_WAIT_CHAR 20
+#define ACTION_SET_FILE_SIZE 1022
+
+uint32_t g_dos_handler_port;
+
+static void packet_do(uint32_t dp)
+{
+    uint32_t type = rd32(dp + 8), a1 = rd32(dp + 20), a2 = rd32(dp + 24), a3 = rd32(dp + 28);
+    int32_t res1 = 0, res2 = 0;
+    hfile_t *h = a1 >= 1 && a1 <= MAXF ? files[a1 - 1] : NULL;
+    uint32_t fh = h ? MKBADDR(h->fh) : 0;
+    switch (type) {
+    case ACTION_READ:
+        if (!h) { res1 = -1; res2 = ERROR_OBJECT_WRONG_TYPE; break; }
+        res1 = dos_fh_read(fh, a2, (int32_t)a3);
+        if (res1 < 0) res2 = (int32_t)rd32(cur_proc() + PR_RESULT2);
+        break;
+    case ACTION_WRITE:
+        if (!h) { res1 = -1; res2 = ERROR_OBJECT_WRONG_TYPE; break; }
+        res1 = dos_fh_write(fh, a2, (int32_t)a3);
+        break;
+    case ACTION_SEEK:
+        if (!h) { res1 = -1; res2 = ERROR_OBJECT_WRONG_TYPE; break; }
+        res1 = dos_fh_seek(fh, (int32_t)a2, (int32_t)a3);
+        if (res1 < 0) res2 = ERROR_SEEK_ERROR;
+        break;
+    case ACTION_FLUSH: dos_flush_all(); res1 = DOSTRUE; break;
+    case ACTION_END: res1 = DOSTRUE; break;          /* Close() does the real work */
+    case ACTION_IS_FILESYSTEM: res1 = DOSTRUE; break;
+    case ACTION_WAIT_CHAR: res1 = DOSTRUE; break;
+    default: res1 = 0; res2 = ERROR_ACTION_NOT_KNOWN;
+    }
+    wr32(dp + 12, (uint32_t)res1);
+    wr32(dp + 16, (uint32_t)res2);
+}
+
+/* called by exec's PutMsg for the handler port */
+void dos_packet(uint32_t msg)
+{
+    uint32_t dp = rd32(msg + LN_NAME);
+    if (!dp || !mem_valid(dp, 48)) return;
+    packet_do(dp);
+    uint32_t reply = rd32(dp + 4);
+    wr32(dp + 4, g_dos_handler_port);
+    if (reply && reply != g_dos_handler_port) exec_put_msg(reply, rd32(dp) ? rd32(dp) : msg);
+}
+
+NATIVE(dos_DoPkt)
+{
+    uint32_t port = D(1);
+    uint32_t sp = mem_alloc(68, MEMF_PUBLIC | MEMF_CLEAR), dp = sp + 20;
+    wr32(sp + LN_NAME, dp);
+    wr32(dp, sp);
+    wr32(dp + 8, D(2));
+    for (int i = 0; i < 5; i++) wr32(dp + 20 + 4 * (uint32_t)i, c->d[3 + i]);
+    if (port == g_dos_handler_port || !port) packet_do(dp);
+    else {
+        warn("DoPkt to a handler of its own ($%08x): not supported", port);
+        wr32(dp + 12, 0); wr32(dp + 16, ERROR_ACTION_NOT_KNOWN);
+    }
+    D(0) = rd32(dp + 12);
+    dos_ioerr_set(rd32(dp + 16));
+    D(1) = rd32(dp + 16);
+    mem_free(sp, 68);
+    return 0;
+}
+
+NATIVE(dos_SendPkt)
+{
+    uint32_t dp = D(1), port = D(2), rp = D(3);
+    wr32(dp + 4, rp);
+    uint32_t msg = rd32(dp);
+    wr32(msg + LN_NAME, dp);
+    exec_put_msg(port, msg);
+    return 0;
+}
+
+NATIVE(dos_WaitPkt)
+{
+    uint32_t port = cur_proc() + PR_MSGPORT;
+    while (!rd32(rd32(port + MP_MSGLIST) + LN_SUCC)) exec_wait(c, 1u << (rd8(port + MP_SIGBIT) & 31));
+    uint32_t msg = list_remhead(port + MP_MSGLIST);
+    D(0) = msg ? rd32(msg + LN_NAME) : 0;
+    return 0;
+}
+
+NATIVE(dos_ReplyPkt)
+{
+    uint32_t dp = D(1);
+    wr32(dp + 12, D(2)); wr32(dp + 16, D(3));
+    uint32_t reply = rd32(dp + 4);
+    if (reply) exec_put_msg(reply, rd32(dp));
+    return 0;
+}
+
+static const native_def_t dos_pkt_natives[] = {
+    { "DoPkt", dos_DoPkt }, { "SendPkt", dos_SendPkt }, { "WaitPkt", dos_WaitPkt }, { "ReplyPkt", dos_ReplyPkt }, { 0, 0 }
+};
+void dos_packets_init(void) { hle_register("dos.library", dos_pkt_natives); }
