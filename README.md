@@ -458,6 +458,16 @@ Provato con `tests/vbcc/disco.c` (file lunghi a pezzi, `SetFileSize`,
 cartelle, rinomina, protezioni, commenti, cento file nella stessa cartella,
 disco pieno con `ERROR_DISK_FULL`) su OFS e FFS, e con `tests/vbcc/sudisco.c`
 avviato dal dischetto; le immagini usate dopo i test passano `xdftool fsck`.
+I comandi di AmigaOS 3.1 presi da un dischetto Workbench vero girano
+così: `Dir` (anche `ALL`), `List`, `Copy ... ALL`, `Delete ... ALL`,
+`MakeDir`, `Rename`, `Protect`, `Filenote`, `Search` (anche `PATTERN`),
+`Sort`, `Join`, `Type`, `Info`, `Avail`, `Version`, `Which`, `Eval`, `Date`,
+`Assign`. Per loro `MatchFirst`/`MatchNext` entrano nelle cartelle
+(`APF_DODIR`/`APF_DIDDIR`), `MatchPattern` accetta i pattern già compilati
+(`P_ANY`...) che Search costruisce a mano, e c'è la lista dei residenti
+(`AddSegment`/`FindSegment`/`RemSegment` e il comando interno `Resident`).
+Con `-A C=DF0:C` un assign può puntare a una cartella di un disco montato.
+
 Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
 a programma avviato, il `Delete` integrato della mini-shell lavora solo
 sull'host.
@@ -567,7 +577,7 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -s           fermati alla prima funzione di libreria non implementata
   -m <MB>      fast RAM (default 64)
   -S <KB>      stack (default 256)
-  -A NOME=dir  aggiungi un assign
+  -A NOME=dir  aggiungi un assign (anche verso un disco montato: -A C=DF0:C)
   -P dir       aggiungi una directory al path dei comandi (processi figli)
   -M NOME=file monta un device servito da un handler AmigaDOS: file è una
                voce DOSDrivers, una MountList, l'handler stesso o
@@ -687,7 +697,11 @@ tradotta inline.
   chiamarlo li riceve in ritardo. I datatypes non salvano (`SaveDTObjectA`),
   niente animazioni né testo.
 * La mini-shell non ha script, variabili, alias né altri comandi integrati oltre
-  a `Delete` e `Mount`.
+  a `Delete`, `Mount` e `Resident`: la `Startup-Sequence` di un dischetto
+  ancora non gira.
+* `workbench.library` e `icon.library` di AmigaOS 3.1 stanno nella ROM
+  Kickstart, non sui dischetti: al loro posto c'è l'icon.library nativa di
+  ami68x, e un desktop Workbench ancora non c'è.
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
   richiede un emulatore completo: ami68x lo riconosce e lo dice.

@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -441,6 +441,17 @@ for e in "PROGDIR: Programmi:c" "PROGDIR:/leggimi: Questo e' un dischetto di pro
     if echo "$out" | grep -qF "$e"; then echo "ok    sudisco: $e"; else echo "FAIL  sudisco: expected \"$e\""; echo "$out"; status=1; fi
 done
 
+# what AmigaOS's own commands need: MatchFirst/MatchNext entering
+# directories, hand-compiled patterns, the resident list, -A to a disk
+mkdir -p albero/a/b && echo uno > albero/a/uno.txt && echo due > albero/a/b/due.txt && echo x > albero/a/note.doc && echo r > albero/radice
+python3 "$MK" comandi.adf -n Prova albero/a=a albero/radice=radice eco=c/eco >/dev/null
+out=$(timeout 60 "$A" -M DF0=comandi.adf -A X=DF0:a comandi 2>&1)
+for e in "DF0:: DF0:> DF0:a> DF0:a/b> DF0:a/b/due.txt <b DF0:a/note.doc DF0:a/uno.txt <a DF0:c> DF0:c/eco <c DF0:radice <Prova (232)" \
+         "DF0:a/#?.txt: DF0:a/uno.txt (232)" "Prova:a/b: Prova:a/b> Prova:a/b/due.txt <b (232)" "token a mano: 1 0" \
+         "ParsePatternNoCase: 1 0" "FindSegment: si, uso 0" "eco: dalla lista dei residenti" "Eco residente: 0" \
+         "FindSegment di sistema: no" "dopo REMOVE: no" "X: e' Prova:a"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    comandi: $e"; else echo "FAIL  comandi: expected \"$e\""; echo "$out"; status=1; fi
+done
 # diskfont.library: Amiga fonts made from the X11 "Clean" fonts
 X=/usr/share/fonts/X11/misc
 if [ -f $X/clR8x13.pcf.gz ] && python3 -c "import PIL" 2>/dev/null; then

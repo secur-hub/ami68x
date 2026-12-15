@@ -1612,18 +1612,39 @@ void dos_home_from(const char *aname)
  * with the registers and the stack AmigaDOS gives a program. */
 static char *boot_prog;
 
+static uint32_t boot_seg;                          /* a program already loaded from the host */
+static char *defer_name[32], *defer_target[32];
+static int ndefer;
+
+/* -A NAME=DEV:path to a mounted device: made once its handler can answer */
+void dos_defer_assign(const char *name, const char *target)
+{
+    if (ndefer < 32) { defer_name[ndefer] = strdup(name); defer_target[ndefer++] = strdup(target); }
+}
+int dos_deferred_assigns(void) { return ndefer; }
+
 NATIVE(afs_boot)
 {
-    int err = 0;
-    uint32_t seg = dos_load_seg_any(boot_prog, &err);
+    for (int i = 0; i < ndefer; i++) {
+        uint32_t l = dos_lock_amiga(defer_target[i]);
+        if (!l || !hd_assign_lock(defer_name[i], l)) {
+            if (l) any_unlock(l);
+            fprintf(stderr, "ami68x: -A %s=%s: %s\n", defer_name[i], defer_target[i], l ? "not on a mounted device" : "not found");
+        }
+    }
+    uint32_t seg = boot_seg;
     if (!seg) {
-        fprintf(stderr, "ami68x: %s: %s (error %d)\n", boot_prog,
-                err == 121 ? "not an AmigaOS executable" : "cannot load", err);
-        os_exit(20);
+        int err = 0;
+        seg = dos_load_seg_any(boot_prog, &err);
+        if (!seg) {
+            fprintf(stderr, "ami68x: %s: %s (error %d)\n", boot_prog,
+                    err == 121 ? "not an AmigaOS executable" : "cannot load", err);
+            os_exit(20);
+        }
+        dos_home_from(boot_prog);                  /* PROGDIR: is its directory on the device */
     }
     uint32_t pr = cur_proc(), cli = BADDR(rd32(pr + PR_CLI));
     if (cli) wr32(cli + CLI_MODULE, seg);
-    dos_home_from(boot_prog);                      /* PROGDIR: is its directory on the device */
     c->a[7] += 4;                                  /* the jsr's return address */
     c->pc = BADDR(seg) + 4;
     return 1;                                      /* go on at the new pc, d0/a0 as they were */
@@ -1631,9 +1652,10 @@ NATIVE(afs_boot)
 
 static const native_def_t afs_boot_natives[] = { { "Boot", afs_boot }, { 0, 0 } };
 
-uint32_t dos_boot_seglist(const char *aname)
+uint32_t dos_boot_seglist(const char *aname, uint32_t seg)
 {
-    boot_prog = strdup(aname);
+    boot_prog = aname ? strdup(aname) : NULL;
+    boot_seg = seg;
     hle_register("ami68x-boot", afs_boot_natives);
     uint32_t stub = hle_stub_for("ami68x-boot", "Boot");
     uint32_t a = mem_alloc(16, MEMF_PUBLIC | MEMF_CLEAR);
