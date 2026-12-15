@@ -64,6 +64,8 @@ static void capture(result_t *r, int outcome)
 }
 
 /* run block b once; outcome 0 = normal, 1 = exception, 2 = fault, 3 = self-modified */
+static int loopmode;     /* blocks closed by "dbra d7,start": they go round */
+
 static int run(block_t *b, void (*native)(cpu_t *))
 {
     static jmp_buf gj;
@@ -72,8 +74,14 @@ static int run(block_t *b, void (*native)(cpu_t *))
     g_guru_jmp = &gj;
     if (setjmp(gj)) { g_guru_jmp = NULL; return 1; }
     c->exit_req = 0;
-    if (native) native(c);
-    else exec_block_interp(c, b);
+    if (native) {                                /* a loop with cached registers goes round inside */
+        int k = 0;
+        do native(c); while (loopmode && c->pc == b->start && !c->exit_req && ++k < 200000);
+    } else {
+        int k = 0;
+        do exec_block_interp(c, b); while (loopmode && c->pc == b->start && !c->exit_req && ++k < 200000);
+        if (k >= 200000) { g_guru_jmp = NULL; return 4; }   /* the body keeps resetting the counter */
+    }
     g_guru_jmp = NULL;
     return c->exit_req ? 3 : 0;
 }
@@ -85,6 +93,7 @@ int main(int argc, char **argv)
      * the ones its successor (random bytes here) would overwrite */
     setenv("AMI68X_NOFLAGSCAN", "1", 1);
     long first = argc > 3 ? atol(argv[3]) : 0;
+    loopmode = getenv("JITTEST_LOOP") != NULL;
     rs = argc > 2 ? strtoull(argv[2], NULL, 0) : 88172645463325252ull;
     mem_init(1);
     translate_init();
@@ -119,10 +128,23 @@ int main(int argc, char **argv)
             decode_insn(p, &tmp);
             p = tmp.next;
         }
+        if (loopmode) {                          /* 1-5 straight instructions, then dbra d7 back */
+            uint32_t q = CODE;
+            int want = 1 + (int)(rnd() % 5);
+            for (int k = 0; k < want && q < CODE + 40; k++) {
+                insn_t tmp;
+                if (!decode_insn(q, &tmp) || tmp.flow) break;
+                q = tmp.next;
+            }
+            wr16_raw(q, 0x51CF);
+            wr16_raw(q + 2, (uint16_t)(CODE - (q + 2)));
+            memcpy(code_bytes, H(CODE), sizeof code_bytes);
+        }
         for (uint32_t i = 0; i < sizeof data_bytes; i++) data_bytes[i] = (uint8_t)rnd();
         for (int i = 0; i < 8; i++) init_regs[i] = (rnd() & 1) ? rnd() : rnd() & 0xFF;
         for (int i = 8; i < 16; i++) init_regs[i] = DATA + 0x800 + (rnd() & 0x7FFE);
         init_ccr = (uint8_t)(rnd() & 0x1F);
+        if (loopmode) init_regs[7] = rnd() & 7;     /* a few rounds */
 
         if (n < first) goto next;
         setup();
@@ -136,6 +158,7 @@ int main(int argc, char **argv)
         setup();
         int oi = run(b, NULL);
         capture(&ri, oi);
+        if (oi == 4) { skipped++; goto next; }   /* would not end: not run natively */
         setup();
         int oj = run(b, native);
         rj.outcome = -1;

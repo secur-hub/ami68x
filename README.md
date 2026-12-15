@@ -218,14 +218,23 @@ con le parole di estensione già lette e gli indirizzi PC-relativi già risolti.
 Le istruzioni vengono poi raggruppate in blocchi base messi in cache
 (`translate.c`). Il backend x86-64 (`jit_x64.c`):
 
-* emette inline le istruzioni comuni (MOVE, ALU, LEA, Bcc/DBcc, BSR/JSR/RTS,
-  shift, MUL…), il 98% del codice nei benchmark; il resto chiama gli handler C
-  dell'interprete, così la semantica è sempre la stessa;
-* fa un'**analisi di liveness dei condition code**: i flag che nessuno legge
-  non vengono calcolati;
+* emette inline le istruzioni comuni (MOVE, MOVEM, ALU, LEA, Bcc/DBcc,
+  BSR/JSR/RTS, shift anche con il conteggio in un registro, MUL…), il 97-98%
+  del codice; il resto chiama gli handler C dell'interprete, così la semantica
+  è sempre la stessa; i casi rari di un'istruzione inline (per esempio uno
+  shift di 0 o di più di 31 posizioni) saltano a uno stub fuori linea che
+  chiama l'handler;
+* fa un'**analisi di liveness dei condition code** che continua nei blocchi
+  successivi (decodificando le loro prime istruzioni): i flag che nessuno
+  legge non vengono calcolati; il codice successivo esaminato diventa una
+  dipendenza del blocco, così se viene modificato il blocco si ritraduce;
+* nei **cicli** (blocchi che saltano al proprio inizio) tiene i registri 68k
+  più usati in registri x86 per tutto il ciclo, riscrivendoli nella
+  `cpu_t` solo all'uscita o prima di chiamare un handler C;
 * esegue `cmp` + `bcc` con un solo `jcc` x86 quando i flag host sono ancora validi;
-* **concatena i blocchi**: le uscite verso indirizzi noti diventano salti
-  diretti, patchati la prima volta;
+* **concatena i blocchi**: le uscite verso indirizzi noti diventano un solo
+  `jmp` verso il blocco successivo, collegato la prima volta; il salvataggio
+  del PC per il dispatcher sta in uno stub fuori dal percorso veloce;
 * per `RTS`/`JMP (An)` usa una **cache delle destinazioni indirette**.
 
 **Codice automodificante** (comune su Amiga). Ogni chunk di 256 byte che contiene
@@ -324,7 +333,7 @@ $ ./ami68x -t tests/bin/hello
 | Test | Cosa verifica | Risultato |
 |---|---|---|
 | `tests/difftest.py` | singole istruzioni casuali, core 68k contro **Musashi** (pacchetto `machine68k`) | 15.000+ istruzioni identiche, ~3.700 eccezioni coincidenti; le uniche differenze sono bug noti di Musashi (bitfield larghi 32 bit su 5 byte, PACK/UNPK in memoria) |
-| `tests/jittest` | blocchi casuali, **JIT contro interprete** | 264.378 blocchi (848.040 istruzioni), 0 differenze |
+| `tests/jittest` | blocchi casuali, **JIT contro interprete**; con `JITTEST_LOOP=1` i blocchi diventano cicli chiusi da `DBRA` (registri promossi) | 264.378 blocchi (848.040 istruzioni) e 35.000 cicli, 0 differenze |
 | `tests/amiga/selftest.c` | 67 controlli: aritmetica a 32 e 64 bit, bitfield, RawDoFmt, memoria e pool, file e lock, ExNext, MatchFirst, ReadArgs, codice automodificante, librerie matematiche, segnali, variabili, processi figli (redirezione, `Exit()`, `Delete`, comando inesistente) | 67/67, compilato per 68000 e per 68020 |
 | `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 8/8 |
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
@@ -350,12 +359,17 @@ di circa 2,5 ms):
 |---|---:|---:|
 | vamos (CPU Musashi in C + OS in Python) | 2457 ms | 1302 ms |
 | ami68x, solo interprete (`-i`) | 1128 ms | 633 ms |
-| **ami68x, JIT** | **208 ms** | **113 ms** |
+| **ami68x, JIT** | **170 ms** | **80 ms** |
 | stesso C compilato nativo x86-64 `gcc -O2` | — | 25 ms |
 
-Il JIT è circa 12 volte più veloce di Musashi e circa 4,5 volte più lento del
-codice nativo ottimizzato. Il prossimo passo per avvicinarsi al nativo è tenere
-i registri 68k nei registri x86 invece che in memoria (vedi sotto).
+Il JIT è circa 15 volte più veloce di Musashi e circa 3 volte più lento del
+codice nativo ottimizzato. Sui programmi reali conta anche il sistema: la
+compilazione completa di un programma GadTools con vbcc (frontend,
+compilatore, assembler e linker come processi figli) richiede circa 150 ms.
+Un profilo con callgrind aveva mostrato che un terzo del tempo andava
+nell'allocatore della memoria guest e un altro terzo in `MOVEM` eseguita dal
+gestore C: ora l'allocatore ha liste rapide per dimensione e `MOVEM` è
+tradotta inline.
 
 ## Limiti attuali
 
@@ -381,8 +395,7 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
 2. MUI e reqtools (servono a provarli i binari di Aminet).
-3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
-   propagazione dei flag tra blocchi.
+3. Registri 68k nei registri x86 in tutti i blocchi, non solo nei cicli.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura

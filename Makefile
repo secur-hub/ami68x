@@ -51,6 +51,7 @@ check: ami68x
 difftest: tests/cputest tests/jittest
 	python3 tests/difftest.py 20000
 	tests/jittest 100000
+	JITTEST_LOOP=1 tests/jittest 40000
 
 # Regenerate the library jump-table descriptions (needs: pip install amitools)
 lvo:
