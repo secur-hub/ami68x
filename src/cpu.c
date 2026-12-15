@@ -834,7 +834,8 @@ OP(op_bf)
     case 5: {                                                            /* BFFFO */
         unsigned i = 0;
         while (i < w && !((field >> (w - 1 - i)) & 1)) i++;
-        c->d[dreg] = (uint32_t)off + i;
+        /* a data-register operand uses the offset modulo 32 */
+        c->d[dreg] = (in->dst.mode == EA_DREG ? ((uint32_t)off & 31) : (uint32_t)off) + i;
         break;
     }
     }
