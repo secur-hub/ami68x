@@ -4,7 +4,7 @@ CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -MMD -MP
 LDLIBS  += -lm
 
 SRC = src/main.c src/cpu.c src/translate.c src/jit_x64.c src/mem.c src/util.c \
-      src/os.c src/os_exec.c src/os_dos.c src/os_misc.c src/hunk.c src/lvo_tables.c \
+      src/os.c src/os_exec.c src/os_task.c src/os_dos.c src/os_misc.c src/hunk.c src/lvo_tables.c \
       src/gfx.c src/intuition.c src/font8x8.c
 
 # Windows (intuition/graphics) need SDL2; without it ami68x still runs CLI programs.

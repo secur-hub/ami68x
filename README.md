@@ -80,6 +80,16 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   `_`, gadget disabilitati in grigio retinato, `IDCMP_GADGETUP`/`GADGETDOWN`/
   `MOUSEMOVE` con il `Code` che GadTools mette (stato, voce, livello); Tab passa
   al campo di testo successivo.
+* **Multitasking**: ogni task exec gira in una coroutine dell'host con il
+  proprio stack C e il proprio stato della CPU 68k; lo scheduler cambia task
+  in `Wait`, `Delay`, nell'I/O del timer e ogni 20 ms all'ingresso delle
+  funzioni di libreria (non sotto `Forbid`). Funzionano `AddTask`/`RemTask`
+  (e quindi `CreateTask` di amiga.lib), `Signal`/`Wait` e i messaggi tra
+  task, `FindTask` per nome, `CreateNewProc` (tutti i tag `NP_` principali,
+  `NP_ExitCode`, `Exit()` nel figlio) e `CreateProc`, `SystemTagList` con
+  `SYS_Asynch` e il comando `Run` della mini-shell. timer.device è
+  asincrono: `SendIO` risponde alla scadenza, con `CheckIO`, `WaitIO` e
+  `AbortIO`. Prova: `tests/vbcc/processi.c`.
 * **Librerie e device 68k da disco**: se `OpenLibrary` chiede una libreria
   che ami68x non implementa in C, la carica da `LIBS:` (poi `PROGDIR:libs/`,
   `PROGDIR:` e `libs/` nella directory corrente) come fa ramlib: `LoadSeg`,
@@ -321,9 +331,10 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
   `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati); sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
   bordo della finestra; sugli schermi custom le finestre che si sovrappongono
   non vengono ritagliate (manca layers.library) e non si possono trascinare.
-* **Un solo task alla volta:** i comandi lanciati con `SystemTagList()` girano in
-  modo sincrono (anche con `SYS_Asynch`); niente `CreateNewProc`/`AddTask` per
-  task paralleli. `Wait()` su segnali che nessuno può inviare viene segnalato
+* **Multitasking cooperativo:** i task cambiano solo dentro le chiamate al
+  sistema, quindi un ciclo di puro calcolo che non chiama mai il sistema non
+  cede il processore. Le priorità dei task sono ignorate (round-robin). Se
+  tutti i task aspettano segnali che nessuno può inviare, ami68x lo segnala
   come errore.
 * La mini-shell non ha script, variabili, alias né altri comandi integrati oltre
   a `Delete`.
@@ -333,14 +344,12 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Prossimi passi
 
-1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`.
+1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
 2. layers.library per le finestre sovrapposte sugli schermi custom, font
    Amiga su disco (diskfont.library), poi MUI e reqtools.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
-4. Multitasking (task exec su thread o coroutine) per i programmi che lanciano
-   processi.
-5. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura
 
@@ -350,6 +359,7 @@ src/translate.c      cache dei blocchi, codice automodificante, dispatcher
 src/jit_x64.c        backend x86-64
 src/mem.[ch]         spazio di indirizzamento guest
 src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
+src/os_task.c        multitasking: task exec su coroutine, scheduler, timer
 src/hunk.c           loader degli eseguibili (LoadSeg)
 src/gfx.c            graphics.library: disegno su canvas o BitMap planari
 src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget

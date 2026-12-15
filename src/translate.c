@@ -12,6 +12,7 @@
  */
 #include "cpu.h"
 #include "util.h"
+int exec_mt_active(void);
 #include <stdlib.h>
 
 #define HBITS 16
@@ -192,7 +193,7 @@ void translate_stats(void)
 void cpu_run(cpu_t *c)
 {
     while (!c->stop_run) {
-        if (c->call_depth == 0 && jit_needs_reset()) {
+        if (c->call_depth == 0 && jit_needs_reset() && !exec_mt_active()) {   /* no other task is inside a block */
             blocks_flush_range(0, 0xFFFFFFFFu);
             blocks_flush_dead();
             jit_reset();
@@ -209,7 +210,7 @@ void cpu_run(cpu_t *c)
         if (c->exit_req) {
             c->exit_req = 0;
             c->last_slot = NULL;
-            if (c->call_depth == 0) blocks_flush_dead();
+            if (c->call_depth == 0 && !exec_mt_active()) blocks_flush_dead();
         }
     }
     c->stop_run = 0;

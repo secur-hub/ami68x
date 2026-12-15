@@ -415,6 +415,7 @@ int hle_dispatch(cpu_t *c, uint32_t id)
     if (id == HLE_EXIT) os_exit((int)c->d[0]);
     if (id >= nhle) guru(c, "unknown line-A opcode $%04x at $%08x", LINEA_BASE | id, c->cur ? c->cur->pc : 0);
 
+    exec_maybe_yield();                 /* time slice: another task may run first */
     hle_entry_t *e = &hle[id];
     if (!e->fn) {
         if (g_strict) {

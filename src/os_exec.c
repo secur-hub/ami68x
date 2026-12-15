@@ -26,36 +26,34 @@ void os_check_break(void)
 {
     if (g_sigint && g_this_task) {
         g_sigint = 0;
-        wr32(g_this_task + TC_SIGRECVD, rd32(g_this_task + TC_SIGRECVD) | SIGBREAKF_CTRL_C);
+        exec_signal(exec_main_task(), SIGBREAKF_CTRL_C);
     }
-}
-
-void exec_signal(uint32_t task, uint32_t sigs)
-{
-    if (task == g_this_task)
-        wr32(task + TC_SIGRECVD, rd32(task + TC_SIGRECVD) | sigs);
 }
 
 uint32_t exec_wait(cpu_t *c, uint32_t mask)
 {
-    uint32_t t = g_this_task;
     for (;;) {
         os_check_break();
-        uint32_t r = rd32(t + TC_SIGRECVD);
+        exec_timer_poll();
+        uint32_t t = g_this_task, r = rd32(t + TC_SIGRECVD);
         if (r & mask) {
             wr32(t + TC_SIGRECVD, r & ~mask);
             return r & mask;
         }
+        if (exec_mt_active()) { exec_block(mask, 0); continue; }   /* other tasks run meanwhile */
+        uint64_t tw = exec_timer_wait_us();
+        int ms = tw ? (int)((tw + 999) / 1000) : 20;
+        if (ms > 20) ms = 20;
         if (g_gui_pump) {     /* windows are open: their input can send the signal */
             dos_flush_all();
-            g_gui_pump(20);
+            g_gui_pump(ms);
             continue;
         }
-        if (!(mask & 0xF000))
+        if (!tw && !(mask & 0xF000))
             guru(c, "Wait($%08x): the program waits for signals that can never arrive "
                     "(another task, a window or a device would have to send them)", mask);
         dos_flush_all();
-        usleep(20000);    /* only Ctrl-C/D/E/F can still arrive: from the terminal */
+        usleep((useconds_t)ms * 1000);    /* a timer request, or Ctrl-C/D/E/F from the terminal */
     }
 }
 
@@ -358,9 +356,9 @@ NATIVE(ex_FindTask)
 {
     uint32_t t = g_this_task;
     if (A(1)) {
-        char *want = host_str(A(1)), *mine = host_str(rd32(t + LN_NAME));
-        if (strcmp(want, mine)) t = 0;
-        free(want); free(mine);
+        char *want = host_str(A(1));
+        t = exec_find_task(want);
+        free(want);
     }
     D(0) = t;
     return 0;
@@ -375,8 +373,34 @@ NATIVE(ex_SetTaskPri)
     return 0;
 }
 
-NATIVE(ex_AddTask) { warn("AddTask: multitasking is not supported in this prototype"); D(0) = 0; return 0; }
-NATIVE(ex_RemTask) { if (!A(1) || A(1) == g_this_task) os_exit(0); return 0; }
+/* AddTask(task, initPC, finalPC): the caller has set up tc_SPReg and the rest */
+NATIVE(ex_TaskExit) { exec_task_exit(); }
+
+NATIVE(ex_AddTask)
+{
+    static uint32_t exit_stub;
+    if (!exit_stub) exit_stub = hle_stub_for("exec.library", "__task_exit");
+    uint32_t t = A(1), sp = rd32(t + 54);
+    if (!sp) sp = rd32(t + TC_SPUPPER);
+    sp -= 4;
+    wr32(sp, A(3) ? A(3) : exit_stub);              /* where the task returns to */
+    if (!rd32(t + TC_SIGALLOC)) wr32(t + TC_SIGALLOC, 0xFFFF);
+    if (!rd32(t + 74)) list_init(t + 74);           /* tc_MemEntry */
+    cpu_t init;
+    cpu_reset(&init);
+    init.a[7] = sp;
+    init.a[6] = g_execbase;
+    init.pc = A(2);
+    D(0) = exec_spawn(t, &init, NULL);
+    return 0;
+}
+
+NATIVE(ex_RemTask)
+{
+    if (!A(1) || A(1) == g_this_task) exec_task_exit();
+    exec_kill_task(A(1));
+    return 0;
+}
 
 static void put_msg(uint32_t port, uint32_t msg, int type)
 {
@@ -833,7 +857,8 @@ NATIVE(ex_SendIO)
     wr8(io + IO_FLAGS, rd8(io + IO_FLAGS) & ~1u);
     if (disk_beginio(c, io)) return 0;             /* the device replies itself */
     dev_beginio(c, io);
-    /* everything completes synchronously: reply right away */
+    if (exec_timer_pending(io)) return 0;          /* timer.device: replied when it expires */
+    /* everything else completes synchronously: reply right away */
     uint32_t rp = rd32(io + MN_REPLYPORT);
     if (rp) put_msg(rp, io, NT_REPLYMSG); else wr8(io + LN_TYPE, NT_REPLYMSG);
     return 0;
@@ -842,6 +867,7 @@ NATIVE(ex_SendIO)
 NATIVE(ex_CheckIO)
 {
     uint32_t io = A(1);
+    exec_timer_poll();
     D(0) = (rd8(io + IO_FLAGS) & 1) || rd8(io + LN_TYPE) == NT_REPLYMSG ? io : 0;
     return 0;
 }
@@ -849,6 +875,11 @@ NATIVE(ex_CheckIO)
 NATIVE(ex_WaitIO)
 {
     uint32_t io = A(1);
+    while (!(rd8(io + IO_FLAGS) & 1) && rd8(io + LN_TYPE) != NT_REPLYMSG && rd32(io + MN_REPLYPORT)
+           && (exec_timer_pending(io) || exec_mt_active())) {
+        uint32_t rp = rd32(io + MN_REPLYPORT);
+        exec_wait(c, 1u << (rd8(rp + MP_SIGBIT) & 31));
+    }
     if (!(rd8(io + IO_FLAGS) & 1) && rd8(io + LN_TYPE) == NT_REPLYMSG) {
         uint32_t rp = rd32(io + MN_REPLYPORT);
         /* remove it from the reply port if it is still queued there */
@@ -861,7 +892,16 @@ NATIVE(ex_WaitIO)
     return 0;
 }
 
-NATIVE(ex_AbortIO) { D(0) = 0; return 0; }
+NATIVE(ex_AbortIO)
+{
+    uint32_t io = A(1);
+    if (exec_timer_remove(io)) {
+        wr8(io + IO_ERROR, (uint32_t)-2);          /* IOERR_ABORTED */
+        exec_reply_msg(io);
+    }
+    D(0) = 0;
+    return 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* RawDoFmt                                                            */
@@ -904,7 +944,7 @@ static const native_def_t exec_natives[] = {
     { "AvailMem", ex_AvailMem }, { "AllocEntry", ex_AllocEntry }, { "FreeEntry", ex_FreeEntry },
     { "Insert", ex_Insert }, { "AddHead", ex_AddHead }, { "AddTail", ex_AddTail }, { "Remove", ex_Remove },
     { "RemHead", ex_RemHead }, { "RemTail", ex_RemTail }, { "Enqueue", ex_Enqueue }, { "FindName", ex_FindName },
-    { "AddTask", ex_AddTask }, { "RemTask", ex_RemTask }, { "FindTask", ex_FindTask }, { "SetTaskPri", ex_SetTaskPri },
+    { "AddTask", ex_AddTask }, { "__task_exit", ex_TaskExit }, { "RemTask", ex_RemTask }, { "FindTask", ex_FindTask }, { "SetTaskPri", ex_SetTaskPri },
     { "SetSignal", ex_SetSignal }, { "SetExcept", ex_SetExcept }, { "Wait", ex_Wait }, { "Signal", ex_Signal },
     { "AllocSignal", ex_AllocSignal }, { "FreeSignal", ex_FreeSignal }, { "AllocTrap", ex_AllocTrap }, { "FreeTrap", ex_FreeTrap },
     { "AddPort", ex_AddPort }, { "RemPort", ex_RemPort }, { "PutMsg", ex_PutMsg }, { "GetMsg", ex_GetMsg },
