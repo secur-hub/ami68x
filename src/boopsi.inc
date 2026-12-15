@@ -332,8 +332,9 @@ static void rp_bevel(uint32_t rp, int x, int y, int w, int h, int a, int b, int 
 
 static void rp_ghost(uint32_t rp, int x, int y, int w, int h, int p)
 {
-    for (int yy = y; yy < y + h; yy += 2)
-        for (int xx = x + ((yy - y) / 2 & 1) * 2; xx < x + w; xx += 4) gfx_rp_fill(rp, xx, yy, xx, yy, p, JAM1);
+    /* the ghosting pattern {$8888, $2222} of Intuition, aligned to the raster */
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x + ((((yy & 1) * 2) - x) & 3); xx < x + w; xx += 4) gfx_rp_fill(rp, xx, yy, xx, yy, p, JAM1);
 }
 
 static void rp_text_center(uint32_t rp, int x, int y, int w, int h, uint32_t s, int fg)
