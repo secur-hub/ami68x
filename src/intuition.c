@@ -1,0 +1,1584 @@
+/* intuition.library, implemented natively on top of display.h.
+ *
+ * Workbench windows become native host windows (like Rosetta did with the
+ * Mac toolbox): each has its own canvas, an Amiga-style frame drawn inside
+ * it and its system gadgets.  Windows on a custom screen are drawn into the
+ * screen's canvas, which is one native window.  Input becomes IDCMP
+ * messages on the window's UserPort, exactly as on the Amiga. */
+#include "os.h"
+#include "gfx.h"
+#include <stdlib.h>
+#include <time.h>
+#include <sys/time.h>
+
+/* --- constants (NDK 3.2) --- */
+#define IDCMP_NEWSIZE        0x00000002u
+#define IDCMP_REFRESHWINDOW  0x00000004u
+#define IDCMP_MOUSEBUTTONS   0x00000008u
+#define IDCMP_MOUSEMOVE      0x00000010u
+#define IDCMP_GADGETDOWN     0x00000020u
+#define IDCMP_GADGETUP       0x00000040u
+#define IDCMP_MENUPICK       0x00000100u
+#define IDCMP_CLOSEWINDOW    0x00000200u
+#define IDCMP_RAWKEY         0x00000400u
+#define IDCMP_ACTIVEWINDOW   0x00040000u
+#define IDCMP_INACTIVEWINDOW 0x00080000u
+#define IDCMP_VANILLAKEY     0x00200000u
+#define IDCMP_INTUITICKS     0x00400000u
+#define IDCMP_CHANGEWINDOW   0x02000000u
+
+#define WFLG_SIZEGADGET    0x00000001u
+#define WFLG_DRAGBAR       0x00000002u
+#define WFLG_DEPTHGADGET   0x00000004u
+#define WFLG_CLOSEGADGET   0x00000008u
+#define WFLG_SIZEBRIGHT    0x00000010u
+#define WFLG_SIZEBBOTTOM   0x00000020u
+#define WFLG_BACKDROP      0x00000100u
+#define WFLG_REPORTMOUSE   0x00000200u
+#define WFLG_GIMMEZEROZERO 0x00000400u
+#define WFLG_BORDERLESS    0x00000800u
+#define WFLG_ACTIVATE      0x00001000u
+#define WFLG_WINDOWACTIVE  0x00002000u
+#define WFLG_RMBTRAP       0x00010000u
+#define WFLG_NW_EXTENDED   0x00040000u
+
+#define CUSTOMSCREEN 0x000F
+
+/* struct offsets */
+#define W_NEXTWINDOW 0
+#define W_LEFTEDGE 4
+#define W_TOPEDGE 6
+#define W_WIDTH 8
+#define W_HEIGHT 10
+#define W_MOUSEY 12
+#define W_MOUSEX 14
+#define W_MINWIDTH 16
+#define W_MINHEIGHT 18
+#define W_MAXWIDTH 20
+#define W_MAXHEIGHT 22
+#define W_FLAGS 24
+#define W_MENUSTRIP 28
+#define W_TITLE 32
+#define W_WSCREEN 46
+#define W_RPORT 50
+#define W_BORDERLEFT 54
+#define W_BORDERTOP 55
+#define W_BORDERRIGHT 56
+#define W_BORDERBOTTOM 57
+#define W_BORDERRPORT 58
+#define W_FIRSTGADGET 62
+#define W_IDCMPFLAGS 82
+#define W_USERPORT 86
+#define W_WINDOWPORT 90
+#define W_DETAILPEN 98
+#define W_BLOCKPEN 99
+#define W_SCREENTITLE 104
+#define W_GZZMOUSEX 108
+#define W_GZZMOUSEY 110
+#define W_GZZWIDTH 112
+#define W_GZZHEIGHT 114
+#define W_WLAYER 124
+#define W_IFONT 128
+#define W_SIZE 136
+
+#define IM_CLASS 20
+#define IM_CODE 24
+#define IM_QUALIFIER 26
+#define IM_IADDRESS 28
+#define IM_MOUSEX 32
+#define IM_MOUSEY 34
+#define IM_SECONDS 36
+#define IM_MICROS 40
+#define IM_IDCMPWINDOW 44
+#define IM_SIZE 52
+
+#define G_NEXT 0
+#define G_LEFT 4
+#define G_TOP 6
+#define G_WIDTH 8
+#define G_HEIGHT 10
+#define G_FLAGS 12
+#define G_ACTIVATION 14
+#define G_TYPE 16
+#define G_RENDER 18
+#define G_SELECT 22
+#define G_TEXT 26
+#define G_SPECIAL 34
+#define G_ID 38
+
+#define S_FIRSTWINDOW 4
+#define S_WIDTH 12
+#define S_HEIGHT 14
+#define S_MOUSEY 16
+#define S_MOUSEX 18
+#define S_FLAGS 20
+#define S_TITLE 22
+#define S_DEFTITLE 26
+#define S_BARHEIGHT 30
+#define S_VIEWPORT 44
+#define S_RASTPORT 84
+#define S_BITMAP 184
+#define S_SIZE 346
+
+#define IB_ACTIVEWINDOW 52
+#define IB_ACTIVESCREEN 56
+#define IB_FIRSTSCREEN 60
+#define IB_MOUSEY 68
+#define IB_MOUSEX 70
+
+/* pens of the default DrawInfo */
+enum { P_DETAIL, P_BLOCK, P_TEXT, P_SHINE, P_SHADOW, P_FILL, P_FILLTEXT, P_BACKGROUND,
+       P_HIGHLIGHT, P_BARDETAIL, P_BARBLOCK, P_BARTRIM };
+static const uint16_t wb_pens[12] = { 0, 1, 1, 2, 1, 3, 1, 0, 2, 1, 2, 1 };
+
+typedef struct {
+    uint32_t win, rp, brp, layer;
+    gscreen_t *scr;
+    canvas_t *cv;
+    int own;                     /* own native window (Workbench) */
+    int x, y, w, h;
+    int bl, bt, br, bb;
+    uint32_t wport;              /* intuition's reply port */
+    int our_userport;
+    int active;
+    int pressed;                 /* 0 none, 1 close gadget, 2 app gadget, 3 depth gadget */
+    uint32_t pgad;               /* pressed gadget */
+    int pinside;
+    uint32_t strgad;             /* active string gadget */
+    uint32_t move_msg, tick_msg;
+    uint64_t last_tick;
+    int serial;
+} iwin_t;
+
+#define MAXWIN 32
+static iwin_t *wins[MAXWIN];
+static gscreen_t wb;
+static gscreen_t *cscreens[8];
+static uint32_t ibase;
+static uint32_t msg_free[256];
+static int nmsg_free;
+static uint64_t t0_ms;
+static int win_serial;
+
+static uint64_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+static void intui_pump(int timeout_ms);
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+
+static uint32_t next_tag(uint32_t *pp)
+{
+    uint32_t p = *pp;
+    while (p) {
+        uint32_t tag = rd32(p);
+        switch (tag) {
+        case 0: *pp = 0; return 0;
+        case 1: p += 8; continue;
+        case 2: p = rd32(p + 4); continue;
+        case 3: p += 8 * (rd32(p + 4) + 1); continue;
+        default: *pp = p + 8; return p;
+        }
+    }
+    *pp = 0;
+    return 0;
+}
+
+static iwin_t *find_win(uint32_t win)
+{
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i]->win == win) return wins[i];
+    return NULL;
+}
+
+static gscreen_t *find_screen(uint32_t scr)
+{
+    if (wb.guest && scr == wb.guest) return &wb;
+    for (int i = 0; i < 8; i++) if (cscreens[i] && cscreens[i]->guest == scr) return cscreens[i];
+    return NULL;
+}
+
+static int pen(gscreen_t *s, int which) { return s->pens[which]; }
+
+static char *guest_title(uint32_t a) { return a ? host_str(a) : strdup(""); }
+
+static void update_pump(void)
+{
+    int any = 0;
+    for (int i = 0; i < MAXWIN; i++) if (wins[i]) any = 1;
+    for (int i = 0; i < 8; i++) if (cscreens[i]) any = 1;
+    g_gui_pump = any ? intui_pump : NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Screens                                                             */
+
+static void screen_struct(gscreen_t *s, const char *title)
+{
+    uint32_t sc = mem_alloc(S_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    s->guest = sc;
+    wr16(sc + S_WIDTH, (uint32_t)s->w);
+    wr16(sc + S_HEIGHT, (uint32_t)s->h);
+    wr16(sc + S_FLAGS, (uint32_t)((s->is_wb ? 0x0001 : CUSTOMSCREEN) | 0x0010));   /* + SHOWTITLE */
+    uint32_t t = guest_strdup(title);
+    wr32(sc + S_TITLE, t);
+    wr32(sc + S_DEFTITLE, t);
+    wr8(sc + S_BARHEIGHT, 10);
+    wr8(sc + 31, 1); wr8(sc + 32, 5); wr8(sc + 33, 2); wr8(sc + 34, 4);   /* Bar/Menu borders */
+    wr8(sc + 35, 2); wr8(sc + 36, 4); wr8(sc + 37, 4); wr8(sc + 38, 2);   /* WBorTop/Left/Right/Bottom */
+    uint32_t ta = mem_alloc(8, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(ta, guest_strdup("topaz.font"));
+    wr16(ta + 4, 8);
+    wr32(sc + 40, ta);                                                      /* Font */
+    /* ViewPort + ColorMap */
+    uint32_t vp = sc + S_VIEWPORT;
+    uint32_t cm = mem_alloc(52, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t tab = mem_alloc(512, MEMF_PUBLIC | MEMF_CLEAR);
+    wr16(cm + 2, 256);
+    wr32(cm + 4, tab);
+    wr32(vp + 4, cm);
+    wr16(vp + 24, (uint32_t)s->w);
+    wr16(vp + 26, (uint32_t)s->h);
+    wr16(vp + 32, 0x8004);                                                  /* HIRES | LACE */
+    s->cmap = cm;
+    for (int i = 0; i < 256; i++) {
+        uint32_t c = s->pal[i];
+        wr16(tab + 2 * (uint32_t)i, ((c >> 12) & 0xF00) | ((c >> 8) & 0xF0) | ((c >> 4) & 0xF));
+    }
+    /* BitMap (no planes: drawing goes to the canvas) and RastPort */
+    uint32_t bm = sc + S_BITMAP;
+    wr16(bm, (uint32_t)(s->w + 15) / 16 * 2);
+    wr16(bm + 2, (uint32_t)s->h);
+    wr8(bm + 5, (uint32_t)s->depth);
+    gfx_init_rastport(sc + S_RASTPORT);
+    wr32(sc + S_RASTPORT + RP_BITMAP, bm);
+    /* DrawInfo */
+    uint32_t di = mem_alloc(50, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t pens = mem_alloc(2 * 14, MEMF_PUBLIC | MEMF_CLEAR);
+    for (int i = 0; i < 12; i++) wr16(pens + 2 * (uint32_t)i, s->pens[i]);
+    wr16(pens + 24, 0xFFFF);
+    wr16(di, 2);                 /* dri_Version */
+    wr16(di + 2, 12);            /* dri_NumPens */
+    wr32(di + 4, pens);
+    wr32(di + 8, gfx_default_font());
+    wr16(di + 12, (uint32_t)s->depth);
+    wr16(di + 14, 44); wr16(di + 16, 44);
+    wr32(di + 18, 1);            /* DRIF_NEWLOOK */
+    s->drawinfo = di;
+    gfx_register_screen(s);
+}
+
+static void wb_init(void)
+{
+    if (wb.guest) return;
+    int dw, dh;
+    disp_init();
+    disp_desktop_size(&dw, &dh);
+    wb.is_wb = 1;
+    wb.w = dw < 640 ? 640 : dw;
+    wb.h = dh < 256 ? 256 : dh;
+    wb.depth = 3;
+    for (int i = 0; i < 8; i++) wb.pal[i] = g_wb_palette[i];
+    memcpy(wb.pens, wb_pens, sizeof wb_pens);
+    screen_struct(&wb, "Workbench Screen");
+    if (ibase) {
+        wr32(ibase + IB_FIRSTSCREEN, wb.guest);
+        wr32(ibase + IB_ACTIVESCREEN, wb.guest);
+    }
+}
+
+static void draw_screen_bar(gscreen_t *s)
+{
+    if (!s->cv) return;
+    char *t = guest_title(rd32(s->guest + S_TITLE));
+    cv_fill(s->cv, 0, 0, s->w - 1, 9, pen(s, P_BARBLOCK));
+    cv_line(s->cv, 0, 10, s->w - 1, 10, pen(s, P_BARTRIM));
+    int n = (int)strlen(t);
+    if (n > (s->w - 10) / 8) n = (s->w - 10) / 8;
+    cv_text(s->cv, 5, 1, t, n, pen(s, P_BARDETAIL), 0, 0);
+    free(t);
+}
+
+NATIVE(i_OpenScreenTagList)
+{
+    uint32_t ns = A(0), tags = A(1);
+    int w = 0, h = 0, depth = 2;
+    uint32_t title = 0, modes = 0x8000, colors = 0, colors32 = 0, pens = 0;
+    int like_wb = 0;
+    if (ns) {
+        w = (int16_t)rd16(ns + 4); h = (int16_t)rd16(ns + 6);
+        depth = (int16_t)rd16(ns + 8);
+        modes = rd16(ns + 12);
+        title = rd32(ns + 20);
+        if ((rd16(ns + 14) & 0x1000) && ns) tags = rd32(ns + 32);   /* NS_EXTENDED */
+    }
+    for (uint32_t p = tags, t; (t = next_tag(&p));) {
+        uint32_t v = rd32(t + 4);
+        switch (rd32(t)) {
+        case 0x80000023: w = (int)v; break;              /* SA_Width */
+        case 0x80000024: h = (int)v; break;              /* SA_Height */
+        case 0x80000025: depth = (int)v; break;          /* SA_Depth */
+        case 0x80000028: title = v; break;               /* SA_Title */
+        case 0x80000029: colors = v; break;              /* SA_Colors */
+        case 0x80000032: modes = v; break;               /* SA_DisplayID */
+        case 0x8000003A: pens = v; break;                /* SA_Pens */
+        case 0x80000043: colors32 = v; break;            /* SA_Colors32 */
+        case 0x80000047: like_wb = v != 0; break;        /* SA_LikeWorkbench */
+        }
+    }
+    int si;
+    for (si = 0; si < 8; si++) if (!cscreens[si]) break;
+    if (si == 8) { D(0) = 0; return 0; }
+    gscreen_t *s = calloc(1, sizeof *s);
+    if (w <= 0) w = (modes & 0x8000) ? 640 : 320;
+    if (h <= 0) h = (modes & 0x4) ? 512 : 256;
+    if (like_wb) { w = wb.w ? wb.w : 640; h = wb.h ? wb.h : 480; depth = 3; }
+    s->w = w; s->h = h;
+    s->depth = depth < 1 ? 1 : depth > 8 ? 8 : depth;
+    for (int i = 0; i < 8; i++) s->pal[i] = g_wb_palette[i];
+    memcpy(s->pens, wb_pens, sizeof wb_pens);
+    if (pens) for (int i = 0; i < 12 && rd16(pens + 2 * (uint32_t)i) != 0xFFFF; i++) s->pens[i] = (uint16_t)rd16(pens + 2 * (uint32_t)i);
+    if (colors)
+        for (uint32_t p = colors; (int16_t)rd16(p) >= 0; p += 8) {
+            int idx = (int16_t)rd16(p);
+            if (idx < 256) s->pal[idx] = (uint32_t)((rd16(p + 2) & 15) * 17) << 16 | (uint32_t)((rd16(p + 4) & 15) * 17) << 8 | (uint32_t)((rd16(p + 6) & 15) * 17);
+        }
+    if (colors32)
+        for (uint32_t t = colors32; rd32(t) >> 16;) {
+            uint32_t n = rd32(t) >> 16, first = rd32(t) & 0xFFFF;
+            t += 4;
+            for (uint32_t i = 0; i < n; i++, t += 12)
+                if (first + i < 256) s->pal[first + i] = (rd32(t) >> 24) << 16 | (rd32(t + 4) >> 24) << 8 | (rd32(t + 8) >> 24);
+        }
+    char *t = guest_title(title);
+    screen_struct(s, t);
+    s->cv = canvas_new(w, h, s);
+    s->cv->disp = disp_open(*t ? t : "Amiga screen", -1, -1, w, h, 0);
+    if (!s->cv->disp) {
+        free(t);
+        gfx_unregister_screen(s);
+        canvas_free(s->cv);
+        free(s);
+        D(0) = 0;
+        return 0;
+    }
+    free(t);
+    gfx_bind(s->guest + S_RASTPORT, s->cv, 0, 0, 0, 0, w - 1, h - 1);
+    cv_fill(s->cv, 0, 0, w - 1, h - 1, 0);
+    draw_screen_bar(s);
+    cscreens[si] = s;
+    if (!t0_ms) t0_ms = now_ms();
+    update_pump();
+    if (ibase) { wr32(ibase + IB_FIRSTSCREEN, s->guest); wr32(ibase + IB_ACTIVESCREEN, s->guest); }
+    gfx_present_all();
+    D(0) = s->guest;
+    return 0;
+}
+
+NATIVE(i_OpenScreen) { A(1) = 0; return i_OpenScreenTagList(c); }
+
+static void snapshot(canvas_t *cv, const char *name)
+{
+    const char *dir = getenv("AMI68X_SNAPDIR");
+    if (!dir || !cv || !cv->scr) return;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s.bmp", dir, name);
+    if (disp_save_bmp(path, cv->pix, cv->w, cv->h, cv->scr->pal) && g_verbose) warn("saved %s", path);
+}
+
+NATIVE(i_CloseScreen)
+{
+    gscreen_t *s = find_screen(A(0));
+    if (!s || s->is_wb) { D(0) = 0; return 0; }
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i]->scr == s) { D(0) = 0; return 0; }  /* windows still open */
+    snapshot(s->cv, "screen");
+    gfx_unbind(s->guest + S_RASTPORT);
+    disp_close(s->cv->disp);
+    canvas_free(s->cv);
+    gfx_unregister_screen(s);
+    for (int i = 0; i < 8; i++) if (cscreens[i] == s) cscreens[i] = NULL;
+    if (ibase) { wr32(ibase + IB_FIRSTSCREEN, wb.guest); wr32(ibase + IB_ACTIVESCREEN, wb.guest); }
+    free(s);
+    update_pump();
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(i_LockPubScreen)
+{
+    char *name = A(0) ? host_str(A(0)) : NULL;
+    wb_init();
+    D(0) = (!name || !*name || !strcasecmp(name, "Workbench")) ? wb.guest : 0;
+    free(name);
+    return 0;
+}
+
+NATIVE(i_OpenWorkBench) { wb_init(); D(0) = wb.guest; return 0; }
+NATIVE(i_GetDefaultPubScreen) { if (A(0)) guest_strncpy(A(0), "Workbench", 10); D(0) = 0; return 0; }
+
+NATIVE(i_GetScreenData)
+{
+    wb_init();
+    uint32_t src = D(1) == CUSTOMSCREEN && A(1) ? A(1) : wb.guest;
+    uint32_t n = D(0) < S_SIZE ? D(0) : S_SIZE;
+    memcpy(H(A(0)), H(src), n);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(i_GetScreenDrawInfo)
+{
+    gscreen_t *s = find_screen(A(0));
+    D(0) = s ? s->drawinfo : 0;
+    return 0;
+}
+
+NATIVE(i_ViewPortAddress)
+{
+    uint32_t scr = rd32(A(0) + W_WSCREEN);
+    D(0) = scr ? scr + S_VIEWPORT : 0;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* IDCMP messages                                                      */
+
+static uint32_t msg_alloc(void)
+{
+    if (nmsg_free) return msg_free[--nmsg_free];
+    return mem_alloc(IM_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+}
+
+static void msg_release(uint32_t m)
+{
+    for (int i = 0; i < MAXWIN; i++) {
+        if (!wins[i]) continue;
+        if (wins[i]->move_msg == m) wins[i]->move_msg = 0;
+        if (wins[i]->tick_msg == m) wins[i]->tick_msg = 0;
+    }
+    if (nmsg_free < 256) msg_free[nmsg_free++] = m;
+    else mem_free(m, IM_SIZE);
+}
+
+static int msg_queued(uint32_t port, uint32_t m)
+{
+    for (uint32_t n = rd32(port + MP_MSGLIST); rd32(n + LN_SUCC); n = rd32(n + LN_SUCC))
+        if (n == m) return 1;
+    return 0;
+}
+
+static void amiga_time(uint32_t *secs, uint32_t *micros)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    *secs = (uint32_t)(tv.tv_sec - 252460800L);
+    *micros = (uint32_t)tv.tv_usec;
+}
+
+static uint32_t post(iwin_t *iw, uint32_t cls, uint32_t code, uint32_t qual, uint32_t iaddr)
+{
+    uint32_t win = iw->win, port = rd32(win + W_USERPORT);
+    if (!(rd32(win + W_IDCMPFLAGS) & cls) || !port) return 0;
+    if (cls == IDCMP_MOUSEMOVE && iw->move_msg && msg_queued(port, iw->move_msg)) {
+        wr16(iw->move_msg + IM_MOUSEX, rd16(win + W_MOUSEX));   /* coalesce, like Intuition */
+        wr16(iw->move_msg + IM_MOUSEY, rd16(win + W_MOUSEY));
+        return iw->move_msg;
+    }
+    uint32_t m = msg_alloc(), s, us;
+    memset(H(m), 0, IM_SIZE);
+    wr32(m + MN_REPLYPORT, iw->wport);
+    wr16(m + MN_LENGTH, IM_SIZE);
+    wr32(m + IM_CLASS, cls);
+    wr16(m + IM_CODE, code);
+    wr16(m + IM_QUALIFIER, qual);
+    wr32(m + IM_IADDRESS, iaddr ? iaddr : win);
+    wr16(m + IM_MOUSEX, rd16(win + W_MOUSEX));
+    wr16(m + IM_MOUSEY, rd16(win + W_MOUSEY));
+    amiga_time(&s, &us);
+    wr32(m + IM_SECONDS, s);
+    wr32(m + IM_MICROS, us);
+    wr32(m + IM_IDCMPWINDOW, win);
+    exec_put_msg(port, m);
+    if (cls == IDCMP_MOUSEMOVE) iw->move_msg = m;
+    return m;
+}
+
+static void reclaim(void)
+{
+    for (int i = 0; i < MAXWIN; i++) {
+        if (!wins[i]) continue;
+        uint32_t m;
+        while ((m = list_remhead(wins[i]->wport + MP_MSGLIST))) msg_release(m);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Drawing the window frame and gadgets                                */
+
+static void win_origin(iwin_t *iw, int *ox, int *oy) { *ox = iw->own ? 0 : iw->x; *oy = iw->own ? 0 : iw->y; }
+
+static void frame_line(iwin_t *iw, int x0, int y0, int x1, int y1, int p)
+{
+    int ox, oy; win_origin(iw, &ox, &oy);
+    cv_line(iw->cv, ox + x0, oy + y0, ox + x1, oy + y1, p);
+}
+
+static void frame_fill(iwin_t *iw, int x0, int y0, int x1, int y1, int p)
+{
+    int ox, oy; win_origin(iw, &ox, &oy);
+    if (x1 >= x0 && y1 >= y0) cv_fill(iw->cv, ox + x0, oy + y0, ox + x1, oy + y1, p);
+}
+
+static void bevel(iwin_t *iw, int x0, int y0, int x1, int y1, int recessed)
+{
+    gscreen_t *s = iw->scr;
+    int a = recessed ? pen(s, P_SHADOW) : pen(s, P_SHINE), b = recessed ? pen(s, P_SHINE) : pen(s, P_SHADOW);
+    frame_line(iw, x0, y0, x1, y0, a);
+    frame_line(iw, x0, y0, x0, y1, a);
+    frame_line(iw, x1, y0, x1, y1, b);
+    frame_line(iw, x0, y1, x1, y1, b);
+}
+
+static void render_gadgets(iwin_t *iw, uint32_t first, int count);
+
+static void draw_frame(iwin_t *iw)
+{
+    uint32_t fl = rd32(iw->win + W_FLAGS);
+    if (fl & WFLG_BORDERLESS) { render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1); return; }
+    gscreen_t *s = iw->scr;
+    int w = iw->w, h = iw->h, bt = iw->bt, bl = iw->bl, br = iw->br, bb = iw->bb;
+    int fill = iw->active ? pen(s, P_FILL) : pen(s, P_BACKGROUND);
+    /* border areas */
+    frame_fill(iw, 0, 0, w - 1, bt - 1, fill);
+    frame_fill(iw, 0, bt, bl - 1, h - 1, fill);
+    frame_fill(iw, w - br, bt, w - 1, h - 1, fill);
+    frame_fill(iw, 0, h - bb, w - 1, h - 1, fill);
+    bevel(iw, 0, 0, w - 1, h - 1, 0);
+    if (bl > 1 && bt > 1) bevel(iw, bl - 1, bt - 1, w - br, h - bb, 1);
+    /* gadgets in the title bar */
+    int tx = 4, tright = w - 4;
+    if (fl & WFLG_CLOSEGADGET) {
+        bevel(iw, 0, 0, 19, bt - 1, 0);
+        frame_fill(iw, 7, bt / 2 - 2, 12, bt / 2 + 1, pen(s, P_SHINE));
+        frame_line(iw, 7, bt / 2 + 2, 13, bt / 2 + 2, pen(s, P_SHADOW));
+        frame_line(iw, 13, bt / 2 - 2, 13, bt / 2 + 2, pen(s, P_SHADOW));
+        tx = 24;
+    }
+    if (fl & WFLG_DEPTHGADGET) {
+        int x0 = w - 23;
+        bevel(iw, x0, 0, w - 1, bt - 1, 0);
+        frame_fill(iw, x0 + 5, 2, x0 + 13, bt - 5, pen(s, P_BACKGROUND));
+        bevel(iw, x0 + 5, 2, x0 + 13, bt - 5, 0);
+        frame_fill(iw, x0 + 9, 4, x0 + 17, bt - 3, pen(s, P_SHINE));
+        bevel(iw, x0 + 9, 4, x0 + 17, bt - 3, 0);
+        tright = x0 - 4;
+    }
+    if (fl & WFLG_SIZEGADGET) {
+        int x0 = w - br, y0 = h - bb;
+        bevel(iw, x0, y0, w - 1, h - 1, 0);
+        frame_line(iw, x0 + 4, h - 4, w - 4, y0 + 2, pen(s, P_SHADOW));
+        frame_line(iw, x0 + 4, h - 4, w - 4, h - 4, pen(s, P_SHADOW));
+        frame_line(iw, w - 4, y0 + 2, w - 4, h - 4, pen(s, P_SHADOW));
+    }
+    char *title = guest_title(rd32(iw->win + W_TITLE));
+    int n = (int)strlen(title), maxc = (tright - tx) / 8;
+    if (n > maxc) n = maxc > 0 ? maxc : 0;
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    if (bt >= 10) cv_text(iw->cv, ox + tx, oy + (bt - 8) / 2 + 1, title, n, iw->active ? pen(s, P_FILLTEXT) : pen(s, P_TEXT), 0, 0);
+    free(title);
+    render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+}
+
+static void draw_border(uint32_t rp, uint32_t b, int left, int top)
+{
+    for (int guard = 0; b && guard < 64; guard++, b = rd32(b + 12)) {
+        int bx = left + (int16_t)rd16(b), by = top + (int16_t)rd16(b + 2);
+        int p = rd8(b + 4), mode = rd8(b + 6), cnt = rd8(b + 7);
+        uint32_t xy = rd32(b + 8);
+        for (int i = 0; i + 1 < cnt; i++)
+            gfx_rp_line(rp, bx + (int16_t)rd16(xy + 4 * (uint32_t)i), by + (int16_t)rd16(xy + 4 * (uint32_t)i + 2),
+                        bx + (int16_t)rd16(xy + 4 * (uint32_t)i + 4), by + (int16_t)rd16(xy + 4 * (uint32_t)i + 6), p, mode);
+        if (cnt == 1) gfx_rp_line(rp, bx + (int16_t)rd16(xy), by + (int16_t)rd16(xy + 2), bx + (int16_t)rd16(xy), by + (int16_t)rd16(xy + 2), p, mode);
+    }
+}
+
+static void print_itext(uint32_t rp, uint32_t it, int left, int top)
+{
+    for (int guard = 0; it && guard < 64; guard++, it = rd32(it + 16)) {
+        uint32_t s = rd32(it + 12);
+        if (!s) continue;
+        uint32_t n = 0;
+        while (n < 1024 && rd8(s + n)) n++;
+        gfx_rp_text(rp, left + (int16_t)rd16(it + 4), top + (int16_t)rd16(it + 6), H(s), (int)n,
+                    rd8(it), rd8(it + 1), rd8(it + 2));
+    }
+}
+
+/* effective gadget box in window coordinates */
+static void gad_box(iwin_t *iw, uint32_t g, int *x, int *y, int *w, int *h)
+{
+    uint32_t fl = rd16(g + G_FLAGS);
+    *x = (int16_t)rd16(g + G_LEFT) + ((fl & 0x10) ? iw->w - 1 : 0);
+    *y = (int16_t)rd16(g + G_TOP) + ((fl & 0x08) ? iw->h - 1 : 0);
+    *w = (int16_t)rd16(g + G_WIDTH) + ((fl & 0x20) ? iw->w : 0);
+    *h = (int16_t)rd16(g + G_HEIGHT) + ((fl & 0x40) ? iw->h : 0);
+}
+
+static uint32_t gad_rp(iwin_t *iw) { return iw->brp ? iw->brp : iw->rp; }
+
+static void render_gadget(iwin_t *iw, uint32_t g)
+{
+    int x, y, w, h;
+    uint32_t rp = gad_rp(iw), fl = rd16(g + G_FLAGS), type = rd16(g + G_TYPE);
+    if (type & 0x8000) return;                           /* system gadgets: ours */
+    gad_box(iw, g, &x, &y, &w, &h);
+    int sel = (fl & 0x80) != 0, hl = fl & 3;
+    uint32_t render = rd32(g + G_RENDER), selr = rd32(g + G_SELECT);
+    if ((type & 7) == 4) {                               /* string gadget: clear the text area */
+        gfx_rp_fill(rp, x, y, x + w - 1, y + h - 1, pen(iw->scr, P_BACKGROUND), JAM2);
+    }
+    if (fl & 0x4) {                                      /* GFLG_GADGIMAGE */
+        uint32_t img = sel && hl == 2 && selr ? selr : render;
+        if (img) gfx_rp_image(rp, img, x, y);
+    } else {
+        uint32_t brd = sel && hl == 2 && selr ? selr : render;
+        if (brd) draw_border(rp, brd, x, y);
+    }
+    if (rd32(g + G_TEXT)) print_itext(rp, rd32(g + G_TEXT), x, y);
+    if ((type & 7) == 4 && rd32(g + G_SPECIAL)) {        /* StringInfo: Buffer, BufferPos, DispPos */
+        uint32_t si = rd32(g + G_SPECIAL), buf = rd32(si);
+        int pos = (int16_t)rd16(si + 8), disp = (int16_t)rd16(si + 12), maxc = w / 8;
+        uint32_t n = 0;
+        while (buf && n < 512 && rd8(buf + n)) n++;
+        if (pos < disp) disp = pos;
+        if (pos - disp >= maxc) disp = pos - maxc + 1;
+        if (disp < 0) disp = 0;
+        wr16(si + 12, (uint32_t)disp);
+        int show = (int)n - disp;
+        if (show > maxc) show = maxc;
+        if (show > 0) gfx_rp_text(rp, x, y + (h - 8) / 2, H(buf + (uint32_t)disp), show, pen(iw->scr, P_TEXT), 0, JAM1);
+        if (iw->strgad == g) {                           /* cursor */
+            int cx = x + (pos - disp) * 8;
+            gfx_rp_fill(rp, cx, y + (h - 8) / 2, cx + 7, y + (h - 8) / 2 + 7, 0, COMPLEMENT);
+        }
+    }
+    if (sel && hl == 0 && (type & 7) != 4) gfx_rp_fill(rp, x, y, x + w - 1, y + h - 1, 0, COMPLEMENT);   /* GADGHCOMP */
+    if (sel && hl == 1) {                                                                                /* GADGHBOX */
+        gfx_rp_line(rp, x - 1, y - 1, x + w, y - 1, 0, COMPLEMENT);
+        gfx_rp_line(rp, x - 1, y + h, x + w, y + h, 0, COMPLEMENT);
+        gfx_rp_line(rp, x - 1, y, x - 1, y + h - 1, 0, COMPLEMENT);
+        gfx_rp_line(rp, x + w, y, x + w, y + h - 1, 0, COMPLEMENT);
+    }
+    if (fl & 0x100)                                       /* GFLG_DISABLED: ghost it */
+        for (int yy = y; yy < y + h; yy += 2)
+            for (int xx = x + ((yy - y) / 2 & 1) * 2; xx < x + w; xx += 4) gfx_rp_fill(rp, xx, yy, xx, yy, pen(iw->scr, P_BLOCK), JAM1);
+}
+
+static void render_gadgets(iwin_t *iw, uint32_t g, int count)
+{
+    for (int i = 0; g && (count < 0 || i < count) && i < 256; i++, g = rd32(g + G_NEXT)) render_gadget(iw, g);
+}
+
+/* ------------------------------------------------------------------ */
+/* Windows                                                             */
+
+static void bind_rps(iwin_t *iw)
+{
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    int gzz = (rd32(iw->win + W_FLAGS) & WFLG_GIMMEZEROZERO) != 0;
+    if (gzz) {
+        gfx_bind(iw->rp, iw->cv, ox + iw->bl, oy + iw->bt, ox + iw->bl, oy + iw->bt, ox + iw->w - iw->br - 1, oy + iw->h - iw->bb - 1);
+        gfx_bind(iw->brp, iw->cv, ox, oy, ox, oy, ox + iw->w - 1, oy + iw->h - 1);
+    } else {
+        gfx_bind(iw->rp, iw->cv, ox, oy, ox, oy, ox + iw->w - 1, oy + iw->h - 1);
+    }
+}
+
+static void set_geometry(iwin_t *iw)
+{
+    uint32_t win = iw->win;
+    wr16(win + W_LEFTEDGE, (uint32_t)iw->x);
+    wr16(win + W_TOPEDGE, (uint32_t)iw->y);
+    wr16(win + W_WIDTH, (uint32_t)iw->w);
+    wr16(win + W_HEIGHT, (uint32_t)iw->h);
+    wr16(win + W_GZZWIDTH, (uint32_t)(iw->w - iw->bl - iw->br));
+    wr16(win + W_GZZHEIGHT, (uint32_t)(iw->h - iw->bt - iw->bb));
+}
+
+static void set_active(iwin_t *iw, int on)
+{
+    if (iw->active == on) return;
+    iw->active = on;
+    uint32_t fl = rd32(iw->win + W_FLAGS);
+    wr32(iw->win + W_FLAGS, on ? fl | WFLG_WINDOWACTIVE : fl & ~WFLG_WINDOWACTIVE);
+    if (on && ibase) { wr32(ibase + IB_ACTIVEWINDOW, iw->win); wr32(ibase + IB_ACTIVESCREEN, iw->scr->guest); }
+    if (!on && ibase && rd32(ibase + IB_ACTIVEWINDOW) == iw->win) wr32(ibase + IB_ACTIVEWINDOW, 0);
+    draw_frame(iw);
+    post(iw, on ? IDCMP_ACTIVEWINDOW : IDCMP_INACTIVEWINDOW, 0, 0, 0);
+}
+
+static void activate(iwin_t *iw)
+{
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i] != iw) set_active(wins[i], 0);
+    set_active(iw, 1);
+}
+
+static uint32_t create_userport(void)
+{
+    /* exec CreateMsgPort() equivalent */
+    uint32_t t = exec_this_task(), alloc = rd32(t + TC_SIGALLOC);
+    int n;
+    for (n = 31; n >= 16; n--) if (!(alloc & (1u << n))) break;
+    if (n < 16) return 0;
+    uint32_t p = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(t + TC_SIGALLOC, alloc | (1u << n));
+    wr8(p + LN_TYPE, NT_MSGPORT);
+    wr8(p + MP_SIGBIT, (uint32_t)n);
+    wr32(p + MP_SIGTASK, t);
+    list_init(p + MP_MSGLIST);
+    return p;
+}
+
+static void delete_port(uint32_t p)
+{
+    uint32_t t = exec_this_task();
+    int n = rd8(p + MP_SIGBIT) & 31;
+    if (rd8(p + MP_FLAGS) == 0) wr32(t + TC_SIGALLOC, rd32(t + TC_SIGALLOC) & ~(1u << n));
+    mem_free(p, 34);
+}
+
+NATIVE(i_OpenWindowTagList)
+{
+    uint32_t nw = A(0), tags = A(1);
+    int x = 0, y = 0, w = 0, h = 0, innerw = 0, innerh = 0;
+    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0;
+    int detail = 0, block = 1, minw = 0, minh = 0, maxw = 0, maxh = 0, custom = 0;
+    if (nw) {
+        x = (int16_t)rd16(nw); y = (int16_t)rd16(nw + 2);
+        w = (int16_t)rd16(nw + 4); h = (int16_t)rd16(nw + 6);
+        detail = rd8(nw + 8); block = rd8(nw + 9);
+        idcmp = rd32(nw + 10); flags = rd32(nw + 14);
+        gadgets = rd32(nw + 18); title = rd32(nw + 26);
+        minw = (int16_t)rd16(nw + 38); minh = (int16_t)rd16(nw + 40);
+        maxw = rd16(nw + 42); maxh = rd16(nw + 44);
+        if ((rd16(nw + 46) & 0xF) == CUSTOMSCREEN) { scrp = rd32(nw + 30); custom = 1; }
+        if (flags & WFLG_NW_EXTENDED) tags = rd32(nw + 48);
+        if (!A(1) && !(flags & WFLG_NW_EXTENDED)) tags = 0;
+    }
+    if (A(1)) tags = A(1);
+    for (uint32_t p = tags, t; (t = next_tag(&p));) {
+        uint32_t v = rd32(t + 4), bit = 0;
+        switch (rd32(t)) {
+        case 0x80000064: x = (int)v; break;                  /* WA_Left */
+        case 0x80000065: y = (int)v; break;                  /* WA_Top */
+        case 0x80000066: w = (int)v; break;                  /* WA_Width */
+        case 0x80000067: h = (int)v; break;                  /* WA_Height */
+        case 0x80000068: detail = (int)v; break;
+        case 0x80000069: block = (int)v; break;
+        case 0x8000006A: idcmp = v; break;                   /* WA_IDCMP */
+        case 0x8000006B: flags = v; break;                   /* WA_Flags */
+        case 0x8000006C: gadgets = v; break;                 /* WA_Gadgets */
+        case 0x8000006E: title = v; break;                   /* WA_Title */
+        case 0x8000006F: stitle = v; break;                  /* WA_ScreenTitle */
+        case 0x80000070: scrp = v; custom = v != 0; break;   /* WA_CustomScreen */
+        case 0x80000072: minw = (int)v; break;
+        case 0x80000073: minh = (int)v; break;
+        case 0x80000074: maxw = (int)v; break;
+        case 0x80000075: maxh = (int)v; break;
+        case 0x80000076: innerw = (int)v; break;             /* WA_InnerWidth */
+        case 0x80000077: innerh = (int)v; break;             /* WA_InnerHeight */
+        case 0x80000079: if (v && find_screen(v) && !find_screen(v)->is_wb) { scrp = v; custom = 1; } break;  /* WA_PubScreen */
+        case 0x80000081: bit = WFLG_SIZEGADGET; break;
+        case 0x80000082: bit = WFLG_DRAGBAR; break;
+        case 0x80000083: bit = WFLG_DEPTHGADGET; break;
+        case 0x80000084: bit = WFLG_CLOSEGADGET; break;
+        case 0x80000085: bit = WFLG_BACKDROP; break;
+        case 0x80000086: bit = WFLG_REPORTMOUSE; break;
+        case 0x80000088: bit = WFLG_BORDERLESS; break;
+        case 0x80000089: bit = WFLG_ACTIVATE; break;
+        case 0x8000008A: bit = WFLG_RMBTRAP; break;
+        case 0x80000091: bit = WFLG_GIMMEZEROZERO; break;
+        }
+        if (bit) flags = v ? flags | bit : flags & ~bit;
+    }
+    wb_init();
+    gscreen_t *s = custom && find_screen(scrp) ? find_screen(scrp) : &wb;
+    int si;
+    for (si = 0; si < MAXWIN; si++) if (!wins[si]) break;
+    if (si == MAXWIN) { D(0) = 0; return 0; }
+
+    iwin_t *iw = calloc(1, sizeof *iw);
+    iw->scr = s;
+    if (flags & WFLG_BORDERLESS) iw->bl = iw->bt = iw->br = iw->bb = 0;
+    else {
+        iw->bl = 4; iw->br = 4; iw->bb = 2;
+        iw->bt = (title || (flags & (WFLG_DRAGBAR | WFLG_CLOSEGADGET | WFLG_DEPTHGADGET))) ? 11 : 2;
+        if (flags & WFLG_SIZEGADGET) {
+            if (flags & WFLG_SIZEBBOTTOM) iw->bb = 10;
+            if ((flags & WFLG_SIZEBRIGHT) || !(flags & WFLG_SIZEBBOTTOM)) iw->br = 18;
+        }
+    }
+    if (innerw) w = innerw + iw->bl + iw->br;
+    if (innerh) h = innerh + iw->bt + iw->bb;
+    if (w <= 0) w = s->w - x;
+    if (h <= 0) h = s->h - y;
+    if (!s->is_wb) {                                    /* stay inside the custom screen */
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (w > s->w) w = s->w;
+        if (h > s->h) h = s->h;
+        if (x + w > s->w) x = s->w - w;
+        if (y + h > s->h) y = s->h - h;
+    }
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    iw->x = x; iw->y = y; iw->w = w; iw->h = h;
+
+    uint32_t win = mem_alloc(W_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    iw->win = win;
+    iw->rp = mem_alloc(RP_SIZE, MEMF_PUBLIC);
+    iw->layer = mem_alloc(160, MEMF_PUBLIC | MEMF_CLEAR);
+    gfx_init_rastport(iw->rp);
+    wr32(iw->rp + RP_LAYER, iw->layer);
+    wr32(iw->rp + RP_BITMAP, s->guest + S_BITMAP);
+    if (flags & WFLG_GIMMEZEROZERO) {
+        iw->brp = mem_alloc(RP_SIZE, MEMF_PUBLIC);
+        gfx_init_rastport(iw->brp);
+        wr32(iw->brp + RP_BITMAP, s->guest + S_BITMAP);
+        wr32(win + W_BORDERRPORT, iw->brp);
+    }
+    set_geometry(iw);
+    wr16(win + W_MINWIDTH, (uint32_t)(minw ? minw : w));
+    wr16(win + W_MINHEIGHT, (uint32_t)(minh ? minh : h));
+    wr16(win + W_MAXWIDTH, (uint32_t)(maxw ? maxw : w));
+    wr16(win + W_MAXHEIGHT, (uint32_t)(maxh ? maxh : h));
+    wr32(win + W_FLAGS, flags & ~WFLG_WINDOWACTIVE);
+    wr32(win + W_TITLE, title);
+    wr32(win + W_SCREENTITLE, stitle);
+    wr32(win + W_WSCREEN, s->guest);
+    wr32(win + W_RPORT, iw->rp);
+    wr8(win + W_BORDERLEFT, (uint32_t)iw->bl);
+    wr8(win + W_BORDERTOP, (uint32_t)iw->bt);
+    wr8(win + W_BORDERRIGHT, (uint32_t)iw->br);
+    wr8(win + W_BORDERBOTTOM, (uint32_t)iw->bb);
+    wr32(win + W_FIRSTGADGET, gadgets);
+    wr32(win + W_IDCMPFLAGS, idcmp);
+    wr8(win + W_DETAILPEN, (uint32_t)detail);
+    wr8(win + W_BLOCKPEN, (uint32_t)block);
+    wr32(win + W_WLAYER, iw->layer);
+    wr32(win + W_IFONT, gfx_default_font());
+    iw->wport = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
+    wr8(iw->wport + LN_TYPE, NT_MSGPORT);
+    wr8(iw->wport + MP_FLAGS, 2);                       /* PA_IGNORE */
+    list_init(iw->wport + MP_MSGLIST);
+    wr32(win + W_WINDOWPORT, iw->wport);
+    if (idcmp) {
+        uint32_t up = create_userport();
+        wr32(win + W_USERPORT, up);
+        iw->our_userport = up != 0;
+    }
+
+    if (s->is_wb) {
+        iw->own = 1;
+        iw->cv = canvas_new(w, h, s);
+        char *t = guest_title(title);
+        iw->cv->disp = disp_open(*t ? t : "Amiga", x + 16, y + 16, w, h, (flags & WFLG_SIZEGADGET) != 0);
+        free(t);
+        if (!iw->cv->disp) {
+            canvas_free(iw->cv);
+            if (iw->our_userport) delete_port(rd32(win + W_USERPORT));
+            mem_free(iw->wport, 34); mem_free(iw->rp, RP_SIZE); mem_free(iw->layer, 160);
+            if (iw->brp) mem_free(iw->brp, RP_SIZE);
+            mem_free(win, W_SIZE);
+            free(iw);
+            D(0) = 0;
+            return 0;
+        }
+    } else {
+        iw->cv = s->cv;
+    }
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    cv_fill(iw->cv, ox, oy, ox + w - 1, oy + h - 1, pen(s, P_BACKGROUND));
+    bind_rps(iw);
+    iw->serial = ++win_serial;
+    wins[si] = iw;
+    /* link into the screen's window list */
+    wr32(win + W_NEXTWINDOW, rd32(s->guest + S_FIRSTWINDOW));
+    wr32(s->guest + S_FIRSTWINDOW, win);
+    if (!t0_ms) t0_ms = now_ms();
+    update_pump();
+    draw_frame(iw);
+    if (flags & WFLG_ACTIVATE) activate(iw);
+    gfx_present_all();
+    D(0) = win;
+    return 0;
+}
+
+NATIVE(i_OpenWindow) { A(1) = 0; return i_OpenWindowTagList(c); }
+
+static void remove_window_msgs(uint32_t port, uint32_t win)
+{
+    for (uint32_t n = rd32(port + MP_MSGLIST); rd32(n + LN_SUCC);) {
+        uint32_t next = rd32(n + LN_SUCC);
+        if (rd16(n + MN_LENGTH) == IM_SIZE && rd32(n + IM_IDCMPWINDOW) == win) { list_remove(n); msg_release(n); }
+        n = next;
+    }
+}
+
+NATIVE(i_CloseWindow)
+{
+    iwin_t *iw = find_win(A(0));
+    if (!iw) return 0;
+    uint32_t win = iw->win, up = rd32(win + W_USERPORT);
+    reclaim();
+    if (up) remove_window_msgs(up, win);
+    if (iw->our_userport && up) delete_port(up);
+    mem_free(iw->wport, 34);
+    char name[32];
+    snprintf(name, sizeof name, "window%d", iw->serial);
+    if (iw->own) snapshot(iw->cv, name);
+    gfx_unbind(iw->rp);
+    if (iw->brp) gfx_unbind(iw->brp);
+    if (iw->own) { disp_close(iw->cv->disp); canvas_free(iw->cv); }
+    /* unlink from the screen */
+    uint32_t sp = iw->scr->guest + S_FIRSTWINDOW;
+    for (uint32_t w = rd32(sp), prev = 0; w; prev = w, w = rd32(w + W_NEXTWINDOW)) {
+        if (w != win) continue;
+        if (prev) wr32(prev + W_NEXTWINDOW, rd32(w + W_NEXTWINDOW)); else wr32(sp, rd32(w + W_NEXTWINDOW));
+        break;
+    }
+    if (ibase && rd32(ibase + IB_ACTIVEWINDOW) == win) wr32(ibase + IB_ACTIVEWINDOW, 0);
+    mem_free(iw->rp, RP_SIZE);
+    if (iw->brp) mem_free(iw->brp, RP_SIZE);
+    mem_free(iw->layer, 160);
+    mem_free(win, W_SIZE);
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] == iw) wins[i] = NULL;
+    free(iw);
+    update_pump();
+    return 0;
+}
+
+NATIVE(i_ModifyIDCMP)
+{
+    iwin_t *iw = find_win(A(0));
+    if (!iw) { D(0) = 0; return 0; }
+    uint32_t win = iw->win, up = rd32(win + W_USERPORT);
+    if (D(0) && !up) { wr32(win + W_USERPORT, create_userport()); iw->our_userport = 1; }
+    if (!D(0) && up && iw->our_userport) {
+        remove_window_msgs(up, win);
+        delete_port(up);
+        wr32(win + W_USERPORT, 0);
+        iw->our_userport = 0;
+    }
+    wr32(win + W_IDCMPFLAGS, D(0));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(i_SetWindowTitles)
+{
+    iwin_t *iw = find_win(A(0));
+    if (!iw) return 0;
+    if (A(1) != 0xFFFFFFFFu) {
+        wr32(iw->win + W_TITLE, A(1));
+        char *t = guest_title(A(1));
+        if (iw->own) disp_title(iw->cv->disp, t);
+        free(t);
+    }
+    if (A(2) != 0xFFFFFFFFu) wr32(iw->win + W_SCREENTITLE, A(2));
+    draw_frame(iw);
+    gfx_after_draw();
+    return 0;
+}
+
+NATIVE(i_RefreshWindowFrame) { iwin_t *iw = find_win(A(0)); if (iw) { draw_frame(iw); gfx_after_draw(); } return 0; }
+NATIVE(i_ActivateWindow) { iwin_t *iw = find_win(A(0)); if (iw) { activate(iw); if (iw->own) disp_raise(iw->cv->disp); } return 0; }
+NATIVE(i_WindowToFront) { iwin_t *iw = find_win(A(0)); if (iw && iw->own) disp_raise(iw->cv->disp); return 0; }
+NATIVE(i_Nop) { return 0; }
+NATIVE(i_Zero) { D(0) = 0; return 0; }
+NATIVE(i_True) { D(0) = DOSTRUE; return 0; }
+
+static void resize_window(iwin_t *iw, int w, int h, int from_host)
+{
+    if (w < 8) w = 8;
+    if (h < 8) h = 8;
+    if (w == iw->w && h == iw->h) return;
+    int oldw = iw->w, oldh = iw->h;
+    iw->w = w; iw->h = h;
+    if (iw->own) {
+        canvas_resize(iw->cv, w, h);
+        if (!from_host) disp_resize(iw->cv->disp, w, h);
+        /* new areas get the background pen; the old frame is redrawn */
+        if (w > oldw) cv_fill(iw->cv, oldw - iw->br, 0, w - 1, h - 1, pen(iw->scr, P_BACKGROUND));
+        if (h > oldh) cv_fill(iw->cv, 0, oldh - iw->bb, w - 1, h - 1, pen(iw->scr, P_BACKGROUND));
+    }
+    set_geometry(iw);
+    bind_rps(iw);
+    draw_frame(iw);
+    post(iw, IDCMP_NEWSIZE, 0, 0, 0);
+    post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
+    post(iw, IDCMP_REFRESHWINDOW, 0, 0, 0);
+}
+
+NATIVE(i_SizeWindow) { iwin_t *iw = find_win(A(0)); if (iw) resize_window(iw, iw->w + (int16_t)D(0), iw->h + (int16_t)D(1), 0); return 0; }
+
+NATIVE(i_MoveWindow)
+{
+    iwin_t *iw = find_win(A(0));
+    if (!iw) return 0;
+    iw->x += (int16_t)D(0);
+    iw->y += (int16_t)D(1);
+    if (iw->own) disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
+    set_geometry(iw);
+    bind_rps(iw);
+    if (!iw->own) draw_frame(iw);
+    post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
+    return 0;
+}
+
+NATIVE(i_ChangeWindowBox)
+{
+    iwin_t *iw = find_win(A(0));
+    if (!iw) return 0;
+    iw->x = (int16_t)D(0);
+    iw->y = (int16_t)D(1);
+    if (iw->own) disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
+    resize_window(iw, (int16_t)D(2), (int16_t)D(3), 0);
+    set_geometry(iw);
+    bind_rps(iw);
+    return 0;
+}
+
+NATIVE(i_WindowLimits)
+{
+    uint32_t w = A(0);
+    if (D(0)) wr16(w + W_MINWIDTH, D(0));
+    if (D(1)) wr16(w + W_MINHEIGHT, D(1));
+    if (D(2)) wr16(w + W_MAXWIDTH, D(2));
+    if (D(3)) wr16(w + W_MAXHEIGHT, D(3));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(i_ReportMouse)
+{
+    uint32_t w = A(0), fl = rd32(w + W_FLAGS);
+    wr32(w + W_FLAGS, D(0) & 0xFFFF ? fl | WFLG_REPORTMOUSE : fl & ~WFLG_REPORTMOUSE);
+    return 0;
+}
+
+NATIVE(i_SetMenuStrip) { wr32(A(0) + W_MENUSTRIP, A(1)); D(0) = DOSTRUE; return 0; }
+NATIVE(i_ClearMenuStrip) { wr32(A(0) + W_MENUSTRIP, 0); return 0; }
+NATIVE(i_ResetMenuStrip) { wr32(A(0) + W_MENUSTRIP, A(1)); D(0) = DOSTRUE; return 0; }
+
+NATIVE(i_DisplayBeep) { disp_beep(); return 0; }
+
+NATIVE(i_CurrentTime) { uint32_t s, us; amiga_time(&s, &us); wr32(A(0), s); wr32(A(1), us); return 0; }
+
+NATIVE(i_DoubleClick)
+{
+    int64_t a = (int64_t)D(0) * 1000000 + D(1), b = (int64_t)D(2) * 1000000 + D(3);
+    D(0) = (b - a >= 0 && b - a < 500000) ? DOSTRUE : 0;
+    return 0;
+}
+
+NATIVE(i_PrintIText) { print_itext(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); gfx_after_draw(); return 0; }
+NATIVE(i_DrawBorder) { draw_border(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); gfx_after_draw(); return 0; }
+NATIVE(i_DrawImage) { gfx_rp_image(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); gfx_after_draw(); return 0; }
+
+NATIVE(i_DrawImageState)
+{
+    if ((int16_t)rd16(A(1) + 8) != -1) gfx_rp_image(A(0), A(1), (int16_t)D(0), (int16_t)D(1));   /* skip BOOPSI images */
+    gfx_after_draw();
+    return 0;
+}
+
+NATIVE(i_EraseImage)
+{
+    uint32_t img = A(1);
+    int x = (int16_t)D(0) + (int16_t)rd16(img), y = (int16_t)D(1) + (int16_t)rd16(img + 2);
+    gfx_rp_fill(A(0), x, y, x + (int16_t)rd16(img + 4) - 1, y + (int16_t)rd16(img + 6) - 1, 0, JAM2);
+    return 0;
+}
+
+NATIVE(i_IntuiTextLength)
+{
+    uint32_t s = rd32(A(0) + 12), n = 0;
+    while (s && rd8(s + n)) n++;
+    D(0) = n * 8;
+    return 0;
+}
+
+/* gadget lists: guest address of the link field before position 'pos' */
+static uint32_t gad_link(uint32_t win, int pos)
+{
+    uint32_t at = win + W_FIRSTGADGET;
+    for (int i = 0; rd32(at) && (pos < 0 || i < pos); i++) at = rd32(at) + G_NEXT;
+    return at;
+}
+
+static uint32_t add_glist(uint32_t win, uint32_t gad, int pos, int num)
+{
+    uint32_t at = gad_link(win, pos);
+    uint32_t last = gad;
+    for (int i = 1; (num < 0 || i < num) && rd32(last + G_NEXT); i++) last = rd32(last + G_NEXT);
+    wr32(last + G_NEXT, rd32(at));
+    wr32(at, gad);
+    int idx = 0;
+    for (uint32_t g = rd32(win + W_FIRSTGADGET); g && g != gad; g = rd32(g + G_NEXT)) idx++;
+    return (uint32_t)idx;
+}
+
+NATIVE(i_AddGadget) { D(0) = add_glist(A(0), A(1), (int16_t)D(0), 1); return 0; }
+NATIVE(i_AddGList) { D(0) = add_glist(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); return 0; }
+
+static uint32_t remove_glist(uint32_t win, uint32_t gad, int num)
+{
+    uint32_t at = win + W_FIRSTGADGET;
+    int idx = 0;
+    while (rd32(at) && rd32(at) != gad) { at = rd32(at) + G_NEXT; idx++; }
+    if (!rd32(at)) return (uint32_t)-1;
+    uint32_t last = gad;
+    for (int i = 1; (num < 0 || i < num) && rd32(last + G_NEXT); i++) last = rd32(last + G_NEXT);
+    wr32(at, rd32(last + G_NEXT));
+    wr32(last + G_NEXT, 0);
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i]->win == win && wins[i]->strgad == gad) wins[i]->strgad = 0;
+    return (uint32_t)idx;
+}
+
+NATIVE(i_RemoveGadget) { D(0) = remove_glist(A(0), A(1), 1); return 0; }
+NATIVE(i_RemoveGList) { D(0) = remove_glist(A(0), A(1), (int16_t)D(0)); return 0; }
+
+NATIVE(i_RefreshGList)
+{
+    iwin_t *iw = find_win(A(1));
+    if (iw) render_gadgets(iw, A(0), (int16_t)D(0));
+    gfx_after_draw();
+    return 0;
+}
+
+NATIVE(i_RefreshGadgets) { D(0) = 0xFFFF; return i_RefreshGList(c); }
+
+static void on_off(cpu_t *c, int off)
+{
+    uint32_t g = A(0);
+    uint32_t fl = rd16(g + G_FLAGS);
+    wr16(g + G_FLAGS, off ? fl | 0x100 : fl & ~0x100u);
+    iwin_t *iw = find_win(A(1));
+    if (iw) { if (!off) draw_frame(iw); else render_gadget(iw, g); gfx_after_draw(); }
+}
+
+NATIVE(i_OnGadget)  { on_off(c, 0); return 0; }
+NATIVE(i_OffGadget) { on_off(c, 1); return 0; }
+
+NATIVE(i_ActivateGadget)
+{
+    iwin_t *iw = find_win(A(1));
+    if (iw && (rd16(A(0) + G_TYPE) & 7) == 4) { iw->strgad = A(0); render_gadget(iw, A(0)); D(0) = DOSTRUE; }
+    else D(0) = 0;
+    return 0;
+}
+
+NATIVE(i_NewModifyProp)
+{
+    uint32_t pi = rd32(A(0) + G_SPECIAL);
+    if (pi) { wr16(pi, D(0)); wr16(pi + 2, D(1)); wr16(pi + 4, D(2)); wr16(pi + 6, D(3)); wr16(pi + 8, D(4)); }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Requesters                                                          */
+
+typedef struct { char *buf; size_t n, cap; } sbuf_t;
+static void sb_put(void *ctx, int ch)
+{
+    sbuf_t *b = ctx;
+    if (!ch) return;
+    if (b->n + 2 > b->cap) { b->cap = b->cap ? b->cap * 2 : 256; b->buf = realloc(b->buf, b->cap); }
+    b->buf[b->n++] = (char)ch;
+    b->buf[b->n] = 0;
+}
+
+static int ask(const char *title, const char *text, char **btn, int n)
+{
+    int idx = disp_message_box(title, text, (const char **)btn, n);
+    if (idx < 0) {
+        /* no message box (headless): show it on the terminal */
+        dos_flush_all();
+        fprintf(stderr, "\n[%s]\n%s\n", title, text);
+        for (int i = 0; i < n; i++) fprintf(stderr, "%s%s", i ? " | " : "  [", btn[i]);
+        const char *a = getenv("AMI68X_REQUEST");
+        idx = a ? atoi(a) : 0;
+        if (idx < 0 || idx >= n) idx = 0;
+        fprintf(stderr, "]  -> %s\n", btn[idx]);
+    }
+    return idx;
+}
+
+NATIVE(i_EasyRequestArgs)
+{
+    uint32_t es = A(1), args = A(3);
+    sbuf_t text = { 0 }, gads = { 0 };
+    sb_put(&text, ' '); text.n = 0; text.buf[0] = 0;
+    sb_put(&gads, ' '); gads.n = 0; gads.buf[0] = 0;
+    uint32_t next = raw_do_fmt(rd32(es + 12), args, sb_put, &text);
+    raw_do_fmt(rd32(es + 16), next, sb_put, &gads);
+    char *title = rd32(es + 8) ? host_str(rd32(es + 8)) : strdup("System Request");
+    char *btn[8];
+    int n = 0;
+    for (char *p = gads.buf, *save = NULL, *t = strtok_r(p, "|", &save); t && n < 8; t = strtok_r(NULL, "|", &save)) btn[n++] = t;
+    if (!n) { btn[0] = (char *)"OK"; n = 1; }
+    int idx = ask(title, text.buf, btn, n);
+    D(0) = idx == n - 1 ? 0 : (uint32_t)(idx + 1);   /* rightmost gadget = 0 */
+    free(title); free(text.buf); free(gads.buf);
+    return 0;
+}
+
+NATIVE(i_AutoRequest)
+{
+    sbuf_t text = { 0 };
+    sb_put(&text, ' '); text.n = 0; text.buf[0] = 0;
+    for (uint32_t it = A(1); it; it = rd32(it + 16)) {
+        char *s = host_str(rd32(it + 12));
+        for (char *p = s; *p; p++) sb_put(&text, (unsigned char)*p);
+        sb_put(&text, '\n');
+        free(s);
+    }
+    char *pos = A(2) ? host_str(rd32(A(2) + 12)) : NULL, *neg = A(3) ? host_str(rd32(A(3) + 12)) : strdup("Cancel");
+    char *btn[2];
+    int n = 0;
+    if (pos) btn[n++] = pos;
+    btn[n++] = neg;
+    int idx = ask("System Request", text.buf, btn, n);
+    D(0) = (pos && idx == 0) ? DOSTRUE : 0;
+    free(pos); free(neg); free(text.buf);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Input                                                               */
+
+static iwin_t *win_for_disp(disp_t *d, int sx, int sy, int *wx, int *wy)
+{
+    for (int i = 0; i < MAXWIN; i++)
+        if (wins[i] && wins[i]->own && wins[i]->cv->disp == d) { *wx = sx; *wy = sy; return wins[i]; }
+    /* a custom screen: the topmost window under the pointer, else the active one */
+    iwin_t *best = NULL, *act = NULL;
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *w = wins[i];
+        if (!w || w->own || !w->scr->cv || w->scr->cv->disp != d) continue;
+        if (w->active) act = w;
+        if (sx >= w->x && sy >= w->y && sx < w->x + w->w && sy < w->y + w->h && (!best || w->serial > best->serial)) best = w;
+    }
+    if (!best) best = act;
+    if (best) { *wx = sx - best->x; *wy = sy - best->y; }
+    return best;
+}
+
+static uint32_t gadget_at(iwin_t *iw, int x, int y)
+{
+    uint32_t hit = 0;
+    for (uint32_t g = rd32(iw->win + W_FIRSTGADGET); g; g = rd32(g + G_NEXT)) {
+        if (rd16(g + G_TYPE) & 0x8000) continue;
+        if (rd16(g + G_FLAGS) & 0x100) continue;     /* disabled */
+        int gx, gy, gw, gh;
+        gad_box(iw, g, &gx, &gy, &gw, &gh);
+        if (x >= gx && y >= gy && x < gx + gw && y < gy + gh) hit = g;
+    }
+    return hit;
+}
+
+static void set_mouse(iwin_t *iw, int x, int y)
+{
+    wr16(iw->win + W_MOUSEX, (uint32_t)x);
+    wr16(iw->win + W_MOUSEY, (uint32_t)y);
+    wr16(iw->win + W_GZZMOUSEX, (uint32_t)(x - iw->bl));
+    wr16(iw->win + W_GZZMOUSEY, (uint32_t)(y - iw->bt));
+    if (ibase) { wr16(ibase + IB_MOUSEX, (uint32_t)(x + iw->x)); wr16(ibase + IB_MOUSEY, (uint32_t)(y + iw->y)); }
+}
+
+static void string_key(iwin_t *iw, int ch, int raw)
+{
+    uint32_t g = iw->strgad, si = rd32(g + G_SPECIAL);
+    if (!si) return;
+    uint32_t buf = rd32(si);
+    int maxc = (int16_t)rd16(si + 10), pos = (int16_t)rd16(si + 8), n = 0;
+    while (buf && rd8(buf + (uint32_t)n) && n < 4096) n++;
+    if (ch == 13) {                                    /* Return: done */
+        iw->strgad = 0;
+        render_gadget(iw, g);
+        if (rd16(g + G_ACTIVATION) & 1) post(iw, IDCMP_GADGETUP, 0, 0, g);
+        return;
+    }
+    if (ch == 8 && pos > 0) { memmove(H(buf + (uint32_t)pos - 1), H(buf + (uint32_t)pos), (size_t)(n - pos + 1)); pos--; }
+    else if (ch == 127 && pos < n) memmove(H(buf + (uint32_t)pos), H(buf + (uint32_t)pos + 1), (size_t)(n - pos));
+    else if (raw == 0x4F && pos > 0) pos--;
+    else if (raw == 0x4E && pos < n) pos++;
+    else if (ch >= 32 && ch != 127 && n + 1 < maxc) {
+        memmove(H(buf + (uint32_t)pos + 1), H(buf + (uint32_t)pos), (size_t)(n - pos + 1));
+        wr8(buf + (uint32_t)pos, (uint32_t)ch);
+        pos++;
+    }
+    wr16(si + 8, (uint32_t)pos);
+    wr16(si + 16, (uint32_t)pos);   /* NumChars approximation */
+    render_gadget(iw, g);
+}
+
+static void handle(const disp_event_t *ev)
+{
+    int wx = ev->x, wy = ev->y;
+    iwin_t *iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
+    if (!iw) return;
+    uint32_t fl = rd32(iw->win + W_FLAGS);
+    switch (ev->type) {
+    case DE_CLOSE:
+        post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0);
+        break;
+    case DE_FOCUS:
+        if (iw->own) { if (ev->gained) activate(iw); else set_active(iw, 0); }
+        break;
+    case DE_EXPOSE:
+        iw->cv->dirty = 1;
+        break;
+    case DE_RESIZE:
+        if (iw->own) resize_window(iw, ev->w, ev->h, 1);
+        break;
+    case DE_MOTION:
+        set_mouse(iw, wx, wy);
+        if (iw->pressed == 2) {
+            int gx, gy, gw, gh, in;
+            gad_box(iw, iw->pgad, &gx, &gy, &gw, &gh);
+            in = wx >= gx && wy >= gy && wx < gx + gw && wy < gy + gh;
+            if (in != iw->pinside && !(rd16(iw->pgad + G_ACTIVATION) & 0x100)) {
+                iw->pinside = in;
+                uint32_t gf = rd16(iw->pgad + G_FLAGS);
+                wr16(iw->pgad + G_FLAGS, in ? gf | 0x80 : gf & ~0x80u);
+                render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+            }
+        }
+        if (fl & WFLG_REPORTMOUSE) post(iw, IDCMP_MOUSEMOVE, 0, (uint32_t)ev->qual, 0);
+        break;
+    case DE_BUTTON:
+        set_mouse(iw, wx, wy);
+        if (ev->button == 1 && ev->down) {
+            if (!iw->active) activate(iw);
+            if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_CLOSEGADGET) && wx < 20 && wy < iw->bt) { iw->pressed = 1; break; }
+            if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_DEPTHGADGET) && wx >= iw->w - 23 && wy < iw->bt) { iw->pressed = 3; break; }
+            uint32_t g = gadget_at(iw, wx, wy);
+            if (iw->strgad && iw->strgad != g) { uint32_t old = iw->strgad; iw->strgad = 0; render_gadget(iw, old); }
+            if (g) {
+                uint32_t act = rd16(g + G_ACTIVATION), gf = rd16(g + G_FLAGS);
+                if ((rd16(g + G_TYPE) & 7) == 4) {      /* string gadget */
+                    uint32_t si = rd32(g + G_SPECIAL);
+                    int gx, gy, gw, gh;
+                    gad_box(iw, g, &gx, &gy, &gw, &gh);
+                    if (si) {
+                        int n = 0, pos = (int16_t)rd16(si + 12) + (wx - gx) / 8;
+                        while (rd32(si) && rd8(rd32(si) + (uint32_t)n) && n < 4096) n++;
+                        wr16(si + 8, (uint32_t)(pos < n ? pos : n));
+                    }
+                    iw->strgad = g;
+                    render_gadget(iw, g);
+                    if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, (uint32_t)ev->qual, g);
+                    break;
+                }
+                iw->pressed = 2; iw->pgad = g; iw->pinside = 1;
+                if (act & 0x100) gf ^= 0x80;             /* TOGGLESELECT */
+                else gf |= 0x80;
+                wr16(g + G_FLAGS, gf);
+                render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+                if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, (uint32_t)ev->qual, g);
+                break;
+            }
+            post(iw, IDCMP_MOUSEBUTTONS, 0x68, (uint32_t)ev->qual, 0);         /* SELECTDOWN */
+        } else if (ev->button == 1) {
+            int p = iw->pressed;
+            iw->pressed = 0;
+            if (p == 1) { if (wx < 20 && wy < iw->bt) post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0); break; }
+            if (p == 3) { if (iw->own) disp_raise(iw->cv->disp); break; }
+            if (p == 2) {
+                uint32_t g = iw->pgad, act = rd16(g + G_ACTIVATION);
+                if (!(act & 0x100)) wr16(g + G_FLAGS, rd16(g + G_FLAGS) & ~0x80u);
+                render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+                if (iw->pinside && (act & 1)) post(iw, IDCMP_GADGETUP, 0, (uint32_t)ev->qual, g);
+                break;
+            }
+            post(iw, IDCMP_MOUSEBUTTONS, 0xE8, (uint32_t)ev->qual, 0);         /* SELECTUP */
+        } else if (ev->button == 3) {
+            if ((fl & WFLG_RMBTRAP) || !rd32(iw->win + W_MENUSTRIP))
+                post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x69 : 0xE9, (uint32_t)ev->qual, 0);
+            else if (!ev->down)
+                post(iw, IDCMP_MENUPICK, 0xFFFF, (uint32_t)ev->qual, 0);         /* MENUNULL: no menu UI yet */
+        } else {
+            post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x6A : 0xEA, (uint32_t)ev->qual, 0);
+        }
+        break;
+    case DE_KEY: {
+        uint32_t idcmp = rd32(iw->win + W_IDCMPFLAGS);
+        if (iw->strgad && ev->down) {
+            if (ev->vanilla >= 0 || ev->rawkey == 0x4F || ev->rawkey == 0x4E) string_key(iw, ev->vanilla, ev->rawkey);
+            break;
+        }
+        if (iw->strgad) break;
+        int typing = ev->rawkey >= 0 && (ev->rawkey <= 0x3A || ev->rawkey == 0x40) && !(ev->qual & 0x8);
+        if (ev->down && ev->vanilla >= 0 && (idcmp & IDCMP_VANILLAKEY)) {
+            post(iw, IDCMP_VANILLAKEY, (uint32_t)ev->vanilla, (uint32_t)ev->qual, 0);
+            break;
+        }
+        if (ev->rawkey < 0 || !(idcmp & IDCMP_RAWKEY)) break;
+        if ((idcmp & IDCMP_VANILLAKEY) && (typing || ev->vanilla >= 0)) break;   /* delivered as VANILLAKEY */
+        post(iw, IDCMP_RAWKEY, (uint32_t)ev->rawkey | (ev->down ? 0 : 0x80), (uint32_t)ev->qual, 0);
+        break;
+    }
+    case DE_TEXT:
+        for (const char *p = ev->text; *p; p++) {
+            if (iw->strgad) string_key(iw, (unsigned char)*p, -1);
+            else post(iw, IDCMP_VANILLAKEY, (unsigned char)*p, (uint32_t)ev->qual, 0);
+        }
+        break;
+    }
+}
+
+/* Scripted input for automated tests:
+ * AMI68X_EVENTS="300:click:40:30;600:key:a;900:close"  (ms after the first window) */
+static void scripted(void)
+{
+    static const char *p;
+    static int started;
+    if (!started) { p = getenv("AMI68X_EVENTS"); started = 1; }
+    while (p && *p) {
+        char cmd[256];
+        size_t n = strcspn(p, ";");
+        if (n >= sizeof cmd) n = sizeof cmd - 1;
+        memcpy(cmd, p, n); cmd[n] = 0;
+        int t = atoi(cmd);
+        if (now_ms() - t0_ms < (uint64_t)t) return;
+        p += n + (p[n] == ';');
+        iwin_t *iw = NULL;
+        for (int i = 0; i < MAXWIN; i++) if (wins[i] && (!iw || wins[i]->serial > iw->serial)) iw = wins[i];
+        if (!iw) continue;
+        char *f[5] = { 0 };
+        int nf = 0;
+        for (char *s = cmd, *save = NULL, *tok = strtok_r(s, ":", &save); tok && nf < 5; tok = strtok_r(NULL, ":", &save)) f[nf++] = tok;
+        if (nf < 2) continue;
+        disp_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.rawkey = ev.vanilla = -1;
+        ev.d = iw->own ? iw->cv->disp : iw->scr->cv->disp;
+        int ax = nf > 2 ? atoi(f[2]) : 0, ay = nf > 3 ? atoi(f[3]) : 0;
+        if (!iw->own) { ax += iw->x; ay += iw->y; }
+        if (!strcmp(f[1], "click") || !strcmp(f[1], "rclick")) {
+            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+            ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = 1; handle(&ev);
+            ev.down = 0; handle(&ev);
+        } else if (!strcmp(f[1], "move")) {
+            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+        } else if (!strcmp(f[1], "key") && nf > 2) {
+            static const struct { const char *n; int raw, van; } named[] = {
+                { "return", 0x44, 13 }, { "esc", 0x45, 27 }, { "bs", 0x41, 8 }, { "tab", 0x42, 9 }, { "del", 0x46, 127 },
+                { "up", 0x4C, -1 }, { "down", 0x4D, -1 }, { "right", 0x4E, -1 }, { "left", 0x4F, -1 }, { "space", 0x40, -1 } };
+            int done = 0;
+            for (unsigned k = 0; k < sizeof named / sizeof *named; k++)
+                if (!strcmp(f[2], named[k].n)) {
+                    ev.type = DE_KEY; ev.down = 1; ev.rawkey = named[k].raw; ev.vanilla = named[k].van; handle(&ev);
+                    if (!strcmp(f[2], "space")) { disp_event_t te = ev; te.type = DE_TEXT; strcpy(te.text, " "); handle(&te); }
+                    ev.down = 0; handle(&ev);
+                    done = 1;
+                }
+            if (!done) { ev.type = DE_TEXT; snprintf(ev.text, sizeof ev.text, "%s", f[2]); handle(&ev); }
+        } else if (!strcmp(f[1], "close")) {
+            ev.type = DE_CLOSE; handle(&ev);
+        } else if (!strcmp(f[1], "resize") && nf > 3 && iw->own) {
+            disp_resize(iw->cv->disp, atoi(f[2]), atoi(f[3]));
+            ev.type = DE_RESIZE; ev.w = atoi(f[2]); ev.h = atoi(f[3]); handle(&ev);
+        } else if (!strcmp(f[1], "snap") && nf > 2) {
+            gfx_present_all();
+            snapshot(iw->own ? iw->cv : iw->scr->cv, f[2]);
+        }
+    }
+}
+
+static void intui_pump(int timeout_ms)
+{
+    reclaim();
+    scripted();
+    gfx_present_all();
+    disp_event_t ev;
+    if (disp_poll(&ev, timeout_ms)) {
+        handle(&ev);
+        while (disp_poll(&ev, 0)) handle(&ev);
+    }
+    uint64_t t = now_ms();
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *iw = wins[i];
+        if (!iw || !iw->active || !(rd32(iw->win + W_IDCMPFLAGS) & IDCMP_INTUITICKS)) continue;
+        if (t - iw->last_tick < 100) continue;
+        iw->last_tick = t;
+        uint32_t up = rd32(iw->win + W_USERPORT);
+        if (iw->tick_msg && up && msg_queued(up, iw->tick_msg)) continue;   /* one at a time */
+        iw->tick_msg = post(iw, IDCMP_INTUITICKS, 0, 0, 0);
+    }
+    gfx_present_all();
+}
+
+/* at exit: save snapshots of what is still open */
+void intui_shutdown(void)
+{
+    for (int i = 0; i < MAXWIN; i++)
+        if (wins[i] && wins[i]->own) {
+            char name[32];
+            gfx_present_all();
+            snprintf(name, sizeof name, "window%d", wins[i]->serial);
+            snapshot(wins[i]->cv, name);
+        }
+    for (int i = 0; i < 8; i++) if (cscreens[i]) snapshot(cscreens[i]->cv, "screen");
+}
+
+/* ------------------------------------------------------------------ */
+
+static const native_def_t intuition_natives[] = {
+    { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
+    { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
+    { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench },
+    { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
+    { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },
+    { "GetScreenDrawInfo", i_GetScreenDrawInfo }, { "FreeScreenDrawInfo", i_Nop }, { "ViewPortAddress", i_ViewPortAddress },
+    { "ScreenToFront", i_Nop }, { "ScreenToBack", i_Nop }, { "ShowTitle", i_Nop }, { "MakeScreen", i_Zero },
+    { "RethinkDisplay", i_Zero }, { "RemakeDisplay", i_Zero },
+    { "ModifyIDCMP", i_ModifyIDCMP }, { "SetWindowTitles", i_SetWindowTitles }, { "RefreshWindowFrame", i_RefreshWindowFrame },
+    { "ActivateWindow", i_ActivateWindow }, { "WindowToFront", i_WindowToFront }, { "WindowToBack", i_Nop },
+    { "MoveWindow", i_MoveWindow }, { "SizeWindow", i_SizeWindow }, { "ChangeWindowBox", i_ChangeWindowBox },
+    { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_Nop }, { "EndRefresh", i_Nop },
+    { "SetPointer", i_Nop }, { "ClearPointer", i_Nop }, { "SetWindowPointerA", i_Nop },
+    { "SetMenuStrip", i_SetMenuStrip }, { "ClearMenuStrip", i_ClearMenuStrip }, { "ResetMenuStrip", i_ResetMenuStrip },
+    { "OnMenu", i_Nop }, { "OffMenu", i_Nop }, { "ItemAddress", i_Zero },
+    { "DisplayBeep", i_DisplayBeep }, { "CurrentTime", i_CurrentTime }, { "DoubleClick", i_DoubleClick },
+    { "PrintIText", i_PrintIText }, { "DrawBorder", i_DrawBorder }, { "DrawImage", i_DrawImage },
+    { "DrawImageState", i_DrawImageState }, { "EraseImage", i_EraseImage }, { "IntuiTextLength", i_IntuiTextLength },
+    { "AddGadget", i_AddGadget }, { "AddGList", i_AddGList }, { "RemoveGadget", i_RemoveGadget }, { "RemoveGList", i_RemoveGList },
+    { "RefreshGadgets", i_RefreshGadgets }, { "RefreshGList", i_RefreshGList }, { "OnGadget", i_OnGadget },
+    { "OffGadget", i_OffGadget }, { "ActivateGadget", i_ActivateGadget }, { "ModifyProp", i_NewModifyProp },
+    { "NewModifyProp", i_NewModifyProp },
+    { "EasyRequestArgs", i_EasyRequestArgs }, { "AutoRequest", i_AutoRequest },
+    { "LockIBase", i_Zero }, { "UnlockIBase", i_Nop }, { "Request", i_Zero }, { "EndRequest", i_Nop },
+    { 0, 0 }
+};
+
+void intui_init(void)
+{
+    hle_register("intuition.library", intuition_natives);
+}
+
+void intui_lib_init(uint32_t base)
+{
+    ibase = base;
+    gfx_ensure_font();
+    wb_init();
+}

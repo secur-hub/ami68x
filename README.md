@@ -23,6 +23,55 @@ Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
       CPU x86-64                    filesystem / terminale Linux
 ```
 
+## Finestre: Intuition su SDL
+
+I programmi con interfaccia grafica aprono finestre native sul desktop, come
+faceva Rosetta con il Toolbox del Mac. Queste immagini vengono da programmi
+Amiga scritti con gli header ufficiali dell'NDK 3.2, compilati da vbcc (che
+gira anch'esso sotto ami68x) ed eseguiti da ami68x:
+
+| Finestra Workbench (`tests/vbcc/finestra.c`) | Schermo custom a 32 colori (`tests/vbcc/schermo.c`) |
+|---|---|
+| ![finestra](docs/finestra.png) | ![schermo](docs/schermo.png) |
+
+* **Finestre Workbench → finestre native.** Ogni finestra ha la propria
+  superficie, la cornice e i gadget di sistema (chiusura, profondità,
+  ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
+  nativa diventano `IDCMP_CLOSEWINDOW`, il ridimensionamento `IDCMP_NEWSIZE`.
+* **Schermi custom** (`OpenScreen`/`OpenScreenTagList`, fino a 256 colori,
+  palette con `SetRGB4`/`LoadRGB4`/`SetRGB32`/`LoadRGB32`): ogni schermo è una
+  finestra nativa e le sue finestre (anche backdrop/borderless) ci vengono
+  disegnate dentro.
+* **IDCMP**: mouse (pulsanti, movimento con `REPORTMOUSE`), tasti
+  (`VANILLAKEY`, `RAWKEY` con i codici raw Amiga e i qualificatori), gadget,
+  `INTUITICKS`, attivazione/disattivazione, ridimensionamento. I messaggi
+  arrivano sulla `UserPort` della finestra come su un vero Amiga, e `Wait()`,
+  `WaitPort()`, `GetMsg()`, `Delay()` e `WaitTOF()` fanno girare il ciclo degli
+  eventi dell'host.
+* **graphics.library**: `Move`/`Draw`/`PolyDraw`, `RectFill`, `WritePixel`/
+  `ReadPixel`, `Text` (JAM1/JAM2/COMPLEMENT/INVERSVID, grassetto e
+  sottolineato), `DrawEllipse`, aree piene (`AreaMove`/`AreaDraw`/
+  `AreaEllipse`/`AreaEnd`), `ScrollRaster`, `SetRast`, BitMap planari
+  (`AllocBitMap`, `InitBitMap`, disegno off-screen) e blit (`BltBitMap`,
+  `BltBitMapRastPort`, `ClipBlit` con minterm), `WritePixelArray8`, pen e
+  palette, `WaitTOF` a 50 Hz.
+* **Intuition**: gadget booleani (anche TOGGLESELECT) e di testo
+  (`STRGADGET` con modifica), `IntuiText`, `Border`, `Image` planari,
+  `EasyRequest`/`AutoRequest` come message box native, `DrawInfo`, schermo
+  pubblico Workbench.
+* **Font**: un font bitmap 8×8 con le stesse metriche di Topaz 8 (il font
+  "Clean" di Dale Schumacher, licenza libera; Topaz sta nella ROM Kickstart
+  e non è usato). Le lettere accentate Latin-1 sono rese con l'accento.
+
+Opzioni: `-z N` sceglie la scala (pixel host per pixel Amiga, default 2).
+Per i test senza display: `SDL_VIDEODRIVER=dummy`, `AMI68X_EVENTS` (eventi
+scriptati, es. `"300:click:40:30;600:key:a;900:close"`), `AMI68X_SNAPDIR`
+(salva le finestre in BMP), `AMI68X_REQUEST` (risposta automatica ai
+requester). `tests/run_gui.sh` compila e prova i due programmi di esempio.
+
+Senza SDL2 al momento della compilazione ami68x funziona comunque: i
+programmi da riga di comando girano e `OpenWindow()` fallisce in modo pulito.
+
 ## Perché non come WinUAE
 
 | | WinUAE | ami68x |
@@ -96,7 +145,7 @@ vengono convertiti in UTF-8 e ANSI per il terminale.
 ## Uso
 
 ```sh
-make
+make                  # con SDL2 (libsdl2-dev) le finestre funzionano
 ./ami68x programma_amiga [argomenti...]
 
   -t           traccia ogni chiamata di libreria (stile strace)
@@ -107,6 +156,7 @@ make
   -S <KB>      stack (default 256)
   -A NOME=dir  aggiungi un assign
   -P dir       aggiungi una directory al path dei comandi (processi figli)
+  -z N         scala delle finestre (default 2)
 ```
 
 Esempio: il compilatore vbcc di Aminet che compila un normale programma C con
@@ -187,9 +237,11 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Limiti attuali
 
-* **Solo programmi da CLI.** `intuition.library` e `graphics.library` sono stub:
-  ogni chiamata restituisce 0, quindi per esempio `OpenWindow` fallisce in modo
-  pulito.
+* **Interfaccia grafica parziale:** niente menu visibili (il tasto destro
+  produce `MENUPICK` con `MENUNULL`), niente gadget proporzionali funzionanti,
+  GadTools, BOOPSI, ASL e font diversi dal 8×8; sugli schermi custom le
+  finestre che si sovrappongono non vengono ritagliate (manca layers.library)
+  e non si possono trascinare.
 * **Un solo task alla volta:** i comandi lanciati con `SystemTagList()` girano in
   modo sincrono (anche con `SYS_Asynch`); niente `CreateNewProc`/`AddTask` per
   task paralleli. `Wait()` su segnali che nessuno può inviare viene segnalato
@@ -203,8 +255,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Prossimi passi
 
 1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`.
-2. Intuition e graphics su SDL: finestre Amiga come finestre native, come
-   faceva Rosetta con Carbon.
+2. Menu di Intuition, GadTools, gadget proporzionali, layers.library per le
+   finestre sovrapposte sugli schermi custom, font Amiga su disco.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
 4. Multitasking (task exec su thread o coroutine) per i programmi che lanciano
@@ -220,6 +272,10 @@ src/jit_x64.c        backend x86-64
 src/mem.[ch]         spazio di indirizzamento guest
 src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
 src/hunk.c           loader degli eseguibili (LoadSeg)
+src/gfx.c            graphics.library: disegno su canvas o BitMap planari
+src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget
+src/display_sdl.c    finestre native, input e message box con SDL2
+src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
 tools/               gen_lvo.py, elf2hunk.py
 tests/               difftest.py, jittest.c, cputest.c, programmi Amiga di prova

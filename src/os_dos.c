@@ -1238,7 +1238,10 @@ NATIVE(dos_DateStamp)
 NATIVE(dos_Delay)
 {
     dos_flush_all();
-    usleep(D(1) * 20000u);
+    for (uint32_t t = D(1); t; t--) {          /* 1/50 s ticks; keep windows responsive */
+        if (g_gui_pump) g_gui_pump(0);
+        usleep(20000u);
+    }
     return 0;
 }
 

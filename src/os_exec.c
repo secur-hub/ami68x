@@ -46,6 +46,11 @@ uint32_t exec_wait(cpu_t *c, uint32_t mask)
             wr32(t + TC_SIGRECVD, r & ~mask);
             return r & mask;
         }
+        if (g_gui_pump) {     /* windows are open: their input can send the signal */
+            dos_flush_all();
+            g_gui_pump(20);
+            continue;
+        }
         if (!(mask & 0xF000))
             guru(c, "Wait($%08x): the program waits for signals that can never arrive "
                     "(another task, a window or a device would have to send them)", mask);
@@ -381,8 +386,24 @@ static void put_msg(uint32_t port, uint32_t msg, int type)
         exec_signal(rd32(port + MP_SIGTASK), 1u << (rd8(port + MP_SIGBIT) & 31));
 }
 
+void exec_put_msg(uint32_t port, uint32_t msg) { put_msg(port, msg, NT_MESSAGE); }
+
 NATIVE(ex_PutMsg) { put_msg(A(0), A(1), NT_MESSAGE); return 0; }
-NATIVE(ex_GetMsg) { D(0) = list_remhead(A(0) + MP_MSGLIST); return 0; }
+
+NATIVE(ex_GetMsg)
+{
+    uint32_t port = A(0);
+    if (g_gui_pump && !rd32(rd32(port + MP_MSGLIST) + LN_SUCC)) {
+        /* programs that poll their window port: keep the windows alive */
+        static struct timespec last;
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long dms = (ts.tv_sec - last.tv_sec) * 1000 + (ts.tv_nsec - last.tv_nsec) / 1000000;
+        if (dms >= 5) { last = ts; g_gui_pump(0); }
+    }
+    D(0) = list_remhead(port + MP_MSGLIST);
+    return 0;
+}
 
 NATIVE(ex_ReplyMsg)
 {

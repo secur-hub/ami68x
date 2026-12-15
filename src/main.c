@@ -19,6 +19,7 @@ __attribute__((noreturn)) void os_exit(int code)
     dos_child_exit(code);   /* a program started by SystemTagList(): back to its parent */
     dos_flush_all();
     fflush(stdout);
+    intui_shutdown();
     if (show_stats) {
         translate_stats();
         jit_stats();
@@ -80,7 +81,8 @@ static void usage(void)
         "  -m <MB>       fast RAM size (default 64)\n"
         "  -S <KB>       stack size (default 256)\n"
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n"
-        "  -P dir        add a directory to the command search path (for child programs)\n");
+        "  -P dir        add a directory to the command search path (for child programs)\n"
+        "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n");
     exit(10);
 }
 
@@ -131,6 +133,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
         else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
+        else if (!strcmp(o, "-z") && i + 1 < argc) { extern int g_disp_scale; g_disp_scale = atoi(argv[++i]); if (g_disp_scale < 1) g_disp_scale = 1; }
         else usage();
     }
     if (i >= argc) usage();
@@ -184,6 +187,8 @@ int main(int argc, char **argv)
     exec_init();
     dos_init();
     misc_init();
+    gfx_init();
+    intui_init();
     g_dosbase = os_open_library("dos.library", 0);
 
     /* stubs: return-to-native and program exit */
