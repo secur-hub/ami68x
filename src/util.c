@@ -1,4 +1,5 @@
 #include "util.h"
+#include <time.h>
 #include <stdarg.h>
 #include <stdlib.h>
 
@@ -35,4 +36,16 @@ void tracef(const char *fmt, ...)
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
+}
+
+long host_gmtoff(long long t)
+{
+    time_t tt = (time_t)t;
+    struct tm tm;
+    localtime_r(&tt, &tm);
+#ifdef _WIN32
+    return (long)(_mkgmtime(&tm) - tt);
+#else
+    return tm.tm_gmtoff;
+#endif
 }

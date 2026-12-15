@@ -295,12 +295,12 @@ static const uint32_t *default_pal(void)
 static int nearest_pen(const uint32_t *pal, int npens, uint32_t c)
 {
     int best = 0;
-    long bd = 1L << 30;
+    int64_t bd = (int64_t)1 << 30;
     for (int i = 0; i < npens; i++) {
-        long dr = (long)((pal[i] >> 16) & 255) - ((c >> 16) & 255);
-        long dg = (long)((pal[i] >> 8) & 255) - ((c >> 8) & 255);
-        long db = (long)(pal[i] & 255) - (c & 255);
-        long d = dr * dr + dg * dg + db * db;
+        int64_t dr = (int64_t)((pal[i] >> 16) & 255) - ((c >> 16) & 255);
+        int64_t dg = (int64_t)((pal[i] >> 8) & 255) - ((c >> 8) & 255);
+        int64_t db = (int64_t)(pal[i] & 255) - (c & 255);
+        int64_t d = dr * dr + dg * dg + db * db;
         if (d < bd) { bd = d; best = i; if (!d) break; }
     }
     return best;
@@ -1049,13 +1049,13 @@ NATIVE(g_GetRGB32)
 static int nearest(gscreen_t *s, uint32_t r, uint32_t g, uint32_t b, int maxpen)
 {
     int best = 0;
-    long bd = -1;
+    int64_t bd = -1;
     int n = s ? (1 << s->depth) : 8;
     if (maxpen >= 0 && maxpen + 1 < n) n = maxpen + 1;
     for (int i = 0; i < n; i++) {
         uint32_t col = s ? s->pal[i] : g_wb_palette[i & 7];
-        long dr = (long)((col >> 16) & 0xFF) - (long)r, dg = (long)((col >> 8) & 0xFF) - (long)g, db = (long)(col & 0xFF) - (long)b;
-        long d = dr * dr + dg * dg + db * db;
+        int64_t dr = (int64_t)((col >> 16) & 0xFF) - (int64_t)r, dg = (int64_t)((col >> 8) & 0xFF) - (int64_t)g, db = (int64_t)(col & 0xFF) - (int64_t)b;
+        int64_t d = dr * dr + dg * dg + db * db;
         if (bd < 0 || d < bd) { bd = d; best = i; }
     }
     return best;
@@ -1553,9 +1553,9 @@ static void ellipse_points(tgt_t *t, int cx, int cy, int a, int b, int pen, int 
 {
     if (a < 0) a = -a;
     if (b < 0) b = -b;
-    long a2 = (long)a * a, b2 = (long)b * b;
+    int64_t a2 = (int64_t)a * a, b2 = (int64_t)b * b;
     int x = 0, y = b;
-    long d = b2 - a2 * b + a2 / 4;
+    int64_t d = b2 - a2 * b + a2 / 4;
     while (b2 * x <= a2 * y) {
         tput(t, cx + x, cy + y, pen, compl); tput(t, cx - x, cy + y, pen, compl);
         tput(t, cx + x, cy - y, pen, compl); tput(t, cx - x, cy - y, pen, compl);
@@ -1563,7 +1563,7 @@ static void ellipse_points(tgt_t *t, int cx, int cy, int a, int b, int pen, int 
         else { d += b2 * (2 * x + 3) + a2 * (-2 * y + 2); y--; }
         x++;
     }
-    d = b2 * (2 * x + 1) * (2 * x + 1) / 4 + a2 * (long)(y - 1) * (y - 1) - a2 * b2;
+    d = b2 * (2 * x + 1) * (2 * x + 1) / 4 + a2 * (int64_t)(y - 1) * (y - 1) - a2 * b2;
     while (y >= 0) {
         tput(t, cx + x, cy + y, pen, compl); tput(t, cx - x, cy + y, pen, compl);
         tput(t, cx + x, cy - y, pen, compl); tput(t, cx - x, cy - y, pen, compl);
@@ -1647,7 +1647,7 @@ NATIVE(g_AreaEnd)
             int y0 = a->y[i], y1 = a->y[j], x0 = a->x[i], x1 = a->x[j];
             if (y0 == y1) continue;
             if ((y >= y0 && y < y1) || (y >= y1 && y < y0))
-                if (nx < MAXAREA) xs[nx++] = x0 + (int)((long)(y - y0) * (x1 - x0) / (y1 - y0));
+                if (nx < MAXAREA) xs[nx++] = x0 + (int)((int64_t)(y - y0) * (x1 - x0) / (y1 - y0));
         }
         qsort(xs, (size_t)nx, sizeof(int), cmp_int);
         for (int k = 0; k + 1 < nx; k += 2)

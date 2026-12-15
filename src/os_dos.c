@@ -10,7 +10,6 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <limits.h>
-#include <regex.h>
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
@@ -567,9 +566,7 @@ static char *resolve(uint32_t name)
 
 static void unix_to_ds(time_t t, uint32_t *days, uint32_t *mins, uint32_t *ticks, long usec)
 {
-    struct tm tm;
-    localtime_r(&t, &tm);
-    long local = (long)t + tm.tm_gmtoff - AMIGA_EPOCH;
+    long local = (long)t + host_gmtoff(t) - AMIGA_EPOCH;
     if (local < 0) local = 0;
     *days = (uint32_t)(local / 86400);
     *mins = (uint32_t)((local % 86400) / 60);
@@ -579,9 +576,7 @@ static void unix_to_ds(time_t t, uint32_t *days, uint32_t *mins, uint32_t *ticks
 static time_t ds_to_unix(uint32_t days, uint32_t mins, uint32_t ticks)
 {
     time_t local = AMIGA_EPOCH + (time_t)days * 86400 + (time_t)mins * 60 + ticks / 50;
-    struct tm tm;
-    localtime_r(&local, &tm);
-    return local - tm.tm_gmtoff;
+    return local - host_gmtoff(local);
 }
 
 static void write_ds(uint32_t ds, time_t t, long usec)
@@ -1747,8 +1742,8 @@ NATIVE(dos_DateToStr)
     snprintf(day, sizeof day, "%s", wd[tm.tm_wday]);
     if ((rd8(dt + 13) & 1)) {   /* DTF_SUBST: Today/Yesterday */
         time_t now = time(NULL);
-        long dnow = (long)((now - AMIGA_EPOCH) / 86400);
-        long dd = dnow - (long)rd32(dt);
+        int64_t dnow = (int64_t)((now - AMIGA_EPOCH) / 86400);
+        int64_t dd = dnow - (int64_t)rd32(dt);
         if (dd == 0) snprintf(date, sizeof date, "Today");
         else if (dd == 1) snprintf(date, sizeof date, "Yesterday");
         else if (dd == -1) snprintf(date, sizeof date, "Tomorrow");
@@ -1762,84 +1757,160 @@ NATIVE(dos_DateToStr)
 }
 
 /* ------------------------------------------------------------------ */
-/* Patterns: AmigaDOS wildcards translated to POSIX regular expressions */
+/* Patterns: AmigaDOS wildcards, matched by backtracking                */
 
-static int pat_to_regex(const char *p, char *out, size_t max)
+enum { PN_CHAR, PN_ANY, PN_STAR, PN_CLASS, PN_GROUP, PN_REP, PN_EMPTY };
+typedef struct pseq pseq_t;
+typedef struct pnode {
+    int t;
+    unsigned char c;                 /* PN_CHAR */
+    unsigned char set[256];          /* PN_CLASS */
+    pseq_t *alt[16];                 /* PN_GROUP: alternatives; PN_REP: alt[0] is the repeated item */
+    int nalt;
+} pnode_t;
+struct pseq { pnode_t *n[64]; int len; };
+typedef struct { pnode_t node[256]; pseq_t seq[128]; int nn, ns, nocase; } parena_t;
+
+static int pfold(int ch, int nocase) { return nocase ? tolower((unsigned char)ch) : (unsigned char)ch; }
+static pnode_t *pnew(parena_t *a, int t)
 {
-    size_t o = 0;
-#define EMIT(ch) do { if (o + 2 >= max) return -1; out[o++] = (ch); } while (0)
-    EMIT('^');
-    for (; *p; p++) {
-        switch (*p) {
-        case '?': EMIT('.'); break;
-        case '*': EMIT('.'); EMIT('*'); break;
-        case '#': {
-            /* repeat the next item */
-            p++;
-            if (!*p) return -1;
-            if (*p == '(' || *p == '[') {
-                char close = *p == '(' ? ')' : ']';
-                int depth = 0;
-                const char *q = p;
-                for (; *q; q++) { if (*q == *p) depth++; else if (*q == close && --depth == 0) break; }
-                if (!*q) return -1;
-                char sub[512];
-                size_t n = (size_t)(q - p + 1);
-                if (n >= sizeof sub) return -1;
-                memcpy(sub, p, n); sub[n] = 0;
-                char rs[1024];
-                if (pat_to_regex(sub, rs, sizeof rs) < 0) return -1;
-                /* strip ^ and $ */
-                size_t rl = strlen(rs);
-                rs[rl - 1] = 0;
-                EMIT('(');
-                for (char *r = rs + 1; *r; r++) EMIT(*r);
-                EMIT(')'); EMIT('*');
-                p = q;
-            } else if (*p == '?') { EMIT('.'); EMIT('*'); }
-            else {
-                if (*p == '\'') { p++; if (!*p) return -1; }
-                EMIT('('); if (strchr(".^$|()[]*+?{}\\", *p)) EMIT('\\'); EMIT(*p); EMIT(')'); EMIT('*');
-            }
-            break;
+    if (a->nn >= 256) return NULL;
+    pnode_t *n = &a->node[a->nn++];
+    memset(n, 0, sizeof *n);
+    n->t = t;
+    return n;
+}
+static pseq_t *pseq_new(parena_t *a)
+{
+    if (a->ns >= 128) return NULL;
+    pseq_t *q = &a->seq[a->ns++];
+    q->len = 0;
+    return q;
+}
+static pnode_t *p_alts(parena_t *a, const char **pp);
+
+static pnode_t *p_item(parena_t *a, const char **pp)
+{
+    const char *p = *pp;
+    pnode_t *n = NULL;
+    switch (*p) {
+    case '?': n = pnew(a, PN_ANY); p++; break;
+    case '*': n = pnew(a, PN_STAR); p++; break;
+    case '%': n = pnew(a, PN_EMPTY); p++; break;
+    case '#':
+        p++;
+        if (*p == '?') { n = pnew(a, PN_STAR); p++; break; }
+        {
+            pnode_t *it = p_item(a, &p);
+            pseq_t *q = pseq_new(a);
+            if (!it || !q || !(n = pnew(a, PN_REP))) return NULL;
+            q->n[q->len++] = it;
+            n->alt[0] = q; n->nalt = 1;
         }
-        case '(': EMIT('('); break;
-        case ')': EMIT(')'); break;
-        case '|': EMIT('|'); break;
-        case '%': EMIT('('); EMIT(')'); break;
-        case '[':
-            EMIT('[');
-            p++;
-            if (*p == '~') { EMIT('^'); p++; }
-            for (; *p && *p != ']'; p++) { if (*p == '\\') EMIT('\\'); EMIT(*p); }
-            if (!*p) return -1;
-            EMIT(']');
-            break;
-        case '\'':
-            p++;
-            if (!*p) return -1;
-            /* fall through */
-        default:
-            if (strchr(".^$+{}\\", *p)) EMIT('\\');
-            EMIT(*p);
+        break;
+    case '(':
+        p++;
+        if (!(n = p_alts(a, &p)) || *p != ')') return NULL;
+        p++;
+        break;
+    case '[': {
+        p++;
+        int neg = 0;
+        if (*p == '~') { neg = 1; p++; }
+        unsigned char set[256] = { 0 };
+        for (; *p && *p != ']'; p++) {
+            int lo = (unsigned char)*p, hi = lo;
+            if (p[1] == '-' && p[2] && p[2] != ']') { hi = (unsigned char)p[2]; p += 2; }
+            for (int ch = lo; ch <= hi; ch++) set[pfold(ch, a->nocase)] = 1;
         }
+        if (!*p || !(n = pnew(a, PN_CLASS))) return NULL;
+        p++;
+        for (int ch = 0; ch < 256; ch++) n->set[ch] = (unsigned char)(set[ch] ^ neg);
+        break;
     }
-    EMIT('$');
-    out[o] = 0;
+    case '\'':
+        p++;
+        if (!*p) return NULL;
+        /* fall through */
+    default:
+        if (!*p || !(n = pnew(a, PN_CHAR))) return NULL;
+        n->c = (unsigned char)pfold(*p, a->nocase);
+        p++;
+    }
+    *pp = p;
+    return n;
+}
+
+/* alternatives up to ')' or the end */
+static pnode_t *p_alts(parena_t *a, const char **pp)
+{
+    pnode_t *g = pnew(a, PN_GROUP);
+    if (!g) return NULL;
+    for (;;) {
+        pseq_t *q = pseq_new(a);
+        if (!q || g->nalt >= 16) return NULL;
+        g->alt[g->nalt++] = q;
+        while (**pp && **pp != '|' && **pp != ')') {
+            pnode_t *it = p_item(a, pp);
+            if (!it || q->len >= 64) return NULL;
+            q->n[q->len++] = it;
+        }
+        if (**pp != '|') return g;
+        (*pp)++;
+    }
+}
+
+typedef struct pcont { const pseq_t *q; int i; const char *start; int rep; const struct pcont *next; } pcont_t;
+
+static int p_run(const pseq_t *q, int i, const char *s, const pcont_t *k, int nocase)
+{
+    if (i == q->len) {
+        if (!k) return !*s;
+        if (k->rep && s == k->start) return 0;     /* a repeat that matched nothing: no progress */
+        return p_run(k->q, k->i, s, k->next, nocase);
+    }
+    const pnode_t *n = q->n[i];
+    switch (n->t) {
+    case PN_CHAR: return *s && pfold(*s, nocase) == n->c && p_run(q, i + 1, s + 1, k, nocase);
+    case PN_ANY: return *s && p_run(q, i + 1, s + 1, k, nocase);
+    case PN_CLASS: return *s && n->set[pfold(*s, nocase)] && p_run(q, i + 1, s + 1, k, nocase);
+    case PN_EMPTY: return p_run(q, i + 1, s, k, nocase);
+    case PN_STAR:
+        for (const char *t = s;; t++) {
+            if (p_run(q, i + 1, t, k, nocase)) return 1;
+            if (!*t) return 0;
+        }
+    case PN_GROUP: {
+        pcont_t c = { q, i + 1, NULL, 0, k };
+        for (int j = 0; j < n->nalt; j++) if (p_run(n->alt[j], 0, s, &c, nocase)) return 1;
+        return 0;
+    }
+    case PN_REP: {
+        if (p_run(q, i + 1, s, k, nocase)) return 1;           /* none (more) */
+        pcont_t c = { q, i, s, 1, k };                         /* one more, then the repeat again */
+        return p_run(n->alt[0], 0, s, &c, nocase);
+    }
+    }
     return 0;
-#undef EMIT
 }
 
 int amiga_match(const char *pat, const char *s, int nocase)
 {
     int neg = 0;
     if (*pat == '~') { neg = 1; pat++; }
-    char re[2048];
-    if (pat_to_regex(pat, re, sizeof re) < 0) return 0;
-    regex_t rx;
-    if (regcomp(&rx, re, REG_EXTENDED | REG_NOSUB | (nocase ? REG_ICASE : 0)) != 0) return 0;
-    int m = regexec(&rx, s, 0, NULL, 0) == 0;
-    regfree(&rx);
+    parena_t *a = malloc(sizeof *a);
+    if (!a) return 0;
+    a->nn = a->ns = 0;
+    a->nocase = nocase;
+    const char *p = pat;
+    pnode_t *g = p_alts(a, &p);
+    int m = 0;
+    if (g && !*p) {
+        pseq_t top = { { g }, 1 };
+        m = p_run(&top, 0, s, NULL, nocase);
+    }
+    free(a);
+    if (!g || *p) return 0;                        /* a malformed pattern matches nothing */
     return neg ? !m : m;
 }
 

@@ -30,7 +30,11 @@ enum { T_READY, T_WAIT, T_DEAD };
 
 typedef struct htask {
     uint32_t task;           /* guest struct Task / Process */
+#ifdef _WIN32
+    void *fiber;             /* Windows: a fiber per task */
+#else
     ucontext_t uc;
+#endif
     void *cstack;
     size_t csize;
     cpu_t cpu;               /* registers while not running */
@@ -66,6 +70,9 @@ static void ensure_main(void)
     cur = calloc(1, sizeof *cur);
     cur->task = g_this_task;
     cur->state = T_READY;
+#ifdef _WIN32
+    cur->fiber = win_fiber_main();
+#endif
     tasks[ntasks++] = cur;
     slice_start = now_us();
 }
@@ -141,6 +148,9 @@ static void reap(void)
     for (int i = 0; i < ntasks; i++) {
         htask_t *t = tasks[i];
         if (t->state != T_DEAD || t == cur) continue;
+#ifdef _WIN32
+        if (t->fiber) win_fiber_free(t->fiber);
+#endif
         if (t->cstack) munmap(t->cstack, t->csize);
         dos_ctx_free(t->dosctx);
         free(t);
@@ -172,7 +182,11 @@ static void switch_to(htask_t *next)
     g_this_task = next->task;
     wr32(g_execbase + EB_THISTASK, next->task);
     dos_ctx_switch(next->dosctx);
+#ifdef _WIN32
+    win_fiber_switch(next->fiber);
+#else
     swapcontext(&prev->uc, &next->uc);
+#endif
     /* back in prev: whoever switched here restored our state */
     reap();
 }
@@ -263,6 +277,10 @@ uint32_t exec_spawn(uint32_t task, const cpu_t *init, void *dosctx)
     t->dosctx = dosctx;
     t->state = T_READY;
     t->csize = CSTACK;
+#ifdef _WIN32
+    t->fiber = win_fiber_new(t->csize, trampoline);
+    if (!t->fiber) { free(t); return 0; }
+#else
     t->cstack = mmap(NULL, t->csize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (t->cstack == MAP_FAILED) { free(t); return 0; }
     getcontext(&t->uc);
@@ -270,6 +288,7 @@ uint32_t exec_spawn(uint32_t task, const cpu_t *init, void *dosctx)
     t->uc.uc_stack.ss_size = t->csize;
     t->uc.uc_link = NULL;
     makecontext(&t->uc, trampoline, 0);
+#endif
     tasks[ntasks++] = t;
     wr8(t->task + TC_STATE, TS_READY);
     list_addtail(g_execbase + EB_TASKREADY, t->task);

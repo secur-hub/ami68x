@@ -1034,6 +1034,9 @@ static const native_def_t exec_natives[] = {
 static void on_sigint(int sig)
 {
     (void)sig;
+#ifdef _WIN32
+    signal(SIGINT, on_sigint);       /* Windows resets the handler after each signal */
+#endif
     if (g_sigint) {   /* second Ctrl-C while the first is still unhandled */
         static const char m[] = "\n*** Break (program did not react to Ctrl-C)\n";
         if (write(2, m, sizeof m - 1)) {}
@@ -1061,7 +1064,11 @@ void exec_init(void)
     for (unsigned i = 0; i < sizeof lists / sizeof *lists; i++) list_init(eb + lists[i]);
     list_addtail(eb + EB_LIBLIST, eb);
 
+#ifdef _WIN32
+    signal(SIGINT, on_sigint);
+#else
     struct sigaction sa = { 0 };
     sa.sa_handler = on_sigint;
     sigaction(SIGINT, &sa, NULL);
+#endif
 }

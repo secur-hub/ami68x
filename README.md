@@ -613,6 +613,35 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -z N         scala delle finestre (default 2)
 ```
 
+### Su Windows
+
+`ami68x.exe` è lo stesso programma compilato per Windows a 64 bit (Intel/AMD):
+un solo file, con SDL2 dentro, da lanciare dal Prompt dei comandi o da
+PowerShell. Il JIT genera codice per la convenzione di chiamata di Windows, i
+task Amiga girano su fiber, la memoria Amiga è riservata con `VirtualAlloc`.
+
+```
+C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
+C:\Amiga> ami68x.exe -A LIBS=C:\Amiga\libs programma
+```
+
+RAM: sta nella cartella temporanea di Windows (`%TEMP%\ami68x-ram-0`), ENV: e le
+icone dei volumi in `%USERPROFILE%\.ami68x`. Per compilarlo da Linux servono
+mingw-w64 (`gcc-mingw-w64-x86-64`) e il pacchetto mingw di SDL2
+(`SDL2-devel-2.x-mingw.tar.gz` da github.com/libsdl-org/SDL/releases):
+
+```sh
+make windows SDL2_WIN=SDL2-2.30.9/x86_64-w64-mingw32 PNG_WIN=prefisso   # -> ami68x.exe
+```
+
+`PNG_WIN`, facoltativo, è la cartella dove sono installate zlib e libpng
+compilate con mingw (per le immagini PNG dei datatypes). Il risultato usa solo
+DLL di sistema di Windows.
+
+Provato sotto wine: i test della CPU (JIT e interprete), i benchmark con gli
+stessi risultati di Linux, la suite di `tests/run_gui.sh` (con
+`AMI68X=ami68x.exe`, vbcc compreso) e il Workbench 3.1 da ADF.
+
 Esempio: il compilatore vbcc di Aminet che compila un normale programma C con
 `printf` (header e libreria dal pacchetto `vbcc_target_m68k-amiga`):
 
@@ -754,6 +783,7 @@ src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
 src/os_task.c        multitasking: task exec su coroutine, scheduler, timer
 src/dos_handler.inc  handler AmigaDOS da disco: mount, DosList, pacchetti
 src/adffs.inc        filesystem OFS/FFS per immagini ADF/HDF (anche RDB)
+src/win32.c, src/win/ Windows: compat.h (POSIX su Win32), mmap/fiber/eccezioni
 src/hunk.c           loader degli eseguibili (LoadSeg)
 src/gfx.c            graphics.library: disegno su canvas o BitMap planari
 src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget

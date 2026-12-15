@@ -12,4 +12,6 @@ extern int g_trace_calls;   /* -t: print every library call */
 extern int g_verbose;       /* -v: diagnostics */
 extern int g_strict;        /* -s: stop at unimplemented library functions */
 
+long host_gmtoff(long long t);   /* local time minus UTC at time t, in seconds */
+
 #endif

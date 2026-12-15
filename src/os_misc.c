@@ -736,9 +736,7 @@ static void get_systime(uint32_t tv)
 {
     struct timeval t;
     gettimeofday(&t, NULL);
-    struct tm tm;
-    localtime_r(&t.tv_sec, &tm);
-    wr32(tv, (uint32_t)(t.tv_sec + tm.tm_gmtoff - 252460800L));
+    wr32(tv, (uint32_t)(t.tv_sec + host_gmtoff(t.tv_sec) - 252460800L));
     wr32(tv + 4, (uint32_t)t.tv_usec);
 }
 
@@ -839,9 +837,7 @@ void dev_beginio(cpu_t *c, uint32_t io)
             if (unit == 3 || unit == 4) {   /* UNIT_WAITUNTIL / WAITECLOCK: absolute */
                 struct timeval now;
                 gettimeofday(&now, NULL);
-                struct tm tm;
-                localtime_r(&now.tv_sec, &tm);
-                uint64_t cur = (uint64_t)(now.tv_sec + tm.tm_gmtoff - 252460800L) * 1000000 + (uint64_t)now.tv_usec;
+                uint64_t cur = (uint64_t)(now.tv_sec + host_gmtoff(now.tv_sec) - 252460800L) * 1000000 + (uint64_t)now.tv_usec;
                 us = us > cur ? us - cur : 0;
             }
             if (!(rd8(io + IO_FLAGS) & 1)) {   /* SendIO: replied when it expires */

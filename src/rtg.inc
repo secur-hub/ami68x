@@ -81,11 +81,11 @@ NATIVE(cgx_BestCModeIDTagList)
     int w = (int)rtg_tag(A(0), CYBRBIDTG_NominalWidth, 640);
     int h = (int)rtg_tag(A(0), CYBRBIDTG_NominalHeight, 480);
     int best = -1;
-    long bscore = 1L << 30;
+    int64_t bscore = (int64_t)1 << 30;
     for (int i = 0; i < NRTGMODES; i++) {
         const rtgmode_t *m = &rtg_modes[i];
         if (m->w < w || m->h < h || m->depth < depth) continue;
-        long score = (long)(m->w - w) * (m->h - h) + (long)(m->w - w + m->h - h) * 4 + (m->depth - depth) * 100000L;
+        int64_t score = (int64_t)(m->w - w) * (m->h - h) + (int64_t)(m->w - w + m->h - h) * 4 + (m->depth - depth) * 100000L;
         if (score < bscore) { bscore = score; best = i; }
     }
     D(0) = best < 0 ? INVALID_ID : RTG_ID(best);
@@ -693,12 +693,12 @@ NATIVE(g_BestModeIDA)
     int depth = (int)rtg_tag(tags, 0x80000008u, 1);              /* BIDTAG_Depth */
     int w = (int)rtg_tag(tags, 0x80000004u, 640), h = (int)rtg_tag(tags, 0x80000005u, 256);   /* BIDTAG_NominalWidth/Height */
     int best = -1;
-    long bscore = 1L << 30;
+    int64_t bscore = (int64_t)1 << 30;
     for (int i = 0; i < NNATIVE + NRTGMODES; i++) {
         int mw, mh, md;
         mode_info(mode_list(i), &mw, &mh, &md);
         if (mw < w || mh < h || md < depth) continue;
-        long score = (long)(mw - w) + (mh - h) + (md - depth) * 1000L;
+        int64_t score = (int64_t)(mw - w) + (mh - h) + (md - depth) * 1000L;
         if (score < bscore) { bscore = score; best = i; }
     }
     D(0) = best < 0 ? INVALID_ID : mode_list(best);

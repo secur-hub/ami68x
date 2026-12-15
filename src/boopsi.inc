@@ -552,21 +552,21 @@ static int prop_track(iwin_t *iw, uint32_t g, int mx, int my, int what, int *gra
         }
         *dragging = 0;                                     /* click beside the knob: one page */
         if (fl & FREEHORIZ) {
-            long step = rd16(pi + 6) ? rd16(pi + 6) : MAXPOT / 8, v = ohp + (mx < kx ? -step : step);
-            wr16(pi + 2, (uint32_t)(v < 0 ? 0 : v > (long)MAXPOT ? MAXPOT : v));
+            int64_t step = rd16(pi + 6) ? rd16(pi + 6) : MAXPOT / 8, v = ohp + (mx < kx ? -step : step);
+            wr16(pi + 2, (uint32_t)(v < 0 ? 0 : v > (int64_t)MAXPOT ? MAXPOT : v));
         }
         if (fl & FREEVERT) {
-            long step = rd16(pi + 8) ? rd16(pi + 8) : MAXPOT / 8, v = ovp + (my < ky ? -step : step);
-            wr16(pi + 4, (uint32_t)(v < 0 ? 0 : v > (long)MAXPOT ? MAXPOT : v));
+            int64_t step = rd16(pi + 8) ? rd16(pi + 8) : MAXPOT / 8, v = ovp + (my < ky ? -step : step);
+            wr16(pi + 4, (uint32_t)(v < 0 ? 0 : v > (int64_t)MAXPOT ? MAXPOT : v));
         }
     } else if (*dragging) {
         if ((fl & FREEHORIZ) && cw > kw) {
-            long v = (long)(mx - *grab - cx) * MAXPOT / (cw - kw);
-            wr16(pi + 2, (uint32_t)(v < 0 ? 0 : v > (long)MAXPOT ? MAXPOT : v));
+            int64_t v = (int64_t)(mx - *grab - cx) * MAXPOT / (cw - kw);
+            wr16(pi + 2, (uint32_t)(v < 0 ? 0 : v > (int64_t)MAXPOT ? MAXPOT : v));
         }
         if ((fl & FREEVERT) && ch > kh) {
-            long v = (long)(my - *grab - cy) * MAXPOT / (ch - kh);
-            wr16(pi + 4, (uint32_t)(v < 0 ? 0 : v > (long)MAXPOT ? MAXPOT : v));
+            int64_t v = (int64_t)(my - *grab - cy) * MAXPOT / (ch - kh);
+            wr16(pi + 4, (uint32_t)(v < 0 ? 0 : v > (int64_t)MAXPOT ? MAXPOT : v));
         }
         if (what == 2) { *dragging = 0; wr16(pi, rd16(pi) & ~(uint32_t)KNOBHIT); }
     }
@@ -577,12 +577,12 @@ static int prop_track(iwin_t *iw, uint32_t g, int mx, int my, int what, int *gra
 static void prop_from_top(uint32_t o)
 {
     uint32_t pi = o + PR_INFO;
-    long total = (int32_t)rd32(o + PR_TOTAL), vis = (int32_t)rd32(o + PR_VISIBLE), top = (int32_t)rd32(o + PR_TOP);
+    int64_t total = (int32_t)rd32(o + PR_TOTAL), vis = (int32_t)rd32(o + PR_VISIBLE), top = (int32_t)rd32(o + PR_TOP);
     if (top > total - vis) top = total - vis;
     if (top < 0) top = 0;
     wr32(o + PR_TOP, (uint32_t)top);
-    uint32_t body = (vis >= total || total <= 0) ? MAXPOT : (uint32_t)(vis * (long)MAXPOT / total);
-    uint32_t pot = total > vis ? (uint32_t)(top * (long)MAXPOT / (total - vis)) : 0;
+    uint32_t body = (vis >= total || total <= 0) ? MAXPOT : (uint32_t)(vis * (int64_t)MAXPOT / total);
+    uint32_t pot = total > vis ? (uint32_t)(top * (int64_t)MAXPOT / (total - vis)) : 0;
     if (rd16(pi) & FREEHORIZ) { wr16(pi + 2, pot); wr16(pi + 6, body); }
     else { wr16(pi + 4, pot); wr16(pi + 8, body); }
 }
@@ -590,9 +590,9 @@ static void prop_from_top(uint32_t o)
 static int prop_to_top(uint32_t o)
 {
     uint32_t pi = o + PR_INFO;
-    long total = (int32_t)rd32(o + PR_TOTAL), vis = (int32_t)rd32(o + PR_VISIBLE);
-    long pot = (rd16(pi) & FREEHORIZ) ? rd16(pi + 2) : rd16(pi + 4);
-    long top = total > vis ? (pot * (total - vis) + MAXPOT / 2) / MAXPOT : 0;
+    int64_t total = (int32_t)rd32(o + PR_TOTAL), vis = (int32_t)rd32(o + PR_VISIBLE);
+    int64_t pot = (rd16(pi) & FREEHORIZ) ? rd16(pi + 2) : rd16(pi + 4);
+    int64_t top = total > vis ? (pot * (total - vis) + MAXPOT / 2) / MAXPOT : 0;
     int changed = top != (int32_t)rd32(o + PR_TOP);
     wr32(o + PR_TOP, (uint32_t)top);
     return changed;

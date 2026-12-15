@@ -5,3 +5,5 @@ tests/jittest
 tests/bin/
 tests/aminet/
 __pycache__/
+build-win/
+ami68x.exe
