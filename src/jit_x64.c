@@ -54,7 +54,7 @@ static inline uint32_t ibtc_idx(uint32_t pc) { return (pc >> 1) & ((1u << IBTC_B
 #define O_SLOT  ((int32_t)offsetof(cpu_t, last_slot))
 #define O_STOP  ((int32_t)offsetof(cpu_t, stop_run))
 
-enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9 };
+enum { RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 };
 enum { X_O, X_NO, X_B, X_AE, X_E, X_NE, X_BE, X_A, X_S, X_NS, X_P, X_NP, X_L, X_GE, X_LE, X_G };
 enum { MT_RBX, MT_G };          /* [rbx+disp] or guest memory [r12+rcx] */
 
@@ -82,9 +82,20 @@ static void modrm_mem(int reg, int mt, int32_t disp)
     else { e8(0x80 | ((reg & 7) << 3) | 3); e32((uint32_t)disp); }
 }
 
+static void op_r(int osz, const char *opc, int nopc, int reg, int rm);
+
+/* Loop blocks keep some 68k registers in host registers: cache_reg[i] is
+ * the host register holding the longword at [rbx + 4*i], or -1. */
+static int8_t cache_reg[18];
+static int cache_on;
+
 /* osz: operand size prefix (2 = 0x66, 8 = REX.W, otherwise none) */
 static void op_m(int osz, const char *opc, int nopc, int reg, int mt, int32_t disp)
 {
+    if (cache_on && mt == MT_RBX && disp >= 0 && disp < 64 && !(disp & 3) && cache_reg[disp >> 2] >= 0) {
+        op_r(osz, opc, nopc, reg, cache_reg[disp >> 2]);       /* the same instruction on the register */
+        return;
+    }
     if (osz == 2) e8(0x66);
     int rex = 0x40 | (osz == 8 ? 8 : 0) | ((reg & 8) ? 4 : 0) | (mt == MT_G ? 1 : 0);
     if (rex != 0x40) e8(rex);
@@ -174,6 +185,19 @@ static void patch32(uint8_t *at, uint8_t *target) { int32_t r = (int32_t)(target
 static void jmp_to(uint8_t *target) { patch32(jmp32(), target); }
 static void call_abs(void *fn) { e8(0x48); e8(0xB8); e64((uint64_t)(uintptr_t)fn); e8(0xFF); e8(0xD0); }
 
+/* write the cached registers back to the cpu_t, or load them from it */
+static void cache_sync(int store)
+{
+    if (!cache_on) return;
+    cache_on = 0;                                   /* plain memory operands */
+    for (int i = 0; i < 16; i++)
+        if (cache_reg[i] >= 0) {
+            if (store) st(4, MT_RBX, 4 * i, cache_reg[i]);
+            else ld(4, 0, cache_reg[i], MT_RBX, 4 * i);
+        }
+    cache_on = 1;
+}
+
 /* ------------------------------------------------------------------ */
 /* Per-block emission state                                            */
 
@@ -195,10 +219,19 @@ static int ef_ok;                /* host EFLAGS == 68k NZVC of the last instruct
 static int overflow;             /* too many exits/stubs: give up on this block */
 
 static void exit_generic(void) { jmp_to(exit_code); }
+static uint32_t loop_start;      /* a block that jumps back to its start: guest pc */
+static uint8_t *loop_label;      /*  ... and where its loop body begins (registers loaded) */
 
 /* Leave towards the address in eax (already stored in c->pc): look it up in
  * the IBTC and jump there directly, or return to the dispatcher. */
+static void exit_dynamic_raw(void);
 static void exit_dynamic(void)
+{
+    cache_sync(1);
+    exit_dynamic_raw();
+}
+
+static void exit_dynamic_raw(void)
 {
     static const uint8_t seq[] = {
         0x89, 0xC2,                         /* mov edx, eax        */
@@ -223,6 +256,8 @@ static void exit_dynamic(void)
  * links it.  Each slot is a pair { current target, stub }. */
 static void exit_chain(uint32_t target)
 {
+    if (loop_label && target == loop_start) { jmp_to(loop_label); return; }   /* around the loop: registers stay */
+    cache_sync(1);
     if (nexits == MAX_EXITS) { overflow = 1; return; }
     e8(0xFF); e8(0x25); e32(0);                                 /* jmp [rip+slot] */
     exits[nexits].jmp_at = ep - 4;
@@ -467,7 +502,9 @@ static void flag_rw(const insn_t *in, int kind, int inl, int *rd, int *wr)
     case K_NEG:
         *wr = F_ALL; break;
     case K_SHIFT:
-        *wr = in->cc == 3 ? F_NZVC : F_ALL; break;
+        *wr = in->cc == 3 ? F_NZVC : F_ALL;
+        if (in->src.mode == EA_DREG && in->cc != 3) *rd = F_X;   /* a count of 0 leaves X as it was */
+        break;
     case K_BCC: case K_DBCC: case K_SCC:
         *rd = cc_reads(in->cc); break;
     }
@@ -475,6 +512,7 @@ static void flag_rw(const insn_t *in, int kind, int inl, int *rd, int *wr)
 
 static void fallback(const insn_t *in)
 {
+    cache_sync(1);                                   /* the C handler works on the cpu_t */
     st_imm(4, O_PC, in->next);
     e8(0x48); e8(0xB8); e64((uint64_t)(uintptr_t)in);             /* mov rax, in */
     op_m(8, "\x89", 1, RAX, MT_RBX, O_CUR);                         /* mov [rbx+cur], rax */
@@ -486,11 +524,12 @@ static void fallback(const insn_t *in)
         op_m(4, "\x0A", 1, RAX, MT_RBX, O_STOP);                    /* or al,[stop_run] */
         patch32(jcc32(X_NE), exit_code);
         ld(4, 0, RAX, MT_RBX, O_PC);
-        exit_dynamic();
+        exit_dynamic_raw();                          /* the cpu_t is current: no write back */
         return;
     }
     op_m(4, "\x80", 1, XA_CMP, MT_RBX, O_EXIT); e8(0);              /* cmp byte [exit_req],0 */
     patch32(jcc32(X_NE), exit_code);
+    cache_sync(0);                                   /* it may have changed any register */
 }
 
 static void push32_eax(uint32_t resume)
@@ -917,16 +956,63 @@ void *jit_compile(block_t *b)
         live = (live & ~wr) | rd;
     }
 
+    /* a loop (the block branches back to its start): the registers it uses
+     * most live in host registers while it goes round */
+    memset(cache_reg, -1, sizeof cache_reg);
+    cache_on = 0;
+    loop_label = NULL;
+    loop_start = 0;
+    static int nocache = -1;
+    if (nocache < 0) nocache = getenv("AMI68X_NOREGCACHE") != NULL;
+    {
+        const insn_t *last = &b->ins[n - 1];
+        int kl = kind[n - 1];
+        if (!nocache && (kl == K_BCC || kl == K_DBCC || kl == K_BRA) && (uint32_t)last->imm == b->start) {
+            int cnt[16] = { 0 };
+            for (int i = 0; i < n; i++) {
+                const insn_t *in = &b->ins[i];
+                const ea_t *e2[2] = { &in->src, &in->dst };
+                for (int k = 0; k < 2; k++) {
+                    const ea_t *e = e2[k];
+                    if (e->mode == EA_DREG) cnt[e->reg & 7]++;
+                    else if (e->mode >= EA_AREG && e->mode <= EA_INDEX) cnt[8 + (e->reg & 7)]++;
+                    if (e->mode == EA_INDEX && e->xreg < 16) cnt[e->xreg]++;
+                }
+                switch (kind[i]) {
+                case K_ALU_DN: case K_MOVEQ: case K_SHIFT: case K_MULU_W: case K_MULS_W: case K_EXT: case K_SWAP: case K_DBCC:
+                    cnt[in->r1 & 7]++; break;
+                case K_MOVEA: case K_LEA: case K_ADDA: case K_SUBA: case K_CMPA:
+                    cnt[8 + (in->r1 & 7)]++; break;
+                }
+            }
+            static const int hosts[4] = { R10, R11, R14, R15 };
+            for (int h = 0; h < 4; h++) {
+                int best = -1;
+                for (int r = 0; r < 16; r++) if (cnt[r] >= 2 && (best < 0 || cnt[r] > cnt[best])) best = r;
+                if (best < 0) break;
+                cache_reg[best < 8 ? best : best] = (int8_t)hosts[h];   /* cpu_t: d[0..7] then a[0..7] */
+                cnt[best] = 0;
+                cache_on = 1;
+            }
+        }
+    }
+
     ep = jptr;
     nexits = nstubs = nslows = 0;
     ef_ok = 0;
     overflow = 0;
     uint8_t *entry = ep;
     e8(0x53); e8(0x41); e8(0x54); e8(0x41); e8(0x55);               /* push rbx, r12, r13 */
+    e8(0x41); e8(0x56); e8(0x41); e8(0x57);                         /* push r14, r15 */
     e8(0x48); e8(0x89); e8(0xFB);                                   /* mov rbx, rdi */
     e8(0x49); e8(0xBC); e64((uint64_t)(uintptr_t)g_mem);            /* mov r12, g_mem */
     e8(0x49); e8(0xBD); e64((uint64_t)(uintptr_t)g_codepage);       /* mov r13, g_codepage */
     uint8_t *body = ep;
+    if (cache_on) {
+        cache_sync(0);                                               /* load the loop's registers */
+        loop_label = ep;
+        loop_start = b->start;
+    }
 
     for (int i = 0; i < n && !overflow; i++) {
         const insn_t *in = &b->ins[i];
@@ -950,6 +1036,7 @@ void *jit_compile(block_t *b)
     }
     for (int i = 0; i < nstubs; i++) {
         patch32(stubs[i].jcc_at, ep);
+        cache_sync(1);                                               /* leaving: the cpu_t must be current */
         if (stubs[i].resume != PC_ALREADY_SET) st_imm(4, O_PC, stubs[i].resume);
         e8(0x89); e8(0xCF);                                         /* mov edi, ecx */
         e8(0xBE); e32(stubs[i].len);                                /* mov esi, len */
@@ -1068,6 +1155,7 @@ void jit_init(void)
     jend = jbuf + JIT_SIZE;
     ep = jbuf;
     exit_code = ep;
+    e8(0x41); e8(0x5F); e8(0x41); e8(0x5E);                         /* pop r15, pop r14 */
     e8(0x41); e8(0x5D); e8(0x41); e8(0x5C); e8(0x5B); e8(0xC3);     /* pop r13, pop r12, pop rbx, ret */
     jptr = exit_code + 16;
     for (uint32_t i = 0; i < (1u << IBTC_BITS); i++) ibtc[i].pc = 1;   /* odd: never matches */
