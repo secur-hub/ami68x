@@ -80,6 +80,16 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   `_`, gadget disabilitati in grigio retinato, `IDCMP_GADGETUP`/`GADGETDOWN`/
   `MOUSEMOVE` con il `Code` che GadTools mette (stato, voce, livello); Tab passa
   al campo di testo successivo.
+* **Librerie e device 68k da disco**: se `OpenLibrary` chiede una libreria
+  che ami68x non implementa in C, la carica da `LIBS:` (poi `PROGDIR:libs/`,
+  `PROGDIR:` e `libs/` nella directory corrente) come fa ramlib: `LoadSeg`,
+  ricerca della RomTag, `InitResident` (con `RTF_AUTOINIT`: `MakeLibrary`,
+  `InitStruct`, vettori assoluti o relativi, routine di init) e poi la sua
+  `Open()`. Il codice della libreria viene tradotto come quello del programma.
+  Lo stesso vale per `OpenDevice` con `DEVS:`, `DoIO`/`SendIO`/`CloseDevice`,
+  purché il device completi le richieste senza un proprio task. Prove:
+  `tests/vbcc/provalib.s` e `provadev.s`, scritti in assembler 68k e
+  assemblati con vasm sotto ami68x.
 * **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e
   le vecchie `AllocFileRequest`/`RequestFile`): sono vere finestre Intuition
   costruite con i gadget GadTools, ridimensionabili.
