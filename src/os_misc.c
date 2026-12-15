@@ -688,6 +688,7 @@ static const libspec_t known[] = {
     { "asl.library", 64, 40, NULL },
     { "locale.library", 64, 38, NULL },
     { "layers.library", 64, 40, NULL },
+    { "diskfont.library", 64, 40, NULL },
     { "icon.library", 64, 40, NULL },
     { "workbench.library", 64, 40, NULL },
     { 0, 0, 0, NULL }

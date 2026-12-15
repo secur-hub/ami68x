@@ -74,6 +74,11 @@ void      gfx_rp_line(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int 
 void      gfx_rp_fill(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode);
 void      gfx_rp_text(uint32_t rp, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode);
 void      gfx_rp_image(uint32_t rp, uint32_t image, int x, int y);
+void      gfx_rp_text_font(uint32_t rp, uint32_t tf, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode, int style);
+int       gfx_text_width(uint32_t tf, const uint8_t *s, int n);
+int       gfx_font_height(uint32_t tf, int *baseline);
+uint32_t  gfx_open_font(const char *name, int ysize);          /* OpenFont: in memory */
+uint32_t  gfx_open_disk_font(const char *name, int ysize);     /* OpenDiskFont: FONTS: */
 
 void      gfx_register_screen(gscreen_t *s);
 void      gfx_unregister_screen(gscreen_t *s);

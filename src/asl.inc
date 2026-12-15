@@ -801,11 +801,15 @@ static void fo_sample(asls_t *S)
     const char *t = r->sample ? r->sample : "AaBbCcDdEeFf 0123";
     int n = (int)strlen(t), room = (w - 12) / 8;
     if (n > room) n = room;
-    int ty = y + (h - 8) / 2, tx = x + 6;
+    /* the sample in the font itself, when it can be loaded */
+    uint32_t tf = gfx_open_disk_font(r->fname, r->fsize);
+    int fh = gfx_font_height(tf, NULL);
+    while (n > 0 && gfx_text_width(tf, (const uint8_t *)t, n) > w - 12) n--;
+    int ty = y + (h - fh) / 2, tx = x + 6;
+    if (ty < y + 1) ty = y + 1;
     int mode = r->dmode == 2 ? COMPLEMENT : JAM1;
-    gfx_rp_text(rp, tx, ty, (const uint8_t *)t, n, r->fpen, bg, mode);
-    if (r->fstyle & 2) gfx_rp_text(rp, tx + 1, ty, (const uint8_t *)t, n, r->fpen, bg, mode);     /* bold */
-    if (r->fstyle & 1) gfx_rp_line(rp, tx, ty + 8, tx + 8 * n - 1, ty + 8, r->fpen, JAM1);       /* underlined */
+    gfx_rp_text_font(rp, tf, tx, ty, (const uint8_t *)t, n, r->fpen, bg, mode, r->fstyle & 7);
+    if (tf) wr16(tf + 30, rd16(tf + 30) - 1);                  /* tf_Accessors */
     gfx_after_draw();
 }
 
@@ -848,7 +852,7 @@ static void fo_layout(asls_t *S, int W, int H)
         }
         y -= gap;
     }
-    S->sh = 24;
+    S->sh = 28;
     y -= S->sh;
     S->sx = m; S->sy = y; S->sw = W - 2 * m;
     y -= gap;

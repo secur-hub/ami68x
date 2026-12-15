@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -102,5 +102,25 @@ for e in "processo creato: si" "FindTask trova il figlio: si" "figlio: parto" "i
          "SystemTags asincrono: 0" "uscita del comando: asincrono" "[CLI " "uscita di Run: run" "fine"; do
     check processi "$e" ""
 done
+# diskfont.library: Amiga fonts made from the X11 "Clean" fonts
+X=/usr/share/fonts/X11/misc
+if [ -f $X/clR8x13.pcf.gz ] && python3 -c "import PIL" 2>/dev/null; then
+    G="$OLDPWD/tools/gen_amigafont.py"
+    python3 "$G" fonts clean $X/clR6x10.pcf.gz $X/clR8x13.pcf.gz $X/clR8x16.pcf.gz >/dev/null &&
+    python3 "$G" --prop fonts cleanprop $X/clR6x10.pcf.gz $X/clR8x13.pcf.gz >/dev/null &&
+    python3 "$G" --prop fonts cleanbold $X/clB8x13.pcf.gz >/dev/null
+    fcheck() { out=$(SDL_VIDEODRIVER=dummy AMI68X_EVENTS="300:close" timeout 30 "$A" -A FONTS="$W/fonts" font 2>/dev/null)
+        if echo "$out" | grep -qF "$1"; then echo "ok    font: $1"; else echo "FAIL  font: expected \"$1\""; echo "$out"; status=1; fi; }
+    for e in "font su disco: 6" "disco: clean.font 16" "disco: cleanprop.font 13" "disco: cleanbold.font 13" \
+             "cleanprop: 13 punti, larghezza 8, baseline 10, proporzionale" "clean 12 -> 13 punti, fisso" \
+             "OpenFont trova cleanprop in memoria: si" "OpenFont di un font assente: NULL" \
+             "TextLength proporzionale \"Amiga illumina\": 98" "TextExtent \"Testo\": 38 x 13, y da -10 a 2" \
+             "TextFit in 40 pixel: 5 caratteri (38 pixel)" "TextLength fisso \"Amiga illumina\": 112" \
+             "TextLength in grassetto: 45" "fine"; do
+        fcheck "$e"
+    done
+else
+    echo "skip: font (needs the X11 Clean fonts and Python PIL)"
+fi
 rm -rf "$W"
 exit $status

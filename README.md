@@ -42,6 +42,10 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|
 | ![asl](docs/asl.png) |
 
+| Font da disco con diskfont.library (`tests/vbcc/font.c`) |
+|---|
+| ![font](docs/font.png) |
+
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
   ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
@@ -139,9 +143,19 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   (`STRGADGET` con modifica), `IntuiText`, `Border`, `Image` planari,
   `EasyRequest`/`AutoRequest` come message box native, `DrawInfo`, schermo
   pubblico Workbench.
-* **Font**: un font bitmap 8×8 con le stesse metriche di Topaz 8 (il font
-  "Clean" di Dale Schumacher, licenza libera; Topaz sta nella ROM Kickstart
-  e non è usato). Le lettere accentate Latin-1 sono rese con l'accento.
+* **Font**: graphics.library disegna con il `TextFont` della RastPort,
+  qualunque esso sia: font fissi e proporzionali (`tf_CharLoc`,
+  `tf_CharSpace`, `tf_CharKern`), stili algoritmici (grassetto, corsivo,
+  sottolineato), JAM1/JAM2/COMPLEMENT/INVERSVID; `TextLength`,
+  `TextExtent`, `TextFit`, `OpenFont`, `AddFont`/`RemFont` e `AskFont`
+  lavorano sulle metriche vere. diskfont.library carica i font bitmap Amiga
+  da `FONTS:` (file `.font` con le dimensioni e un file hunk per dimensione,
+  la più vicina se quella chiesta non c'è) e fornisce `AvailFonts`. Il font
+  predefinito è un 8×8 con le stesse metriche di Topaz 8 (il font "Clean" di
+  Dale Schumacher, licenza libera; Topaz sta nella ROM Kickstart e non è
+  usato), con le lettere accentate Latin-1. `tools/gen_amigafont.py`
+  converte i font bitmap X11 in font Amiga, anche in versione
+  proporzionale, per provare tutto questo senza font protetti.
 
 Opzioni: `-z N` sceglie la scala (pixel host per pixel Amiga, default 2).
 Per i test senza display: `SDL_VIDEODRIVER=dummy`, `AMI68X_EVENTS` (eventi
@@ -325,10 +339,10 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Limiti attuali
 
 * **Interfaccia grafica parziale:** manca `groupgclass`; i gadget BOOPSI
-  scritti in 68k ricevono il mouse ma non i tasti né gli eventi timer; niente
-  font diversi dal 8×8 (il
-  requester font elenca i font ma tutti vengono disegnati con l'8×8; gli hook
-  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati); sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
+  scritti in 68k ricevono il mouse ma non i tasti né gli eventi timer; solo
+  font bitmap (niente font scalabili/outline); gli hook
+  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; sulle
+  finestre Workbench piccole menu molto lunghi vengono tagliati al
   bordo della finestra; sugli schermi custom le finestre che si sovrappongono
   non vengono ritagliate (manca layers.library) e non si possono trascinare.
 * **Multitasking cooperativo:** i task cambiano solo dentro le chiamate al
@@ -345,8 +359,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Prossimi passi
 
 1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
-2. layers.library per le finestre sovrapposte sugli schermi custom, font
-   Amiga su disco (diskfont.library), poi MUI e reqtools.
+2. layers.library per le finestre sovrapposte sugli schermi custom, poi MUI
+   e reqtools.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
