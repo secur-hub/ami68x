@@ -12,15 +12,18 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools; do
+for p in finestra schermo menu gadtools asl; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
 status=0
+mkdir -p dati/Documenti dati/Immagini
+printf 'ciao\n' > dati/leggimi.txt; printf '12345678901234567890' > dati/note.txt
+head -c 3000 /dev/zero > dati/programma; : > dati/programma.info; : > dati/Documenti/lettera.txt
 check() {   # program, expected output line, events
-    out=$(SDL_VIDEODRIVER=dummy AMI68X_REQUEST=0 AMI68X_EVENTS="$3" timeout 30 "$A" "$1" 2>/dev/null)
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_REQUEST=0 AMI68X_EVENTS="$3" timeout 30 "$A" -A dati="$W/dati" "$1" 2>/dev/null)
     if echo "$out" | grep -qF "$2"; then echo "ok    $1: $2"; else echo "FAIL  $1: expected \"$2\""; echo "$out"; status=1; fi
 }
 EV1="300:click:60:125;500:key:x;700:click:45:146;900:click:45:146;1100:close"
@@ -50,5 +53,16 @@ for e in "bottone Salva" "checkbox -> 0" "checkbox -> 1" "cycle -> Medio" "mx ->
          "intero -> 7" "slider -> 64" "scroller -> 2" "lista -> 3 Marte" "palette -> 4" "volume finale 64, eventi 12"; do
     check gadtools "$e" "$EV4"
 done
+# ASL: file requester (enter a drawer, Parent, pattern, double click), multi-select
+# with Shift, font requester (size, style, mode, pens), screen mode requester
+EV5="300:click:30:21;500:click:203:186;600:click:200:134;610:key:bs;620:key:bs;630:key:#?.txt;640:key:return;700:click:30:48;750:click:30:48"
+EV5="$EV5;1000:click:30:39;1100:sclick:30:57;1200:click:45:186"
+EV5="$EV5;1500:click:265:29;1550:click:57:157;1600:click:200:173;1650:click:120:188;1700:click:248:188;1800:click:48:211"
+EV5="$EV5;2100:click:60:48;2150:click:260:144;2200:click:190:160;2250:click:132:175;2350:click:48:191"
+for e in 'file: drawer "dati:" file "note.txt" -> dati:note.txt (pattern #?.txt)' "multi: 2 file" "  dati:leggimi.txt" "  dati:programma" \
+         "font: topaz.font 9 stile 2 penne 4/2 modo 1" "schermo: id \$00021004 320x512 profondita' 8 overscan 2 autoscroll 1"; do
+    check asl "$e" "$EV5"
+done
+check asl "schermo: annullato" "300:key:esc;500:key:esc;700:key:esc;900:click:200:5;950:key:esc"
 rm -rf "$W"
 exit $status

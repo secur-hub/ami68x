@@ -38,6 +38,10 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|---|
 | ![menu](docs/menu.png) | ![gadtools](docs/gadtools.png) |
 
+| Requester ASL di file e di font (`tests/vbcc/asl.c`) |
+|---|
+| ![asl](docs/asl.png) |
+
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
   ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
@@ -76,6 +80,21 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   `_`, gadget disabilitati in grigio retinato, `IDCMP_GADGETUP`/`GADGETDOWN`/
   `MOUSEMOVE` con il `Code` che GadTools mette (stato, voce, livello); Tab passa
   al campo di testo successivo.
+* **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e
+  le vecchie `AllocFileRequest`/`RequestFile`): sono vere finestre Intuition
+  costruite con i gadget GadTools, ridimensionabili.
+  * *File*: elenco con cassetti prima e dimensioni, ingresso nei cassetti con
+    un clic, Parent, Volumes (volumi e assign), campi Pattern/Drawer/File,
+    doppio clic o Return per confermare. Gestisce `DoPatterns`,
+    `DoMultiSelect` (Shift+clic, risultato in `fr_ArgList` con un lock per
+    file), `DoSaveMode`, `DrawersOnly`, `RejectIcons`, `AcceptPattern`/
+    `RejectPattern`, `FilterDrawers` e i valori iniziali; cassetto e file
+    restano memorizzati tra una chiamata e l'altra.
+  * *Font*: elenco dei font (topaz più quelli in `FONTS:` se è assegnato) e
+    delle dimensioni, campo dimensione, anteprima; stile, modo di disegno e
+    penne testo/sfondo se richiesti.
+  * *Modo schermo*: modi PAL/NTSC LowRes/HighRes/SuperHighRes (anche
+    interlacciati), larghezza, altezza, profondità, overscan e AutoScroll.
 * **Intuition**: gadget booleani (anche TOGGLESELECT) e di testo
   (`STRGADGET` con modifica), `IntuiText`, `Border`, `Image` planari,
   `EasyRequest`/`AutoRequest` come message box native, `DrawInfo`, schermo
@@ -87,8 +106,15 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 Opzioni: `-z N` sceglie la scala (pixel host per pixel Amiga, default 2).
 Per i test senza display: `SDL_VIDEODRIVER=dummy`, `AMI68X_EVENTS` (eventi
 scriptati, es. `"300:click:40:30;600:key:a;900:close"`), `AMI68X_SNAPDIR`
-(salva le finestre in BMP; anche con l'evento `snap:nome`), `AMI68X_REQUEST` (risposta automatica ai
-requester). `tests/run_gui.sh` compila e prova i tre programmi di esempio.
+(salva le finestre in BMP; anche con l'evento `snap:nome`; `sclick` è un clic
+con Shift), `AMI68X_REQUEST` (risposta automatica ai requester).
+`tests/run_gui.sh` compila e prova i programmi di esempio.
+
+Se non si può aprire nessuna finestra (ami68x compilato senza SDL2), i
+requester ASL prendono la risposta da `AMI68X_ASL_FILE` (es.
+`"Work:testi/lettera.txt"`), `AMI68X_ASL_FONT` (`"topaz.font/8"`) e
+`AMI68X_ASL_MODE` (ID esadecimale, es. `00029004`); senza variabile valgono
+come Annulla.
 
 Senza SDL2 al momento della compilazione ami68x funziona comunque: i
 programmi da riga di comando girano e `OpenWindow()` fallisce in modo pulito.
@@ -259,7 +285,9 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Limiti attuali
 
 * **Interfaccia grafica parziale:** niente gadget proporzionali di Intuition
-  scritti a mano (quelli GadTools sì), BOOPSI, ASL e font diversi dal 8×8; sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
+  scritti a mano (quelli GadTools sì), BOOPSI e font diversi dal 8×8 (il
+  requester font elenca i font ma tutti vengono disegnati con l'8×8; gli hook
+  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati); sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
   bordo della finestra; sugli schermi custom le finestre che si sovrappongono
   non vengono ritagliate (manca layers.library) e non si possono trascinare.
 * **Un solo task alla volta:** i comandi lanciati con `SystemTagList()` girano in

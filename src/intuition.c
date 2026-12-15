@@ -2042,7 +2042,8 @@ static void scripted(void)
         ev.d = iw->own ? iw->cv->disp : iw->scr->cv->disp;
         int ax = nf > 2 ? atoi(f[2]) : 0, ay = nf > 3 ? atoi(f[3]) : 0;
         if (!iw->own) { ax += iw->x; ay += iw->y; }
-        if (!strcmp(f[1], "click") || !strcmp(f[1], "rclick")) {
+        if (!strcmp(f[1], "click") || !strcmp(f[1], "rclick") || !strcmp(f[1], "sclick")) {
+            if (f[1][0] == 's') ev.qual = 1;                /* with left Shift */
             ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
             ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = 1; handle(&ev);
             ev.down = 0; handle(&ev);
@@ -2115,6 +2116,8 @@ void intui_shutdown(void)
     for (int i = 0; i < 8; i++) if (cscreens[i]) snapshot(cscreens[i]->cv, "screen");
 }
 
+#include "asl.inc"
+
 /* ------------------------------------------------------------------ */
 
 static const native_def_t intuition_natives[] = {
@@ -2150,6 +2153,7 @@ void intui_init(void)
     hle_register("intuition.library", intuition_natives);
     hle_register("gadtools.library", gadtools_natives);
     hle_register("gadtools.library", gadtools_gadget_natives);
+    hle_register("asl.library", asl_natives);
 }
 
 void intui_lib_init(uint32_t base)

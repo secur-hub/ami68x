@@ -167,6 +167,12 @@ __attribute__((noreturn)) void os_exit(int code);
 uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist BPTR */
 void     unload_seg(uint32_t seglist);
 uint32_t dos_ioerr_set(uint32_t err);
+char    *dos_to_host(const char *apath);           /* Amiga path (current dir) -> malloc'd host path */
+void     dos_to_amiga(const char *host, char *out, size_t max);
+uint32_t dos_lock_host(const char *host);          /* shared lock BPTR */
+void     dos_unlock(uint32_t bptr);
+int      dos_assign_get(int i, const char **name, const char **host);
+int      amiga_match(const char *pat, const char *s, int nocase);
 
 /* formatting (RawDoFmt semantics: default WORD arguments) */
 typedef void (*putch_fn)(void *ctx, int ch);
