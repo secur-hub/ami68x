@@ -12,7 +12,7 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s "$W"/
 cd "$W" || exit 1
 for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
@@ -154,6 +154,14 @@ for e in "avviato da Workbench con 2 argomenti" "argomento 0: SYS:icone" "argome
     if echo "$out" | grep -qF "$e"; then echo "ok    icone -w: $e"; else echo "FAIL  icone -w: expected \"$e\""; echo "$out"; status=1; fi
 done
 check icone "avviato da CLI" ""
+
+# the JIT drops condition codes its successor overwrites: patching that
+# successor must retranslate the block (exit code 0; 255 = stale flags)
+"$A" "$V/bin/vasmm68k_mot" -quiet -no-opt -Fhunkexe -nosym -o smcflag smcflag.s >/dev/null
+for m in "" "-i"; do
+    "$A" $m smcflag; r=$?
+    if [ $r = 0 ]; then echo "ok    smcflag ${m:-JIT}: codice automodificante e flag"; else echo "FAIL  smcflag ${m:-JIT}: exit $r"; status=1; fi
+done
 
 # diskfont.library: Amiga fonts made from the X11 "Clean" fonts
 X=/usr/share/fonts/X11/misc

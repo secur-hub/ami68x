@@ -15,6 +15,7 @@
 extern jmp_buf *g_guru_jmp;
 static sigjmp_buf segv_jmp;
 int hle_dispatch(cpu_t *c, uint32_t id) { guru(c, "line-A %x", id); }
+int exec_mt_active(void) { return 0; }
 
 static void on_segv(int sig) { (void)sig; siglongjmp(segv_jmp, 1); }
 
@@ -80,6 +81,9 @@ static int run(block_t *b, void (*native)(cpu_t *))
 int main(int argc, char **argv)
 {
     long cases = argc > 1 ? atol(argv[1]) : 100000;
+    /* the block's own condition codes are compared, so the JIT must not drop
+     * the ones its successor (random bytes here) would overwrite */
+    setenv("AMI68X_NOFLAGSCAN", "1", 1);
     long first = argc > 3 ? atol(argv[3]) : 0;
     rs = argc > 2 ? strtoull(argv[2], NULL, 0) : 88172645463325252ull;
     mem_init(1);
