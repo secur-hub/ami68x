@@ -152,6 +152,11 @@ typedef struct {
 
 #define MAXWIN 32
 static iwin_t *wins[MAXWIN];
+
+typedef struct gtgad gtgad_t;              /* GadTools gadgets: gadtools.inc */
+static gtgad_t *gt_find(uint32_t g);
+static void gt_render(iwin_t *iw, gtgad_t *gt);
+static int gt_kind(gtgad_t *gt);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
 static uint32_t ibase;
@@ -652,6 +657,11 @@ static void render_gadget(iwin_t *iw, uint32_t g)
     int x, y, w, h;
     uint32_t rp = gad_rp(iw), fl = rd16(g + G_FLAGS), type = rd16(g + G_TYPE);
     if (type & 0x8000) return;                           /* system gadgets: ours */
+    gtgad_t *gtg = gt_find(g);
+    if (gtg) {
+        gt_render(iw, gtg);
+        if (gt_kind(gtg) != 12 && gt_kind(gtg) != 3) return;   /* STRING/INTEGER: Intuition draws the text */
+    }
     gad_box(iw, g, &x, &y, &w, &h);
     int sel = (fl & 0x80) != 0, hl = fl & 3;
     uint32_t render = rd32(g + G_RENDER), selr = rd32(g + G_SELECT);
@@ -1780,10 +1790,14 @@ NATIVE(gt_ReplyIMsg) { if (A(1)) exec_reply_msg(A(1)); return 0; }
 static const native_def_t gadtools_natives[] = {
     { "CreateMenusA", gt_CreateMenusA }, { "FreeMenus", gt_FreeMenus }, { "LayoutMenusA", gt_LayoutMenusA },
     { "LayoutMenuItemsA", gt_LayoutMenuItemsA }, { "GetVisualInfoA", gt_GetVisualInfoA }, { "FreeVisualInfo", i_Nop },
-    { "GT_GetIMsg", gt_GetIMsg }, { "GT_ReplyIMsg", gt_ReplyIMsg }, { "GT_RefreshWindow", i_Nop },
+    { "GT_GetIMsg", gt_GetIMsg }, { "GT_ReplyIMsg", gt_ReplyIMsg },
     { "GT_BeginRefresh", i_Nop }, { "GT_EndRefresh", i_Nop },
     { 0, 0 }
 };
+
+#include "gadtools.inc"
+
+static int gt_kind(gtgad_t *gt) { return gt->kind; }
 
 /* ------------------------------------------------------------------ */
 /* Input                                                               */
@@ -1834,10 +1848,23 @@ static void string_key(iwin_t *iw, int ch, int raw)
     uint32_t buf = rd32(si);
     int maxc = (int16_t)rd16(si + 10), pos = (int16_t)rd16(si + 8), n = 0;
     while (buf && rd8(buf + (uint32_t)n) && n < 4096) n++;
-    if (ch == 13) {                                    /* Return: done */
+    if (ch == 13 || (ch == 9 && gt_find(g))) {         /* Return (or Tab in GadTools): done */
+        gtgad_t *gtg = gt_find(g);
+        if (gtg && gt_kind(gtg) == 3) {                /* INTEGER_KIND: parse into LongInt */
+            char *t = host_str(buf);
+            int32_t v = (int32_t)strtol(t, NULL, 10);
+            free(t);
+            wr32(si + 28, (uint32_t)v);
+        }
         iw->strgad = 0;
         render_gadget(iw, g);
-        if (rd16(g + G_ACTIVATION) & 1) post(iw, IDCMP_GADGETUP, 0, 0, g);
+        if (rd16(g + G_ACTIVATION) & 1) post(iw, IDCMP_GADGETUP, (uint32_t)ch, 0, g);
+        if (ch == 9) {                                 /* activate the next string gadget */
+            uint32_t first = rd32(iw->win + W_FIRSTGADGET), nx = rd32(g + G_NEXT);
+            for (int pass = 0; pass < 2 && !iw->strgad; pass++)
+                for (uint32_t x = pass ? first : nx; x && (pass == 0 || x != g); x = rd32(x + G_NEXT))
+                    if ((rd16(x + G_TYPE) & 7) == 4 && !(rd16(x + G_FLAGS) & 0x100)) { iw->strgad = x; wr16(rd32(x + G_SPECIAL) + 8, 0); render_gadget(iw, x); break; }
+        }
         return;
     }
     if (ch == 8 && pos > 0) { memmove(H(buf + (uint32_t)pos - 1), H(buf + (uint32_t)pos), (size_t)(n - pos + 1)); pos--; }
@@ -1881,6 +1908,7 @@ static void handle(const disp_event_t *ev)
         break;
     case DE_MOTION:
         set_mouse(iw, wx, wy);
+        if (iw->pressed == 4 && gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 1, (uint32_t)ev->qual);
         if (iw->pressed == 2) {
             int gx, gy, gw, gh, in;
             gad_box(iw, iw->pgad, &gx, &gy, &gw, &gh);
@@ -1902,6 +1930,12 @@ static void handle(const disp_event_t *ev)
             if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_DEPTHGADGET) && wx >= iw->w - 23 && wy < iw->bt) { iw->pressed = 3; break; }
             uint32_t g = gadget_at(iw, wx, wy);
             if (iw->strgad && iw->strgad != g) { uint32_t old = iw->strgad; iw->strgad = 0; render_gadget(iw, old); }
+            gtgad_t *gtg = g ? gt_find(g) : NULL;
+            if (gtg && gtg->kind != STRING_KIND && gtg->kind != INTEGER_KIND) {
+                iw->pressed = 4; iw->pgad = g;
+                gt_mouse(iw, gtg, wx, wy, 0, (uint32_t)ev->qual);
+                break;
+            }
             if (g) {
                 uint32_t act = rd16(g + G_ACTIVATION), gf = rd16(g + G_FLAGS);
                 if ((rd16(g + G_TYPE) & 7) == 4) {      /* string gadget */
@@ -1932,6 +1966,7 @@ static void handle(const disp_event_t *ev)
             iw->pressed = 0;
             if (p == 1) { if (wx < 20 && wy < iw->bt) post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0); break; }
             if (p == 3) { if (iw->own) disp_raise(iw->cv->disp); break; }
+            if (p == 4) { if (gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 2, (uint32_t)ev->qual); break; }
             if (p == 2) {
                 uint32_t g = iw->pgad, act = rd16(g + G_ACTIVATION);
                 if (!(act & 0x100)) wr16(g + G_FLAGS, rd16(g + G_FLAGS) & ~0x80u);
@@ -2114,6 +2149,7 @@ void intui_init(void)
 {
     hle_register("intuition.library", intuition_natives);
     hle_register("gadtools.library", gadtools_natives);
+    hle_register("gadtools.library", gadtools_gadget_natives);
 }
 
 void intui_lib_init(uint32_t base)
