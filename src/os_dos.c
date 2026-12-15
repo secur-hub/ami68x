@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/select.h>
+#include <setjmp.h>
 
 uint32_t g_dosbase;
 
@@ -564,15 +565,13 @@ static uint32_t open_special(const char *name, int mode)
     return 0;
 }
 
-NATIVE(dos_Open)
+/* Open an Amiga path; returns a FileHandle BPTR or 0 (IoErr set). */
+static uint32_t open_amiga(const char *aname, int mode)
 {
-    char *aname = host_str(D(1));
-    int mode = (int)D(2);
     uint32_t sp = open_special(aname, mode);
-    if (sp) { free(aname); D(0) = sp; return 0; }
+    if (sp) return sp;
     char *path = amiga_to_host(aname, cur_dir_host());
-    free(aname);
-    if (!path) { D(0) = 0; return 0; }
+    if (!path) return 0;
     int fl = mode == MODE_NEWFILE ? O_RDWR | O_CREAT | O_TRUNC :
              mode == MODE_READWRITE ? O_RDWR | O_CREAT : O_RDWR;
     int fd = open(path, fl, 0644);
@@ -580,9 +579,17 @@ NATIVE(dos_Open)
         fd = open(path, O_RDONLY);
     struct stat st;
     if (fd >= 0 && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { close(fd); fd = -1; errno = EISDIR; }
-    if (fd < 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
-    D(0) = hf_new(fd, fd, 1, path);
+    if (fd < 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); return 0; }
+    uint32_t fh = hf_new(fd, fd, 1, path);
     free(path);
+    return fh;
+}
+
+NATIVE(dos_Open)
+{
+    char *aname = host_str(D(1));
+    D(0) = open_amiga(aname, (int)D(2));
+    free(aname);
     return 0;
 }
 
@@ -2261,8 +2268,347 @@ NATIVE(dos_RunCommand)
     return 0;
 }
 
-NATIVE(dos_Execute)        { warn("Execute(): running shell commands is not supported"); D(0) = 0; return 0; }
-NATIVE(dos_SystemTagList)  { warn("SystemTagList(): running shell commands is not supported"); D(0) = (uint32_t)-1; return 0; }
+/* ------------------------------------------------------------------ */
+/* Child programs: a minimal shell for SystemTagList() and Execute()   */
+/*                                                                     */
+/* A command runs synchronously inside the same emulated CPU: it is    */
+/* loaded with LoadSeg, gets its own stack, arguments, name and        */
+/* PROGDIR:, and the caller's process state is restored afterwards.    */
+/* Exit() in the child unwinds back here with longjmp.                 */
+
+typedef struct { jmp_buf jb; int code; } childctx_t;
+static childctx_t *child_stack[16];
+static int child_depth;
+
+static char *cmd_path[16];   /* host directories searched for commands */
+static int ncmd_path;
+
+void dos_add_cmd_path(const char *hostdir)
+{
+    char buf[PATH_MAX];
+    if (ncmd_path < 16 && realpath(hostdir, buf)) cmd_path[ncmd_path++] = strdup(buf);
+}
+
+/* Called by os_exit(): ends only the innermost child program, if any. */
+void dos_child_exit(int code)
+{
+    if (!child_depth) return;
+    childctx_t *x = child_stack[child_depth - 1];
+    x->code = code;
+    longjmp(x->jb, 1);
+}
+
+static int is_file(const char *p)
+{
+    struct stat st;
+    return p && stat(p, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static char *find_command(const char *name)
+{
+    char *p;
+    if (strchr(name, ':') || strchr(name, '/')) {
+        p = amiga_to_host(name, cur_dir_host());
+        if (is_file(p)) return p;
+        free(p);
+        return NULL;
+    }
+    p = amiga_to_host(name, cur_dir_host());
+    if (is_file(p)) return p;
+    free(p);
+    for (int i = 0; i < ncmd_path; i++) {
+        p = amiga_to_host(name, cmd_path[i]);
+        if (is_file(p)) return p;
+        free(p);
+    }
+    const char *cdir = assign_lookup("C");
+    if (cdir) {
+        p = amiga_to_host(name, cdir);
+        if (is_file(p)) return p;
+        free(p);
+    }
+    return NULL;
+}
+
+static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, const char *args,
+                           uint32_t in, uint32_t out)
+{
+    int err = 0;
+    uint32_t seg = load_seg(hostpath, &err);
+    if (!seg) { dos_ioerr_set(err ? (uint32_t)err : ERROR_OBJECT_NOT_FOUND); return -1; }
+    if (child_depth >= 16) { unload_seg(seg); dos_ioerr_set(ERROR_NO_FREE_STORE); return -1; }
+
+    uint32_t pr = cur_proc(), cli = BADDR(rd32(pr + PR_CLI));
+    /* save the caller's state */
+    uint32_t regs[16];
+    memcpy(regs, c->d, sizeof c->d);
+    memcpy(regs + 8, c->a, sizeof c->a);
+    uint32_t sr = get_sr(c), save_pc = c->pc;
+    const insn_t *save_cur = c->cur;
+    int save_depth = c->call_depth;
+    char *old_line = arg_line, *old_name = prog_name;
+    uint32_t old_args = rd32(pr + PR_ARGUMENTS), old_cis = rd32(pr + PR_CIS), old_cos = rd32(pr + PR_COS);
+    uint32_t old_home = rd32(pr + PR_HOMEDIR), old_cd = rd32(pr + PR_CURRENTDIR);
+    uint32_t old_lo = rd32(pr + TC_SPLOWER), old_hi = rd32(pr + TC_SPUPPER);
+    uint32_t old_sigalloc = rd32(pr + TC_SIGALLOC), old_ret = rd32(pr + PR_RETURNADDR);
+    uint32_t old_cmdname = cli ? rd32(cli + CLI_COMMANDNAME) : 0;
+
+    /* set up the child */
+    size_t al = strlen(args);
+    arg_line = malloc(al + 2);
+    snprintf(arg_line, al + 2, "%s\n", args);
+    uint32_t gargs = guest_strdup(arg_line);
+    prog_name = strdup(name);
+    wr32(pr + PR_ARGUMENTS, gargs);
+    if (in) wr32(pr + PR_CIS, in);
+    if (out) wr32(pr + PR_COS, out);
+    uint32_t bname = guest_bstr(name);
+    if (cli) wr32(cli + CLI_COMMANDNAME, bname);
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", hostpath);
+    path_pop(dir);
+    uint32_t home = lk_new(dir, SHARED_LOCK);
+    uint32_t cd = lk_new(cur_dir_host(), SHARED_LOCK);
+    wr32(pr + PR_HOMEDIR, home);
+    wr32(pr + PR_CURRENTDIR, cd);
+    uint32_t stacksize = cli ? rd32(cli + CLI_DEFAULTSTACK) * 4 : 0;
+    if (stacksize < 65536) stacksize = 65536;
+    uint32_t stack = mem_alloc(stacksize, MEMF_PUBLIC);
+    if (!stack) { unload_seg(seg); dos_ioerr_set(ERROR_NO_FREE_STORE); return -1; }
+    wr32(pr + TC_SPLOWER, stack);
+    wr32(pr + TC_SPUPPER, stack + stacksize);
+    wr32(pr + PR_RETURNADDR, stack + stacksize - 8);
+
+    if (g_verbose) warn("running %s %s", name, args);
+    childctx_t ctx;
+    child_stack[child_depth++] = &ctx;
+    int32_t rc;
+    if (setjmp(ctx.jb) == 0) {
+        c->a[7] = stack + stacksize;
+        push32(c, stacksize);                 /* 4(sp) = stack size */
+        c->d[0] = (uint32_t)al + 1;
+        c->a[0] = gargs;
+        cpu_call(c, BADDR(seg) + 4);
+        rc = (int32_t)c->d[0];
+    } else {
+        rc = ctx.code;                        /* Exit() */
+        c->call_depth = save_depth;
+        c->stop_run = 0;
+        c->exit_req = 0;
+        c->last_slot = NULL;
+    }
+    child_depth--;
+    dos_flush_all();
+
+    /* restore the caller */
+    memcpy(c->d, regs, sizeof c->d);
+    memcpy(c->a, regs + 8, sizeof c->a);
+    set_sr(c, sr);
+    c->pc = save_pc;
+    c->cur = save_cur;
+    wr32(pr + PR_ARGUMENTS, old_args);
+    wr32(pr + PR_CIS, old_cis);
+    wr32(pr + PR_COS, old_cos);
+    wr32(pr + PR_HOMEDIR, old_home);
+    wr32(pr + PR_CURRENTDIR, old_cd);
+    wr32(pr + TC_SPLOWER, old_lo);
+    wr32(pr + TC_SPUPPER, old_hi);
+    wr32(pr + TC_SIGALLOC, old_sigalloc);
+    wr32(pr + PR_RETURNADDR, old_ret);
+    if (cli) wr32(cli + CLI_COMMANDNAME, old_cmdname);
+    lk_free(home);
+    lk_free(cd);
+    mem_free(BADDR(bname), (uint32_t)strlen(name) + 2);
+    mem_free(gargs, (uint32_t)al + 2);
+    mem_free(stack, stacksize);
+    unload_seg(seg);                          /* also drops its translated code */
+    free(arg_line);
+    arg_line = old_line;
+    free(prog_name);
+    prog_name = old_name;
+    return rc;
+}
+
+static void out_str(uint32_t fh, const char *str)
+{
+    hfile_t *h = hf_get(fh ? fh : rd32(cur_proc() + PR_COS));
+    if (!h) return;
+    for (; *str; str++) hf_putc(h, (unsigned char)*str);
+    hf_flush(h);
+}
+
+static int delete_one(const char *aname, int quiet, uint32_t out)
+{
+    char *p = amiga_to_host(aname, cur_dir_host());
+    struct stat st;
+    int ok = p && lstat(p, &st) == 0 && (S_ISDIR(st.st_mode) ? rmdir(p) : unlink(p)) == 0;
+    if (!ok) dos_ioerr_set(p ? errno_to_dos(errno) : ERROR_OBJECT_NOT_FOUND);
+    if (!quiet) {
+        char msg[512];
+        snprintf(msg, sizeof msg, ok ? "%s  Deleted\n" : "%s  Not Deleted - object not found\n", aname);
+        out_str(out, msg);
+    }
+    free(p);
+    return ok;
+}
+
+/* Built-in Delete: "Delete [QUIET] [ALL] [FORCE] file|pattern ..." */
+static int32_t builtin_delete(const char *args, uint32_t out)
+{
+    tok_t toks[64];
+    uint32_t err = 0;
+    int n = tokenize(args, toks, 64, &err), quiet = 0, failed = 0;
+    if (n < 0) return 20;
+    for (int i = 0; i < n; i++) {
+        if (!toks[i].quoted && (!strcasecmp(toks[i].s, "QUIET") || !strcasecmp(toks[i].s, "ALL") ||
+                                !strcasecmp(toks[i].s, "FORCE"))) {
+            if (!strcasecmp(toks[i].s, "QUIET")) quiet = 1;
+            continue;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        const char *a = toks[i].s;
+        if (!toks[i].quoted && (!strcasecmp(a, "QUIET") || !strcasecmp(a, "ALL") || !strcasecmp(a, "FORCE")))
+            continue;
+        if (!has_wild(a)) { failed |= !delete_one(a, quiet, out); continue; }
+        /* pattern in the last component */
+        const char *sl = strrchr(a, '/'), *co = strrchr(a, ':');
+        const char *pat = sl && (!co || sl > co) ? sl + 1 : co ? co + 1 : a;
+        char dirpart[PATH_MAX];
+        snprintf(dirpart, sizeof dirpart, "%.*s", (int)(pat - a), a);
+        size_t dl = strlen(dirpart);
+        char *hd = amiga_to_host(dl && dirpart[dl - 1] == '/' ? (dirpart[dl - 1] = 0, dirpart) : dirpart, cur_dir_host());
+        DIR *d = hd ? opendir(hd) : NULL;
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !amiga_match(pat, e->d_name, 1)) continue;
+                char full[PATH_MAX];
+                snprintf(full, sizeof full, "%.*s%s", (int)(pat - a), a, e->d_name);
+                failed |= !delete_one(full, quiet, out);
+            }
+            closedir(d);
+        }
+        free(hd);
+    }
+    for (int i = 0; i < n; i++) free(toks[i].s);
+    return failed ? 10 : 0;
+}
+
+/* Run one shell command line. Returns the command's return code, or -1. */
+static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
+{
+    const char *p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p || *p == ';' || *p == '\n') return 0;
+
+    /* command name */
+    char cmd[PATH_MAX];
+    size_t n = 0;
+    if (*p == '"') {
+        p++;
+        while (*p && *p != '"' && n < sizeof cmd - 1) cmd[n++] = *p++;
+        if (*p == '"') p++;
+    } else {
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n' && n < sizeof cmd - 1) cmd[n++] = *p++;
+    }
+    cmd[n] = 0;
+
+    /* arguments, with I/O redirection taken out */
+    char args[4096], rin[PATH_MAX] = "", rout[PATH_MAX] = "";
+    int append = 0, inq = 0;
+    size_t o = 0;
+    while (*p == ' ' || *p == '\t') p++;
+    while (*p && *p != '\n' && o < sizeof args - 1) {
+        int tok_start = o == 0 || args[o - 1] == ' ' || args[o - 1] == '\t';
+        if (!inq && tok_start && (*p == '>' || *p == '<')) {
+            char *dst = *p == '<' ? rin : rout;
+            if (*p == '>' && p[1] == '>') { append = 1; p++; }
+            p++;
+            while (*p == ' ') p++;
+            size_t k = 0;
+            int q = *p == '"';
+            if (q) p++;
+            while (*p && *p != '\n' && (q ? *p != '"' : (*p != ' ' && *p != '\t')) && k < PATH_MAX - 1) dst[k++] = *p++;
+            dst[k] = 0;
+            if (q && *p == '"') p++;
+            while (*p == ' ' || *p == '\t') p++;
+            continue;
+        }
+        if (*p == '"') inq = !inq;
+        args[o++] = *p++;
+    }
+    while (o && (args[o - 1] == ' ' || args[o - 1] == '\t')) o--;
+    args[o] = 0;
+
+    uint32_t fin = 0, fout = 0;
+    if (*rin && !(fin = open_amiga(rin, MODE_OLDFILE))) return -1;
+    if (*rout) {
+        fout = open_amiga(rout, append ? MODE_READWRITE : MODE_NEWFILE);
+        if (!fout) { if (fin) hf_close(hf_get(fin)); return -1; }
+        if (append) { hfile_t *h = hf_get(fout); if (h && h->wfd >= 0) lseek(h->wfd, 0, SEEK_END); }
+    }
+    uint32_t use_in = fin ? fin : in, use_out = fout ? fout : out;
+
+    int32_t rc;
+    if (!strcasecmp(cmd, "delete")) {
+        rc = builtin_delete(args, use_out);
+    } else {
+        char *host = find_command(cmd);
+        if (!host) {
+            char msg[PATH_MAX + 32];
+            snprintf(msg, sizeof msg, "%s: Unknown command\n", cmd);
+            out_str(use_out, msg);
+            dos_ioerr_set(ERROR_OBJECT_NOT_FOUND);
+            rc = 20;
+        } else {
+            rc = run_program(c, host, cmd, args, use_in, use_out);
+            free(host);
+        }
+    }
+    if (fin) { hfile_t *h = hf_get(fin); if (h) hf_close(h); }
+    if (fout) { hfile_t *h = hf_get(fout); if (h) hf_close(h); }
+    return rc;
+}
+
+static int32_t shell_script(cpu_t *c, const char *text, uint32_t in, uint32_t out)
+{
+    int32_t rc = 0;
+    char *copy = strdup(text), *save = NULL;
+    for (char *l = strtok_r(copy, "\n", &save); l; l = strtok_r(NULL, "\n", &save))
+        rc = shell_line(c, l, in, out);
+    free(copy);
+    return rc;
+}
+
+/* SystemTagList(command, tags) */
+NATIVE(dos_SystemTagList)
+{
+    uint32_t in = 0, out = 0;
+    for (uint32_t t = D(2); t;) {
+        uint32_t tag = rd32(t), val = rd32(t + 4);
+        if (tag == 0) break;                          /* TAG_DONE */
+        if (tag == 2) { t = val; continue; }          /* TAG_MORE */
+        if (tag == 3) { t += 8 * (val + 1); continue; } /* TAG_SKIP */
+        if (tag == 0x80000021u) in = val;              /* SYS_Input */
+        if (tag == 0x80000022u) out = val;             /* SYS_Output */
+        t += 8;
+    }
+    char *cmd = host_str(D(1));
+    D(0) = (uint32_t)shell_script(c, cmd, in, out);
+    free(cmd);
+    return 0;
+}
+
+/* Execute(string, input, output) */
+NATIVE(dos_Execute)
+{
+    char *cmd = host_str(D(1));
+    shell_script(c, cmd, D(2), D(3));
+    free(cmd);
+    D(0) = DOSTRUE;
+    return 0;
+}
 NATIVE(dos_CreateNewProc)  { warn("CreateNewProc(): multitasking is not supported in this prototype"); D(0) = 0; return 0; }
 NATIVE(dos_GetDeviceProc)  { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = 0; return 0; }
 NATIVE(dos_LockDosList)    { D(0) = 0; return 0; }

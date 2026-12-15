@@ -152,6 +152,8 @@ void     dos_setup_process(const char *progname, const char *args, uint32_t segl
                            uint32_t stacksize, const char *progdir);
 void     dos_add_assign(const char *name, const char *hostpath);
 void     dos_flush_all(void);
+void     dos_add_cmd_path(const char *hostdir);
+void     dos_child_exit(int code);            /* longjmps out of a child program */
 __attribute__((noreturn)) void os_exit(int code);
 uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist BPTR */
 void     unload_seg(uint32_t seglist);
