@@ -109,8 +109,20 @@ make
   -P dir       aggiungi una directory al path dei comandi (processi figli)
 ```
 
-Esempio: il compilatore vbcc di Aminet che compila un programma Amiga,
-lanciando da sé compilatore, assembler e linker:
+Esempio: il compilatore vbcc di Aminet che compila un normale programma C con
+`printf` (header e libreria dal pacchetto `vbcc_target_m68k-amiga`):
+
+```
+$ T=vbcc_target_m68k-amigaos/targets/m68k-amigaos
+$ ami68x -A vbcc=vbcc_bin_amigaos68k -A vincludeos3=$T/include -A vlibos3=$T/lib \
+         vbcc_bin_amigaos68k/bin/vc ciao.c -lmieee -o ciao
+$ ami68x ciao uno "due parole"
+Ciao da un programma C compilato da vbcc, eseguito da ami68x!
+argc = 3, argv[0] = "ciao", argv[1] = "uno", argv[2] = "due parole"
+...
+```
+
+Con `-v`, `vc` mostra le fasi che lancia come processi figli:
 
 ```
 $ ami68x -A vbcc=vbcc_bin_amigaos68k vbcc_bin_amigaos68k/bin/vc -v -cpu=68020 -nostdlib start.s primi.c -o primi
@@ -145,6 +157,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 8/8 |
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | il frontend `vc` lancia da sé, come processi figli, compilatore, assembler e linker e cancella i temporanei; l'eseguibile prodotto gira sotto ami68x | output identico a quello calcolato in Python; l'intera compilazione richiede circa 35 ms |
+| **vbcc + libreria C** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | un normale programma C con `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` e `double` (via `-lmieee`) compilato da `vc` per 68000 | output corretto; i calcoli in virgola mobile passano da `mathieeedoubbas`/`mathieeedoubtrans`, cioè dalla `libm` nativa |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | binario Amiga originale: crea, elenca, verifica ed estrae archivi | archivi letti correttamente dal `lha` di Linux, file identici byte per byte; 290 KB compressi in 63 ms |
 
 ```sh
@@ -189,9 +202,7 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Prossimi passi
 
-1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`; la libreria C e
-   gli header di vbcc (`vbcc_target_m68k-amigaos`) per compilare programmi
-   standard con `printf` & co.
+1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`.
 2. Intuition e graphics su SDL: finestre Amiga come finestre native, come
    faceva Rosetta con Carbon.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
