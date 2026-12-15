@@ -87,6 +87,8 @@ static void usage(void)
         "  -S <KB>       stack size (default 256)\n"
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n"
         "  -P dir        add a directory to the command search path (for child programs)\n"
+        "  -M NAME=file  mount a device served by an AmigaDOS handler: file is a\n"
+        "                DOSDrivers entry, a MountList or the handler itself\n"
         "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n");
     exit(10);
 }
@@ -124,8 +126,8 @@ static void mkdirs(const char *p)
 int main(int argc, char **argv)
 {
     uint32_t fast_mb = 64, stack_kb = 256;
-    const char *extra_assigns[32];
-    int nextra = 0, wb = 0;
+    const char *extra_assigns[32], *mounts[16];
+    int nextra = 0, nmount = 0, wb = 0;
     int i;
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
@@ -139,6 +141,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
         else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
+        else if (!strcmp(o, "-M") && i + 1 < argc && nmount < 16) mounts[nmount++] = argv[++i];
         else if (!strcmp(o, "-z") && i + 1 < argc) { extern int g_disp_scale; g_disp_scale = atoi(argv[++i]); if (g_disp_scale < 1) g_disp_scale = 1; }
         else usage();
     }
@@ -192,6 +195,13 @@ int main(int argc, char **argv)
     dos_add_cmd_path(progdir);   /* commands next to the main program, like vbcc:bin */
     exec_init();
     dos_init();
+    for (int k = 0; k < nmount; k++) {
+        char dev[64];
+        const char *eq = strchr(mounts[k], '=');
+        if (!eq || eq == mounts[k] || (size_t)(eq - mounts[k]) >= sizeof dev) usage();
+        snprintf(dev, sizeof dev, "%.*s", (int)(eq - mounts[k]), mounts[k]);
+        if (dos_mount(dev, eq + 1)) return 20;
+    }
     misc_init();
     icon_init();
     gfx_init();
