@@ -81,6 +81,7 @@ typedef struct block {
     uint32_t ninsn;
     uint8_t  valid;
     uint32_t runs;
+    uint32_t xs[2], xe[2];   /* successor code the JIT's flag analysis looked at */
     insn_t   ins[];
 } block_t;
 

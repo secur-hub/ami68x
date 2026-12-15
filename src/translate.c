@@ -52,6 +52,39 @@ static void page_del(uint32_t pg, block_t *b)
     }
 }
 
+/* the guest bytes a block depends on: its own code and, for the JIT's
+ * flag analysis, the start of its successors */
+static int nranges(const block_t *b, uint32_t lo[3], uint32_t hi[3])
+{
+    int n = 0;
+    lo[n] = b->start; hi[n] = b->end; n++;
+    for (int k = 0; k < 2; k++) if (b->xe[k] > b->xs[k]) { lo[n] = b->xs[k]; hi[n] = b->xe[k]; n++; }
+    return n;
+}
+
+static int overlaps(const block_t *b, uint32_t a, uint32_t end)
+{
+    uint32_t lo[3], hi[3];
+    int n = nranges(b, lo, hi);
+    for (int i = 0; i < n; i++) if (a < hi[i] && end > lo[i]) return 1;
+    return 0;
+}
+
+/* calls fn for every page the block depends on, once each */
+static void block_pages(block_t *b, void (*fn)(uint32_t pg, block_t *b))
+{
+    uint32_t lo[3], hi[3], seen[16];
+    int n = nranges(b, lo, hi), ns = 0;
+    for (int i = 0; i < n; i++)
+        for (uint32_t pg = lo[i] >> PAGE_SHIFT; pg <= (hi[i] - 1) >> PAGE_SHIFT; pg++) {
+            int dup = 0;
+            for (int k = 0; k < ns; k++) if (seen[k] == pg) dup = 1;
+            if (dup) continue;
+            if (ns < 16) seen[ns++] = pg;
+            fn(pg, b);
+        }
+}
+
 static void chunks_mark(uint32_t start, uint32_t end)
 {
     for (uint32_t ch = start >> SMC_SHIFT; ch <= (end - 1) >> SMC_SHIFT; ch++) g_codepage[ch] = 1;
@@ -65,7 +98,7 @@ static void chunks_recalc(uint32_t start, uint32_t end)
         plist_t *p = &pages[lo >> PAGE_SHIFT];
         int used = 0;
         for (uint32_t i = 0; i < p->n && !used; i++)
-            if (p->v[i]->start < hi && p->v[i]->end > lo) used = 1;
+            if (overlaps(p->v[i], lo, hi)) used = 1;
         g_codepage[ch] = (uint8_t)used;
     }
 }
@@ -99,15 +132,18 @@ static block_t *translate(uint32_t pc)
     uint32_t h = hash(pc);
     b->hnext = htab[h];
     htab[h] = b;
-    for (uint32_t pg = pc >> PAGE_SHIFT; pg <= (p - 1) >> PAGE_SHIFT; pg++) page_add(pg, b);
-    chunks_mark(pc, p);
 
     st.translated++;
     st.insns += n;
     if (g_use_jit) {
-        b->native = (void (*)(cpu_t *))jit_compile(b);
+        b->native = (void (*)(cpu_t *))jit_compile(b);   /* may set b->xs/xe */
         if (b->native) st.jitted++;
+        else b->xs[0] = b->xe[0] = b->xs[1] = b->xe[1] = 0;
     }
+    block_pages(b, page_add);
+    uint32_t lo[3], hi[3];
+    int nr = nranges(b, lo, hi);
+    for (int i = 0; i < nr; i++) chunks_mark(lo[i], hi[i]);
     return b;
 }
 
@@ -123,8 +159,11 @@ static void invalidate(block_t *b)
     block_t **pp = &htab[hash(b->start)];
     while (*pp && *pp != b) pp = &(*pp)->hnext;
     if (*pp) *pp = b->hnext;
-    for (uint32_t pg = b->start >> PAGE_SHIFT; pg <= (b->end - 1) >> PAGE_SHIFT; pg++) page_del(pg, b);
-    chunks_recalc(b->start, b->end);
+    block_pages(b, page_del);
+    uint32_t lo[3], hi[3];
+    int nr = nranges(b, lo, hi);
+    b->xs[0] = b->xe[0] = b->xs[1] = b->xe[1] = 0;      /* chunks_recalc must not count it */
+    for (int i = 0; i < nr; i++) chunks_recalc(lo[i], hi[i]);
     jit_unlink(b);
     b->valid = 0;
     b->dnext = dead;
@@ -144,7 +183,7 @@ void smc_write(uint32_t a, uint32_t len)
         plist_t *p = &pages[pg];
         for (uint32_t i = 0; i < p->n;) {
             block_t *b = p->v[i];
-            if (a < b->end && end > b->start) invalidate(b);   /* removes p->v[i] */
+            if (overlaps(b, a, end)) invalidate(b);           /* removes p->v[i] */
             else i++;
         }
     }

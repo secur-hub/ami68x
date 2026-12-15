@@ -17,6 +17,7 @@
 #include "util.h"
 #include <sys/mman.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #define JIT_SIZE  (128u << 20)
 #define MIN_FREE  (512u << 10)
@@ -176,7 +177,7 @@ static void call_abs(void *fn) { e8(0x48); e8(0xB8); e64((uint64_t)(uintptr_t)fn
 /* ------------------------------------------------------------------ */
 /* Per-block emission state                                            */
 
-typedef struct { uint8_t *lea_at, *jmp_at; } exit_t;
+typedef struct { uint8_t *jmp_at; uint32_t target; } exit_t;
 typedef struct { uint8_t *jcc_at; uint32_t len, resume; } stub_t;
 #define PC_ALREADY_SET 0xFFFFFFFFu   /* stub must not overwrite c->pc */
 
@@ -209,16 +210,17 @@ static void exit_dynamic(void)
     e8(0x41); e8(0xFF); e8(0x64); e8(0x10); e8(0x08);               /* jmp [r8+rdx+8] */
 }
 
-/* Leave the block towards a constant address through a chainable slot. */
+/* Leave the block towards a constant address through a chainable slot.
+ * The fast path is a single "jmp [slot]": once the target is linked it goes
+ * straight there.  Until then the slot points at an out-of-line stub that
+ * stores c->pc and the slot address and returns to the dispatcher, which
+ * links it.  Each slot is a pair { current target, stub }. */
 static void exit_chain(uint32_t target)
 {
     if (nexits == MAX_EXITS) { overflow = 1; return; }
-    st_imm(4, O_PC, target);
-    e8(0x48); e8(0x8D); e8(0x05); e32(0);                      /* lea rax,[rip+slot] */
-    exits[nexits].lea_at = ep - 4;
-    op_m(8, "\x89", 1, RAX, MT_RBX, O_SLOT);                    /* mov [rbx+last_slot],rax */
     e8(0xFF); e8(0x25); e32(0);                                 /* jmp [rip+slot] */
     exits[nexits].jmp_at = ep - 4;
+    exits[nexits].target = target;
     nexits++;
 }
 
@@ -753,6 +755,54 @@ static int emit(const insn_t *in, int kind, int need)
     return 0;
 }
 
+/* Condition codes the code at pc may read before writing them: decode a
+ * few instructions there (the successor of a block).  *end = first byte
+ * not looked at, so the caller can register the dependency. */
+static int scan_live(uint32_t pc, uint32_t *end)
+{
+    int written = 0, live = 0;
+    uint32_t p = pc;
+    *end = pc;
+    for (int k = 0; k < 8; k++) {
+        insn_t in;
+        if ((p & 1) || !mem_valid(p, 24) || !decode_insn(p, &in)) return F_ALL;
+        int kd = insn_kind(&in), rd, wr;
+        flag_rw(&in, kd, can_inline(&in, kd, F_ALL), &rd, &wr);
+        live |= rd & ~written;
+        written |= wr;
+        p = in.next;
+        *end = p;
+        if ((written & F_ALL) == F_ALL) return live;
+        if (in.flow) return live | (F_ALL & ~written);
+    }
+    return live | (F_ALL & ~written);
+}
+
+/* condition codes live when the block is left */
+static int live_out(block_t *b)
+{
+    const insn_t *last = &b->ins[b->ninsn - 1];
+    uint32_t t[2];
+    int nt = 0;
+    if (!last->flow) t[nt++] = last->next;
+    else switch (insn_kind(last)) {
+    case K_BCC: case K_DBCC: t[nt++] = (uint32_t)last->imm; t[nt++] = last->next; break;
+    case K_BRA: case K_BSR: t[nt++] = (uint32_t)last->imm; break;
+    case K_JSR: if (last->src.mode == EA_ABS) t[nt++] = (uint32_t)last->src.disp; break;
+    }
+    if (!nt) return F_ALL;
+    int live = 0;
+    for (int i = 0; i < nt; i++) {
+        uint32_t e;
+        int l = scan_live(t[i], &e);
+        if (l == F_ALL && e == t[i]) return F_ALL;        /* could not decode: no dependency either */
+        b->xs[i] = t[i];
+        b->xe[i] = e > t[i] ? e : t[i] + 2;
+        live |= l;
+    }
+    return live;
+}
+
 /* ------------------------------------------------------------------ */
 
 void *jit_compile(block_t *b)
@@ -762,8 +812,9 @@ void *jit_compile(block_t *b)
     int kind[128], inl[128], need[128];
     uint32_t offs[128];
 
-    /* liveness of condition codes, backwards from the block end */
-    int live = F_ALL;
+    /* liveness of condition codes, backwards from what the successors read */
+    b->xs[0] = b->xe[0] = b->xs[1] = b->xe[1] = 0;
+    int live = getenv("AMI68X_NOFLAGSCAN") ? F_ALL : live_out(b);
     for (int i = n - 1; i >= 0; i--) {
         kind[i] = insn_kind(&b->ins[i]);
         inl[i] = can_inline(&b->ins[i], kind[i], live);
@@ -807,11 +858,22 @@ void *jit_compile(block_t *b)
         call_abs((void *)smc_write);
         exit_generic();
     }
-    while ((uintptr_t)ep & 7) e8(0xCC);
+    /* exit stubs, then the slots: { target, stub } */
+    uint8_t *stub_at[MAX_EXITS], *lea_at[MAX_EXITS];
+    for (int i = 0; i < nexits; i++) {
+        stub_at[i] = ep;
+        st_imm(4, O_PC, exits[i].target);
+        e8(0x48); e8(0x8D); e8(0x05); e32(0);                  /* lea rax,[rip+slot] */
+        lea_at[i] = ep - 4;
+        op_m(8, "\x89", 1, RAX, MT_RBX, O_SLOT);              /* mov [rbx+last_slot],rax */
+        exit_generic();
+    }
+    while ((uintptr_t)ep & 15) e8(0xCC);
     for (int i = 0; i < nexits; i++) {
         uint8_t *slot = ep;
-        e64((uint64_t)(uintptr_t)exit_code);
-        patch32(exits[i].lea_at, slot);
+        e64((uint64_t)(uintptr_t)stub_at[i]);
+        e64((uint64_t)(uintptr_t)stub_at[i]);
+        patch32(lea_at[i], slot);
         patch32(exits[i].jmp_at, slot);
     }
 
@@ -826,6 +888,15 @@ void *jit_compile(block_t *b)
     memcpy(m->offs, offs, n * sizeof(uint32_t));
     for (int i = 0; i < n; i++) m->pcs[i] = b->ins[i].pc;
 
+    static FILE *dump;
+    static int dump_checked;
+    if (!dump_checked) { const char *d = getenv("AMI68X_JITDUMP"); dump = d ? fopen(d, "wb") : NULL; dump_checked = 1; }
+    if (dump) {                       /* guest pc, length, x86 code: for objdump */
+        uint32_t hdr[2] = { b->start, (uint32_t)(ep - entry) };
+        fwrite(hdr, 4, 2, dump);
+        fwrite(entry, 1, (size_t)(ep - entry), dump);
+        fflush(dump);
+    }
     js.blocks++;
     js.insns += (uint64_t)n;
     js.bytes += (uint64_t)(ep - jptr);
@@ -837,7 +908,7 @@ void *jit_compile(block_t *b)
 void jit_link(void **slot, block_t *t)
 {
     /* only a slot that still leads to the dispatcher is the one we left by */
-    if (!t->body || *slot != (void *)exit_code) return;
+    if (!t->body || slot[0] != slot[1]) return;                  /* only an unlinked slot */
     if (t->n_in == t->cap_in) {
         t->cap_in = t->cap_in ? t->cap_in * 2 : 4;
         t->in_slots = realloc(t->in_slots, t->cap_in * sizeof *t->in_slots);
@@ -858,7 +929,7 @@ void jit_unlink(block_t *b)
 {
     ibtc_t *e = &ibtc[ibtc_idx(b->start)];
     if (e->pc == b->start) { e->pc = 1; e->body = NULL; }
-    for (uint32_t i = 0; i < b->n_in; i++) *b->in_slots[i] = exit_code;
+    for (uint32_t i = 0; i < b->n_in; i++) b->in_slots[i][0] = b->in_slots[i][1];   /* back to its stub */
     b->n_in = 0;
     b->body = NULL;
     b->native = NULL;
