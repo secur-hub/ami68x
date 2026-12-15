@@ -458,7 +458,7 @@ NATIVE(ly_DisposeLayerInfo) { if (A(0)) mem_free(A(0), 102); return 0; }
 NATIVE(ly_True) { D(0) = DOSTRUE; return 0; }
 static const native_def_t layers_natives[] = {
     { "LockLayer", lo_Nop }, { "UnlockLayer", lo_Nop }, { "LockLayers", lo_Nop }, { "UnlockLayers", lo_Nop },
-    { "LockLayerInfo", lo_Nop }, { "UnlockLayerInfo", lo_Nop }, { "InstallClipRegion", lo_Zero },
+    { "LockLayerInfo", lo_Nop }, { "UnlockLayerInfo", lo_Nop }, 
     { "BeginUpdate", ly_True }, { "EndUpdate", lo_Nop }, { "WhichLayer", lo_Zero },
     { "NewLayerInfo", ly_NewLayerInfo }, { "DisposeLayerInfo", ly_DisposeLayerInfo },
     { "FattenLayerInfo", lo_Zero }, { "ThinLayerInfo", lo_Nop }, { "InitLayers", lo_Nop },

@@ -196,7 +196,183 @@ typedef struct {
     uint32_t planes[8], bpr;
     int depth;
     uint8_t mask;
+    int nclip;                       /* InstallClipRegion(): visible rectangles */
+    const int (*clip)[4];
 } tgt_t;
+
+/* ------------------------------------------------------------------ */
+/* Regions: struct Region { Rectangle bounds; RegionRectangle *rr }   */
+/* with the rectangles relative to bounds.MinX/MinY, kept disjoint.   */
+
+typedef struct { int x0, y0, x1, y1; } rect_t;
+#define MAXRR 4096
+
+static int region_read(uint32_t rg, rect_t *out, int max)
+{
+    int n = 0;
+    if (!rg || !mem_valid(rg, 12)) return 0;
+    int bx = (int16_t)rd16(rg), by = (int16_t)rd16(rg + 2);
+    for (uint32_t r = rd32(rg + 8); r && n < max && mem_valid(r, 16); r = rd32(r)) {
+        out[n].x0 = bx + (int16_t)rd16(r + 8); out[n].y0 = by + (int16_t)rd16(r + 10);
+        out[n].x1 = bx + (int16_t)rd16(r + 12); out[n].y1 = by + (int16_t)rd16(r + 14);
+        n++;
+    }
+    return n;
+}
+
+static void region_clear_list(uint32_t rg)
+{
+    for (uint32_t r = rd32(rg + 8), next; r; r = next) { next = rd32(r); mem_free(r, 16); }
+    wr32(rg + 8, 0);
+    for (int i = 0; i < 8; i += 2) wr16(rg + (uint32_t)i, 0);
+}
+
+static void region_write(uint32_t rg, const rect_t *r, int n)
+{
+    region_clear_list(rg);
+    if (!n) return;
+    int bx0 = r[0].x0, by0 = r[0].y0, bx1 = r[0].x1, by1 = r[0].y1;
+    for (int i = 1; i < n; i++) {
+        if (r[i].x0 < bx0) bx0 = r[i].x0;
+        if (r[i].y0 < by0) by0 = r[i].y0;
+        if (r[i].x1 > bx1) bx1 = r[i].x1;
+        if (r[i].y1 > by1) by1 = r[i].y1;
+    }
+    wr16(rg, (uint32_t)bx0); wr16(rg + 2, (uint32_t)by0); wr16(rg + 4, (uint32_t)bx1); wr16(rg + 6, (uint32_t)by1);
+    uint32_t prev = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t node = mem_alloc(16, MEMF_PUBLIC | MEMF_CLEAR);
+        wr32(node + 4, prev);
+        wr16(node + 8, (uint32_t)(r[i].x0 - bx0)); wr16(node + 10, (uint32_t)(r[i].y0 - by0));
+        wr16(node + 12, (uint32_t)(r[i].x1 - bx0)); wr16(node + 14, (uint32_t)(r[i].y1 - by0));
+        if (prev) wr32(prev, node); else wr32(rg + 8, node);
+        prev = node;
+    }
+}
+
+/* a minus b, appended to out: up to four pieces */
+static int rect_sub(rect_t a, rect_t b, rect_t *out)
+{
+    int n = 0;
+    if (b.x1 < a.x0 || b.x0 > a.x1 || b.y1 < a.y0 || b.y0 > a.y1) { out[n++] = a; return n; }
+    if (b.y0 > a.y0) { out[n++] = (rect_t){ a.x0, a.y0, a.x1, b.y0 - 1 }; a.y0 = b.y0; }
+    if (b.y1 < a.y1) { out[n++] = (rect_t){ a.x0, b.y1 + 1, a.x1, a.y1 }; a.y1 = b.y1; }
+    if (b.x0 > a.x0) out[n++] = (rect_t){ a.x0, a.y0, b.x0 - 1, a.y1 };
+    if (b.x1 < a.x1) out[n++] = (rect_t){ b.x1 + 1, a.y0, a.x1, a.y1 };
+    return n;
+}
+
+static int rects_sub(const rect_t *a, int na, rect_t b, rect_t *out, int max)
+{
+    int n = 0;
+    for (int i = 0; i < na && n + 4 <= max; i++) n += rect_sub(a[i], b, out + n);
+    return n;
+}
+
+static int rects_and(const rect_t *a, int na, rect_t b, rect_t *out)
+{
+    int n = 0;
+    for (int i = 0; i < na; i++) {
+        rect_t r = { a[i].x0 > b.x0 ? a[i].x0 : b.x0, a[i].y0 > b.y0 ? a[i].y0 : b.y0,
+                     a[i].x1 < b.x1 ? a[i].x1 : b.x1, a[i].y1 < b.y1 ? a[i].y1 : b.y1 };
+        if (r.x0 <= r.x1 && r.y0 <= r.y1) out[n++] = r;
+    }
+    return n;
+}
+
+static rect_t rect_of(uint32_t r)
+{
+    return (rect_t){ (int16_t)rd16(r), (int16_t)rd16(r + 2), (int16_t)rd16(r + 4), (int16_t)rd16(r + 6) };
+}
+
+/* op: 0 or, 1 and, 2 xor, 3 clear (minus) */
+static void region_rect_op(uint32_t rg, rect_t b, int op)
+{
+    static rect_t a[MAXRR], o[MAXRR];
+    int na = region_read(rg, a, MAXRR), n = 0;
+    if (b.x1 < b.x0 || b.y1 < b.y0) { if (op == 1) region_write(rg, NULL, 0); return; }
+    switch (op) {
+    case 0: n = rects_sub(a, na, b, o, MAXRR - 1); o[n++] = b; break;
+    case 1: n = rects_and(a, na, b, o); break;
+    case 3: n = rects_sub(a, na, b, o, MAXRR); break;
+    case 2: {
+        n = rects_sub(a, na, b, o, MAXRR);                  /* a - b */
+        static rect_t piece[MAXRR], tmp[MAXRR];
+        int np = 1;
+        piece[0] = b;                                       /* b - a */
+        for (int i = 0; i < na; i++) { int k = rects_sub(piece, np, a[i], tmp, MAXRR); memcpy(piece, tmp, sizeof *tmp * (size_t)k); np = k; }
+        for (int i = 0; i < np && n < MAXRR; i++) o[n++] = piece[i];
+        break;
+    }
+    }
+    region_write(rg, o, n);
+}
+
+NATIVE(g_NewRegion) { D(0) = mem_alloc(12, MEMF_PUBLIC | MEMF_CLEAR); return 0; }
+NATIVE(g_DisposeRegion) { if (A(0)) { region_clear_list(A(0)); mem_free(A(0), 12); } return 0; }
+NATIVE(g_ClearRegion) { if (A(0)) region_clear_list(A(0)); return 0; }
+NATIVE(g_OrRectRegion) { region_rect_op(A(0), rect_of(A(1)), 0); D(0) = DOSTRUE; return 0; }
+NATIVE(g_AndRectRegion) { region_rect_op(A(0), rect_of(A(1)), 1); return 0; }
+NATIVE(g_XorRectRegion) { region_rect_op(A(0), rect_of(A(1)), 2); D(0) = DOSTRUE; return 0; }
+NATIVE(g_ClearRectRegion) { region_rect_op(A(0), rect_of(A(1)), 3); D(0) = DOSTRUE; return 0; }
+
+/* region with region: dst = dst op src */
+static void region_region_op(uint32_t src, uint32_t dst, int op)
+{
+    static rect_t sr[MAXRR], d[MAXRR], o[MAXRR];
+    int ns = region_read(src, sr, MAXRR), nd = region_read(dst, d, MAXRR), n = 0;
+    if (op == 0) {                                          /* or */
+        n = nd; memcpy(o, d, sizeof *d * (size_t)nd);
+        for (int i = 0; i < ns; i++) {
+            static rect_t t[MAXRR];
+            int k = rects_sub(o, n, sr[i], t, MAXRR - 1);
+            memcpy(o, t, sizeof *t * (size_t)k);
+            n = k;
+            o[n++] = sr[i];
+        }
+    } else if (op == 1) {                                   /* and */
+        for (int i = 0; i < ns && n < MAXRR - nd; i++) n += rects_and(d, nd, sr[i], o + n);
+    } else {                                                /* xor */
+        static rect_t a[MAXRR], b[MAXRR], t[MAXRR];
+        int na = nd, nb = ns;
+        memcpy(a, d, sizeof *d * (size_t)nd);
+        memcpy(b, sr, sizeof *sr * (size_t)ns);
+        for (int i = 0; i < ns; i++) { int k = rects_sub(a, na, sr[i], t, MAXRR); memcpy(a, t, sizeof *t * (size_t)k); na = k; }
+        for (int i = 0; i < nd; i++) { int k = rects_sub(b, nb, d[i], t, MAXRR); memcpy(b, t, sizeof *t * (size_t)k); nb = k; }
+        memcpy(o, a, sizeof *a * (size_t)na);
+        n = na;
+        for (int i = 0; i < nb && n < MAXRR; i++) o[n++] = b[i];
+    }
+    region_write(dst, o, n);
+}
+
+NATIVE(g_OrRegionRegion) { region_region_op(A(0), A(1), 0); D(0) = DOSTRUE; return 0; }
+NATIVE(g_AndRegionRegion) { region_region_op(A(0), A(1), 1); D(0) = DOSTRUE; return 0; }
+NATIVE(g_XorRegionRegion) { region_region_op(A(0), A(1), 2); D(0) = DOSTRUE; return 0; }
+
+/* layers.library InstallClipRegion: per layer, read back at every drawing call */
+#define MAXCLIPL 64
+static struct { uint32_t layer, region; } clipl[MAXCLIPL];
+
+static uint32_t layer_region(uint32_t layer)
+{
+    if (!layer) return 0;
+    for (int i = 0; i < MAXCLIPL; i++) if (clipl[i].layer == layer) return clipl[i].region;
+    return 0;
+}
+
+NATIVE(ly_InstallClipRegion)
+{
+    uint32_t layer = A(0), rg = A(1), old = layer_region(layer);
+    int slot = -1;
+    for (int i = 0; i < MAXCLIPL; i++) if (clipl[i].layer == layer) slot = i;
+    if (slot < 0) for (int i = 0; i < MAXCLIPL; i++) if (!clipl[i].layer) { slot = i; break; }
+    if (slot >= 0) { clipl[slot].layer = rg ? layer : 0; clipl[slot].region = rg; }
+    D(0) = old;
+    return 0;
+}
+
+static int clipbuf[MAXRR][4];
 
 static int tgt_get(uint32_t rp, tgt_t *t)
 {
@@ -213,6 +389,17 @@ static int tgt_get(uint32_t rp, tgt_t *t)
         t->y1 = b->y1 >= b->cv->h ? b->cv->h - 1 : b->y1;
         int d = b->cv->scr ? b->cv->scr->depth : 8;
         t->mask = (uint8_t)(rd8(rp + RP_MASK) & ((1u << d) - 1));
+        uint32_t rg = layer_region(rd32(rp + RP_LAYER));
+        if (rg) {                                       /* region coordinates are the layer's */
+            static rect_t rr[MAXRR];
+            int n = region_read(rg, rr, MAXRR);
+            for (int k = 0; k < n; k++) {
+                clipbuf[k][0] = rr[k].x0 + b->ox; clipbuf[k][1] = rr[k].y0 + b->oy;
+                clipbuf[k][2] = rr[k].x1 + b->ox; clipbuf[k][3] = rr[k].y1 + b->oy;
+            }
+            t->nclip = n ? n : -1;                      /* an empty region hides everything */
+            t->clip = (const int (*)[4])clipbuf;
+        }
         return 1;
     }
     uint32_t bm = rd32(rp + RP_BITMAP);
@@ -226,6 +413,14 @@ static int tgt_get(uint32_t rp, tgt_t *t)
     t->y1 = (int)rd16(bm + 2) - 1;
     t->mask = (uint8_t)(rd8(rp + RP_MASK) & ((1u << t->depth) - 1));
     return t->depth > 0;
+}
+
+static inline int in_clip(const tgt_t *t, int x, int y)
+{
+    if (t->nclip < 0) return 0;
+    for (int i = 0; i < t->nclip; i++)
+        if (x >= t->clip[i][0] && y >= t->clip[i][1] && x <= t->clip[i][2] && y <= t->clip[i][3]) return 1;
+    return 0;
 }
 
 static inline int tread(tgt_t *t, int x, int y)
@@ -253,6 +448,7 @@ static inline void tput(tgt_t *t, int x, int y, int pen, int compl)
     if (t->cv) {
         x += t->ox; y += t->oy;
         if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
+        if (t->nclip && !in_clip(t, x, y)) return;
         uint8_t *p = &t->cv->pix[(size_t)y * t->cv->w + x];
         *p = compl ? (uint8_t)(*p ^ t->mask) : (uint8_t)((*p & ~t->mask) | (pen & t->mask));
         t->cv->dirty = 1;
@@ -288,7 +484,7 @@ static void t_line(tgt_t *t, int x0, int y0, int x1, int y1, int pen, int compl,
 
 static void t_fill(tgt_t *t, int x0, int y0, int x1, int y1, int pen, int compl)
 {
-    if (t->cv && !compl && t->mask == 0xFF >> (8 - (t->cv->scr ? t->cv->scr->depth : 8))) {
+    if (t->cv && !compl && !t->nclip && t->mask == 0xFF >> (8 - (t->cv->scr ? t->cv->scr->depth : 8))) {
         /* fast path: whole bytes into the canvas */
         int ax0 = x0 + t->ox, ay0 = y0 + t->oy, ax1 = x1 + t->ox, ay1 = y1 + t->oy;
         if (ax0 < t->x0) ax0 = t->x0;
@@ -1409,6 +1605,10 @@ static const native_def_t gfx_natives[] = {
     { "Text", g_Text }, { "TextLength", g_TextLength }, { "TextExtent", g_TextExtent }, { "TextFit", g_TextFit },
     { "OpenFont", g_OpenFont }, { "CloseFont", g_CloseFont }, { "SetFont", g_SetFont }, { "AskFont", g_AskFont },
     { "AddFont", g_AddFont }, { "RemFont", g_RemFont },
+    { "NewRegion", g_NewRegion }, { "DisposeRegion", g_DisposeRegion }, { "ClearRegion", g_ClearRegion },
+    { "OrRectRegion", g_OrRectRegion }, { "AndRectRegion", g_AndRectRegion }, { "XorRectRegion", g_XorRectRegion },
+    { "ClearRectRegion", g_ClearRectRegion }, { "OrRegionRegion", g_OrRegionRegion },
+    { "AndRegionRegion", g_AndRegionRegion }, { "XorRegionRegion", g_XorRegionRegion },
     { "SetSoftStyle", g_SetSoftStyle }, { "AskSoftStyle", g_AskSoftStyle },
     { "DrawEllipse", g_DrawEllipse }, { "InitArea", g_InitArea }, { "AreaMove", g_AreaMove },
     { "AreaDraw", g_AreaDraw }, { "AreaEnd", g_AreaEnd }, { "AreaEllipse", g_AreaEllipse },
@@ -1478,6 +1678,8 @@ void gfx_init(void)
 {
     hle_register("graphics.library", gfx_natives);
     hle_register("diskfont.library", diskfont_natives);
+    static const native_def_t gfx_layers_natives[] = { { "InstallClipRegion", ly_InstallClipRegion }, { 0, 0 } };
+    hle_register("layers.library", gfx_layers_natives);
     if (!default_font) default_font = 0;      /* created when graphics.library opens */
 }
 
