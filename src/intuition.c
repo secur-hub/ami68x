@@ -801,6 +801,8 @@ static void string_render_text(iwin_t *iw, uint32_t rp, uint32_t g, int x, int y
     }
 }
 
+static void rp_ghost(uint32_t rp, int x, int y, int w, int h, int p);   /* boopsi.inc */
+
 static void render_gadget(iwin_t *iw, uint32_t g)
 {
     int x, y, w, h;
@@ -840,8 +842,7 @@ static void render_gadget(iwin_t *iw, uint32_t g)
         gfx_rp_line(rp, x + w, y, x + w, y + h - 1, 0, COMPLEMENT);
     }
     if (fl & 0x100)                                       /* GFLG_DISABLED: ghost it */
-        for (int yy = y; yy < y + h; yy += 2)
-            for (int xx = x + ((yy - y) / 2 & 1) * 2; xx < x + w; xx += 4) gfx_rp_fill(rp, xx, yy, xx, yy, pen(iw->scr, P_BLOCK), JAM1);
+        rp_ghost(rp, x, y, w, h, pen(iw->scr, P_BLOCK));
 }
 
 /* Like Intuition: the other gadgets in list order, then the GadTools ones
@@ -1630,8 +1631,10 @@ static int menu_xor(gscreen_t *s)
 
 static void ghost(canvas_t *cv, int x0, int y0, int x1, int y1, int p)
 {
-    for (int y = y0; y <= y1; y += 2)
-        for (int x = x0 + ((y - y0) / 2 & 1) * 2; x <= x1; x += 4) cv_fill(cv, x, y, x, y, p);
+    /* Intuition's ghosting pattern {$8888, $2222}: one dot in four on every row,
+       shifted by two on odd rows, aligned to the raster like an area pattern */
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0 + ((((y & 1) * 2) - x0) & 3); x <= x1; x += 4) cv_fill(cv, x, y, x, y, p);
 }
 
 static void draw_item(canvas_t *cv, gscreen_t *s, uint32_t it, int x, int y, int hl, int enabled)
