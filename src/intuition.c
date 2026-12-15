@@ -148,6 +148,7 @@ typedef struct {
     uint32_t move_msg, tick_msg;
     uint64_t last_tick;
     int serial;
+    int pgrab, pdrag;            /* proportional gadget being dragged */
 } iwin_t;
 
 #define MAXWIN 32
@@ -157,6 +158,12 @@ typedef struct gtgad gtgad_t;              /* GadTools gadgets: gadtools.inc */
 static gtgad_t *gt_find(uint32_t g);
 static void gt_render(iwin_t *iw, gtgad_t *gt);
 static int gt_kind(gtgad_t *gt);
+/* BOOPSI and proportional gadgets: boopsi.inc */
+static void bo_render(iwin_t *iw, uint32_t g, int how);
+static void bo_draw_image(uint32_t rp, uint32_t img, int x, int y, int state, uint32_t dri);
+static void prop_render(iwin_t *iw, uint32_t rp, uint32_t g, int x, int y, int w, int h);
+static void bo_string_done(iwin_t *iw, uint32_t g);
+static uint32_t bo_do_n(uint32_t obj, int n, const uint32_t *w);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
 static uint32_t ibase;
@@ -652,17 +659,45 @@ static void gad_box(iwin_t *iw, uint32_t g, int *x, int *y, int *w, int *h)
 
 static uint32_t gad_rp(iwin_t *iw) { return iw->brp ? iw->brp : iw->rp; }
 
+/* the text and cursor of a string gadget (StringInfo: Buffer, BufferPos, DispPos) */
+static void string_render_text(iwin_t *iw, uint32_t rp, uint32_t g, int x, int y, int w, int h)
+{
+    uint32_t si = rd32(g + G_SPECIAL);
+    if (!si) return;
+    uint32_t buf = rd32(si);
+    int pos = (int16_t)rd16(si + 8), disp = (int16_t)rd16(si + 12), maxc = w / 8;
+    uint32_t n = 0;
+    while (buf && n < 512 && rd8(buf + n)) n++;
+    if (pos < disp) disp = pos;
+    if (pos - disp >= maxc) disp = pos - maxc + 1;
+    if (disp < 0) disp = 0;
+    wr16(si + 12, (uint32_t)disp);
+    int show = (int)n - disp;
+    if (show > maxc) show = maxc;
+    if (show > 0) gfx_rp_text(rp, x, y + (h - 8) / 2, H(buf + (uint32_t)disp), show, pen(iw->scr, P_TEXT), 0, JAM1);
+    if (iw->strgad == g) {                               /* cursor */
+        int cx = x + (pos - disp) * 8;
+        gfx_rp_fill(rp, cx, y + (h - 8) / 2, cx + 7, y + (h - 8) / 2 + 7, 0, COMPLEMENT);
+    }
+}
+
 static void render_gadget(iwin_t *iw, uint32_t g)
 {
     int x, y, w, h;
     uint32_t rp = gad_rp(iw), fl = rd16(g + G_FLAGS), type = rd16(g + G_TYPE);
     if (type & 0x8000) return;                           /* system gadgets: ours */
+    if ((type & 7) == 5) { bo_render(iw, g, 1); return; }   /* BOOPSI: GM_RENDER */
     gtgad_t *gtg = gt_find(g);
     if (gtg) {
         gt_render(iw, gtg);
         if (gt_kind(gtg) != 12 && gt_kind(gtg) != 3) return;   /* STRING/INTEGER: Intuition draws the text */
     }
     gad_box(iw, g, &x, &y, &w, &h);
+    if ((type & 7) == 3) {                               /* PROPGADGET */
+        prop_render(iw, rp, g, x, y, w, h);
+        if (rd32(g + G_TEXT)) print_itext(rp, rd32(g + G_TEXT), x, y);
+        return;
+    }
     int sel = (fl & 0x80) != 0, hl = fl & 3;
     uint32_t render = rd32(g + G_RENDER), selr = rd32(g + G_SELECT);
     if ((type & 7) == 4) {                               /* string gadget: clear the text area */
@@ -670,29 +705,13 @@ static void render_gadget(iwin_t *iw, uint32_t g)
     }
     if (fl & 0x4) {                                      /* GFLG_GADGIMAGE */
         uint32_t img = sel && hl == 2 && selr ? selr : render;
-        if (img) gfx_rp_image(rp, img, x, y);
+        if (img) bo_draw_image(rp, img, x, y, sel ? 1 : 0, iw->scr->drawinfo);
     } else {
         uint32_t brd = sel && hl == 2 && selr ? selr : render;
         if (brd) draw_border(rp, brd, x, y);
     }
     if (rd32(g + G_TEXT)) print_itext(rp, rd32(g + G_TEXT), x, y);
-    if ((type & 7) == 4 && rd32(g + G_SPECIAL)) {        /* StringInfo: Buffer, BufferPos, DispPos */
-        uint32_t si = rd32(g + G_SPECIAL), buf = rd32(si);
-        int pos = (int16_t)rd16(si + 8), disp = (int16_t)rd16(si + 12), maxc = w / 8;
-        uint32_t n = 0;
-        while (buf && n < 512 && rd8(buf + n)) n++;
-        if (pos < disp) disp = pos;
-        if (pos - disp >= maxc) disp = pos - maxc + 1;
-        if (disp < 0) disp = 0;
-        wr16(si + 12, (uint32_t)disp);
-        int show = (int)n - disp;
-        if (show > maxc) show = maxc;
-        if (show > 0) gfx_rp_text(rp, x, y + (h - 8) / 2, H(buf + (uint32_t)disp), show, pen(iw->scr, P_TEXT), 0, JAM1);
-        if (iw->strgad == g) {                           /* cursor */
-            int cx = x + (pos - disp) * 8;
-            gfx_rp_fill(rp, cx, y + (h - 8) / 2, cx + 7, y + (h - 8) / 2 + 7, 0, COMPLEMENT);
-        }
-    }
+    if ((type & 7) == 4) string_render_text(iw, rp, g, x, y, w, h);
     if (sel && hl == 0 && (type & 7) != 4) gfx_rp_fill(rp, x, y, x + w - 1, y + h - 1, 0, COMPLEMENT);   /* GADGHCOMP */
     if (sel && hl == 1) {                                                                                /* GADGHBOX */
         gfx_rp_line(rp, x - 1, y - 1, x + w, y - 1, 0, COMPLEMENT);
@@ -1118,11 +1137,11 @@ NATIVE(i_DoubleClick)
 
 NATIVE(i_PrintIText) { print_itext(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); gfx_after_draw(); return 0; }
 NATIVE(i_DrawBorder) { draw_border(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); gfx_after_draw(); return 0; }
-NATIVE(i_DrawImage) { gfx_rp_image(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); gfx_after_draw(); return 0; }
+NATIVE(i_DrawImage) { bo_draw_image(A(0), A(1), (int16_t)D(0), (int16_t)D(1), 0, 0); gfx_after_draw(); return 0; }
 
 NATIVE(i_DrawImageState)
 {
-    if ((int16_t)rd16(A(1) + 8) != -1) gfx_rp_image(A(0), A(1), (int16_t)D(0), (int16_t)D(1));   /* skip BOOPSI images */
+    bo_draw_image(A(0), A(1), (int16_t)D(0), (int16_t)D(1), (int)D(2), A(2));
     gfx_after_draw();
     return 0;
 }
@@ -1130,6 +1149,11 @@ NATIVE(i_DrawImageState)
 NATIVE(i_EraseImage)
 {
     uint32_t img = A(1);
+    if (img && (int16_t)rd16(img + 8) == -1) {
+        uint32_t w[3] = { 0x204, A(0), ((uint32_t)(uint16_t)D(0) << 16) | (uint16_t)D(1) };   /* IM_ERASE */
+        bo_do_n(img, 3, w);
+        return 0;
+    }
     int x = (int16_t)D(0) + (int16_t)rd16(img), y = (int16_t)D(1) + (int16_t)rd16(img + 2);
     gfx_rp_fill(A(0), x, y, x + (int16_t)rd16(img + 4) - 1, y + (int16_t)rd16(img + 6) - 1, 0, JAM2);
     return 0;
@@ -1217,6 +1241,8 @@ NATIVE(i_NewModifyProp)
 {
     uint32_t pi = rd32(A(0) + G_SPECIAL);
     if (pi) { wr16(pi, D(0)); wr16(pi + 2, D(1)); wr16(pi + 4, D(2)); wr16(pi + 6, D(3)); wr16(pi + 8, D(4)); }
+    iwin_t *iw = A(1) ? find_win(A(1)) : NULL;
+    if (iw) { render_gadget(iw, A(0)); gfx_after_draw(); }
     return 0;
 }
 
@@ -1796,6 +1822,7 @@ static const native_def_t gadtools_natives[] = {
 };
 
 #include "gadtools.inc"
+#include "boopsi.inc"
 
 static int gt_kind(gtgad_t *gt) { return gt->kind; }
 
@@ -1848,9 +1875,9 @@ static void string_key(iwin_t *iw, int ch, int raw)
     uint32_t buf = rd32(si);
     int maxc = (int16_t)rd16(si + 10), pos = (int16_t)rd16(si + 8), n = 0;
     while (buf && rd8(buf + (uint32_t)n) && n < 4096) n++;
-    if (ch == 13 || (ch == 9 && gt_find(g))) {         /* Return (or Tab in GadTools): done */
+    if (ch == 13 || (ch == 9 && (gt_find(g) || (rd16(g + G_FLAGS) & 0x200)))) {   /* Return (or Tab): done */
         gtgad_t *gtg = gt_find(g);
-        if (gtg && gt_kind(gtg) == 3) {                /* INTEGER_KIND: parse into LongInt */
+        if ((gtg && gt_kind(gtg) == 3) || (rd16(g + G_ACTIVATION) & 0x800)) {   /* INTEGER_KIND / LONGINT */
             char *t = host_str(buf);
             int32_t v = (int32_t)strtol(t, NULL, 10);
             free(t);
@@ -1858,12 +1885,13 @@ static void string_key(iwin_t *iw, int ch, int raw)
         }
         iw->strgad = 0;
         render_gadget(iw, g);
+        bo_string_done(iw, g);
         if (rd16(g + G_ACTIVATION) & 1) post(iw, IDCMP_GADGETUP, (uint32_t)ch, 0, g);
         if (ch == 9) {                                 /* activate the next string gadget */
             uint32_t first = rd32(iw->win + W_FIRSTGADGET), nx = rd32(g + G_NEXT);
             for (int pass = 0; pass < 2 && !iw->strgad; pass++)
                 for (uint32_t x = pass ? first : nx; x && (pass == 0 || x != g); x = rd32(x + G_NEXT))
-                    if ((rd16(x + G_TYPE) & 7) == 4 && !(rd16(x + G_FLAGS) & 0x100)) { iw->strgad = x; wr16(rd32(x + G_SPECIAL) + 8, 0); render_gadget(iw, x); break; }
+                    if (((rd16(x + G_TYPE) & 7) == 4 || bo_isa(x, BC_STRG)) && !(rd16(x + G_FLAGS) & 0x100)) { iw->strgad = x; wr16(rd32(x + G_SPECIAL) + 8, 0); render_gadget(iw, x); break; }
         }
         return;
     }
@@ -1909,6 +1937,12 @@ static void handle(const disp_event_t *ev)
     case DE_MOTION:
         set_mouse(iw, wx, wy);
         if (iw->pressed == 4 && gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 1, (uint32_t)ev->qual);
+        if (iw->pressed == 5 && !bo_input(iw, iw->pgad, wx, wy, 1, (uint32_t)ev->qual)) iw->pressed = 0;
+        if (iw->pressed == 6 && prop_track(iw, iw->pgad, wx, wy, 1, &iw->pgrab, &iw->pdrag)) {
+            render_gadget(iw, iw->pgad);
+            gfx_after_draw();
+            if (rd16(iw->pgad + G_ACTIVATION) & 8) post(iw, IDCMP_MOUSEMOVE, 0, (uint32_t)ev->qual, iw->pgad);
+        }
         if (iw->pressed == 2) {
             int gx, gy, gw, gh, in;
             gad_box(iw, iw->pgad, &gx, &gy, &gw, &gh);
@@ -1934,6 +1968,22 @@ static void handle(const disp_event_t *ev)
             if (gtg && gtg->kind != STRING_KIND && gtg->kind != INTEGER_KIND) {
                 iw->pressed = 4; iw->pgad = g;
                 gt_mouse(iw, gtg, wx, wy, 0, (uint32_t)ev->qual);
+                break;
+            }
+            if (g && (rd16(g + G_TYPE) & 7) == 5) {     /* BOOPSI gadget */
+                int r = bo_input(iw, g, wx, wy, 0, (uint32_t)ev->qual);
+                if (r == 1) { iw->pressed = 5; iw->pgad = g; }
+                if (r >= 0) break;
+                g = 0;
+            }
+            if (g && (rd16(g + G_TYPE) & 7) == 3) {     /* PROPGADGET */
+                uint32_t act = rd16(g + G_ACTIVATION);
+                prop_track(iw, g, wx, wy, 0, &iw->pgrab, &iw->pdrag);
+                render_gadget(iw, g);
+                gfx_after_draw();
+                if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, (uint32_t)ev->qual, g);
+                if (iw->pdrag) { iw->pressed = 6; iw->pgad = g; }
+                else if (act & 1) post(iw, IDCMP_GADGETUP, 0, (uint32_t)ev->qual, g);
                 break;
             }
             if (g) {
@@ -1967,6 +2017,14 @@ static void handle(const disp_event_t *ev)
             if (p == 1) { if (wx < 20 && wy < iw->bt) post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0); break; }
             if (p == 3) { if (iw->own) disp_raise(iw->cv->disp); break; }
             if (p == 4) { if (gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 2, (uint32_t)ev->qual); break; }
+            if (p == 5) { bo_input(iw, iw->pgad, wx, wy, 2, (uint32_t)ev->qual); break; }
+            if (p == 6) {
+                prop_track(iw, iw->pgad, wx, wy, 2, &iw->pgrab, &iw->pdrag);
+                render_gadget(iw, iw->pgad);
+                gfx_after_draw();
+                if (rd16(iw->pgad + G_ACTIVATION) & 1) post(iw, IDCMP_GADGETUP, 0, (uint32_t)ev->qual, iw->pgad);
+                break;
+            }
             if (p == 2) {
                 uint32_t g = iw->pgad, act = rd16(g + G_ACTIVATION);
                 if (!(act & 0x100)) wr16(g + G_FLAGS, rd16(g + G_FLAGS) & ~0x80u);
@@ -2154,6 +2212,7 @@ void intui_init(void)
     hle_register("gadtools.library", gadtools_natives);
     hle_register("gadtools.library", gadtools_gadget_natives);
     hle_register("asl.library", asl_natives);
+    hle_register("intuition.library", boopsi_natives);
 }
 
 void intui_lib_init(uint32_t base)
@@ -2162,4 +2221,5 @@ void intui_lib_init(uint32_t base)
     gfx_ensure_font();
     wb_init();
     if (!scratch_rp) { scratch_rp = mem_alloc(RP_SIZE, MEMF_PUBLIC); gfx_init_rastport(scratch_rp); }
+    bo_init();
 }
