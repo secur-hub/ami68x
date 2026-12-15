@@ -223,6 +223,8 @@ int32_t  dos_fh_read(uint32_t fh, uint32_t buf, int32_t n);     /* Read()/Write(
 const char *dos_lock_path(uint32_t bptr);              /* host path of a lock, or NULL */
 int32_t  dos_fh_write(uint32_t fh, uint32_t buf, int32_t n);
 int32_t  dos_fh_seek(uint32_t fh, int32_t off, int32_t mode);
+extern uint32_t g_dos_handler_port;
+void     dos_packet(uint32_t msg);                 /* PutMsg() to the handler port */
 int      dos_assign_get(int i, const char **name, const char **host);
 int      amiga_match(const char *pat, const char *s, int nocase);
 

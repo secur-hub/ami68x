@@ -404,6 +404,7 @@ NATIVE(ex_RemTask)
 
 static void put_msg(uint32_t port, uint32_t msg, int type)
 {
+    if (port && port == g_dos_handler_port && type == NT_MESSAGE) { dos_packet(msg); return; }   /* a DOS packet */
     wr8(msg + LN_TYPE, type);
     list_addtail(port + MP_MSGLIST, msg);
     if ((rd8(port + MP_FLAGS) & 3) == 0)   /* PA_SIGNAL */
