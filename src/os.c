@@ -91,14 +91,48 @@ void mem_alloc_init(void)
 
 static inline uint32_t round8(uint32_t n) { return (n + 7) & ~7u; }
 
+/* Small blocks (up to QMAX bytes) are kept on per-size free lists when
+ * freed and handed out again first: programs allocate and free lots of
+ * small, equal-sized blocks, and the span list stays short.  The lists are
+ * linked through the blocks themselves.  When a larger request finds no
+ * room they are given back to the spans (and coalesced). */
+#define QMAX 2048
+#define QCLASSES (QMAX / 8 + 1)
+static uint32_t qhead[2][QCLASSES];
+static uint32_t qbytes[2];
+
+static void q_drain(int hi)
+{
+    for (int k = 1; k < QCLASSES; k++)
+        while (qhead[hi][k]) {
+            uint32_t a = qhead[hi][k];
+            qhead[hi][k] = rd32(a);
+            heap_free(&heaps[hi], a, (uint32_t)k * 8);
+        }
+    qbytes[hi] = 0;
+}
+
+static uint32_t heap_take(int hi, uint32_t n, int rev)
+{
+    if (!rev && n <= QMAX && qhead[hi][n / 8]) {
+        uint32_t a = qhead[hi][n / 8];
+        qhead[hi][n / 8] = rd32(a);
+        qbytes[hi] -= n;
+        return a;
+    }
+    uint32_t a = heap_alloc(&heaps[hi], n, rev);
+    if (!a && qbytes[hi]) { q_drain(hi); a = heap_alloc(&heaps[hi], n, rev); }
+    return a;
+}
+
 uint32_t mem_alloc(uint32_t size, uint32_t flags)
 {
     if (size == 0) return 0;
     if (size > 0xFFFFFFF0u) return 0;
     uint32_t n = round8(size), a = 0;
     int rev = (flags & MEMF_REVERSE) != 0;
-    if (!(flags & MEMF_CHIP)) a = heap_alloc(&heaps[1], n, rev);
-    if (!a) a = heap_alloc(&heaps[0], n, rev);
+    if (!(flags & MEMF_CHIP)) a = heap_take(1, n, rev);
+    if (!a) a = heap_take(0, n, rev);
     if (a && (flags & MEMF_CLEAR)) memset(H(a), 0, n);
     return a;
 }
@@ -108,9 +142,16 @@ void mem_free(uint32_t addr, uint32_t size)
     if (!addr || !size) return;
     uint32_t n = round8(size);
     for (int i = 0; i < 2; i++) {
-        if (addr >= heaps[i].lo && addr + n <= heaps[i].hi) { heap_free(&heaps[i], addr, n); return; }
+        if (addr >= heaps[i].lo && addr + n <= heaps[i].hi) {
+            if (n <= QMAX && !(addr & 7)) {
+                wr32(addr, qhead[i][n / 8]);
+                qhead[i][n / 8] = addr;
+                qbytes[i] += n;
+            } else heap_free(&heaps[i], addr, n);
+            return;
+        }
     }
-    warn("FreeMem($%08x, %u): address outside RAM", addr, size);
+    warn("FreeMem($%08x, %u): not a heap address", addr, size);
 }
 
 uint32_t mem_avail(uint32_t flags)
@@ -120,6 +161,7 @@ uint32_t mem_avail(uint32_t flags)
         if (i == 1 && (flags & MEMF_CHIP)) continue;
         if (i == 0 && (flags & MEMF_FAST)) continue;
         if (flags & MEMF_TOTAL) { total += heaps[i].hi - heaps[i].lo; continue; }
+        total += qbytes[i];
         for (int j = 0; j < heaps[i].n; j++) {
             total += heaps[i].v[j].n;
             if (heaps[i].v[j].n > largest) largest = heaps[i].v[j].n;

@@ -121,7 +121,8 @@ int hle_dispatch(cpu_t *c, uint32_t id);  /* os.c: 0 = do RTS, 1 = pc set */
 enum {
     K_OTHER, K_MOVE, K_MOVEA, K_MOVEQ, K_LEA, K_PEA, K_ALU_DN, K_ALU_EA, K_ADDA, K_SUBA,
     K_CMPA, K_TST, K_CLR, K_NOT, K_NEG, K_EXT, K_SWAP, K_EXG, K_MULU_W, K_MULS_W, K_MULL,
-    K_SHIFT, K_BRA, K_BSR, K_BCC, K_DBCC, K_SCC, K_JMP, K_JSR, K_RTS, K_NOP, K_XREAD, K_SETCCR
+    K_SHIFT, K_BRA, K_BSR, K_BCC, K_DBCC, K_SCC, K_JMP, K_JSR, K_RTS, K_NOP, K_XREAD, K_SETCCR,
+    K_MOVEM_RM, K_MOVEM_MR
 };
 int insn_kind(const insn_t *in);
 enum { ALU_OR, ALU_AND, ALU_SUB, ALU_ADD, ALU_EOR, ALU_CMP };
