@@ -1,0 +1,219 @@
+/* ami68x: run AmigaOS 68k command-line programs on an x86-64 host.
+ *
+ * Like Rosetta, it translates the program's CPU code and runs the operating
+ * system natively: library calls go to C implementations of exec, dos,
+ * utility and the math libraries instead of an emulated Amiga. */
+#include "os.h"
+#include <signal.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+static int show_stats;
+
+__attribute__((noreturn)) void os_exit(int code)
+{
+    dos_flush_all();
+    fflush(stdout);
+    if (show_stats) {
+        translate_stats();
+        jit_stats();
+    }
+    exit(code < 0 ? 255 : code > 255 ? 255 : code);
+}
+
+static const char *hw_region(uint32_t a)
+{
+    if (a >= 0xDFF000 && a < 0xE00000) return "custom chip registers (Agnus/Denise/Paula)";
+    if (a >= 0xBFD000 && a < 0xBFF000) return "CIA chips";
+    if (a >= 0xF80000 && a < 0x1000000) return "Kickstart ROM";
+    if (a >= 0xC00000 && a < 0xDC0000) return "slow RAM / Ranger area";
+    if (a >= 0xDC0000 && a < 0xDD0000) return "real-time clock";
+    if (a >= 0xE80000 && a < 0xF00000) return "Zorro autoconfig area";
+    return NULL;
+}
+
+static void on_segv(int sig, siginfo_t *si, void *uc)
+{
+    (void)uc;
+    uintptr_t fa = (uintptr_t)si->si_addr, base = (uintptr_t)g_mem;
+    cpu_t *c = &g_cpu;
+    dos_flush_all();
+    fflush(stdout);
+    if (fa >= base && fa < base + ((uintptr_t)1 << 32) + 65536) {
+        uint32_t ga = (uint32_t)(fa - base);
+        const char *hw = hw_region(ga & 0xFFFFFF);
+        fprintf(stderr, "\n*** Guru Meditation: access to unmapped address $%08x", ga);
+        if (c->cur) fprintf(stderr, " by instruction at $%08x", c->cur->pc);
+        fprintf(stderr, "\n");
+        if (hw)
+            fprintf(stderr, "    $%06x is the Amiga's %s: this program talks to the hardware\n"
+                            "    directly, which needs a full machine emulator (UAE), not ami68x.\n",
+                    ga & 0xFFFFFF, hw);
+        cpu_dump(c);
+    } else {
+        fprintf(stderr, "\n*** ami68x internal error: signal %d at host address %p\n", sig, si->si_addr);
+        if (c->cur) cpu_dump(c);
+    }
+    _exit(20);
+}
+
+static void usage(void)
+{
+    fprintf(stderr,
+        "usage: ami68x [options] <amiga-program> [arguments...]\n"
+        "\n"
+        "Runs an AmigaOS 68k command-line program (hunk executable) natively:\n"
+        "68k code is translated to x86-64, AmigaOS calls are served by the host.\n"
+        "\n"
+        "options:\n"
+        "  -t            trace every library call\n"
+        "  -s            stop at the first unimplemented library function\n"
+        "  -v            print translation statistics at exit\n"
+        "  -i            interpret pre-decoded blocks only (no x86-64 JIT)\n"
+        "  -m <MB>       fast RAM size (default 64)\n"
+        "  -S <KB>       stack size (default 256)\n"
+        "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n");
+    exit(10);
+}
+
+static char *join_args(int argc, char **argv)
+{
+    size_t n = 2;
+    for (int i = 0; i < argc; i++) n += strlen(argv[i]) * 2 + 3;
+    char *s = malloc(n), *p = s;
+    for (int i = 0; i < argc; i++) {
+        if (i) *p++ = ' ';
+        int q = !*argv[i] || strpbrk(argv[i], " \t=;\"") != NULL;
+        if (q) *p++ = '"';
+        for (const char *a = argv[i]; *a; a++) {
+            if (q && (*a == '"' || *a == '*')) *p++ = '*';
+            *p++ = *a;
+        }
+        if (q) *p++ = '"';
+    }
+    *p++ = '\n';
+    *p = 0;
+    return s;
+}
+
+static void mkdirs(const char *p)
+{
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof tmp, "%s", p);
+    for (char *s = tmp + 1; *s; s++) {
+        if (*s == '/') { *s = 0; mkdir(tmp, 0755); *s = '/'; }
+    }
+    mkdir(tmp, 0755);
+}
+
+int main(int argc, char **argv)
+{
+    uint32_t fast_mb = 64, stack_kb = 256;
+    const char *extra_assigns[32];
+    int nextra = 0;
+    int i;
+    for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+        const char *o = argv[i];
+        if (!strcmp(o, "--")) { i++; break; }
+        if (!strcmp(o, "-t")) g_trace_calls = 1;
+        else if (!strcmp(o, "-s")) g_strict = 1;
+        else if (!strcmp(o, "-v")) { g_verbose = 1; show_stats = 1; }
+        else if (!strcmp(o, "-i")) g_use_jit = 0;
+        else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
+        else usage();
+    }
+    if (i >= argc) usage();
+    if (fast_mb < 1 || fast_mb > 1024) fast_mb = 64;
+    if (stack_kb < 4) stack_kb = 4;
+
+    const char *prog = argv[i];
+    char progpath[PATH_MAX], progdir[PATH_MAX];
+    if (!realpath(prog, progpath)) { fprintf(stderr, "ami68x: %s: not found\n", prog); return 20; }
+    snprintf(progdir, sizeof progdir, "%s", progpath);
+    *strrchr(progdir, '/') = 0;
+    if (!*progdir) snprintf(progdir, sizeof progdir, "/");
+
+    struct sigaction sa = { 0 };
+    sa.sa_sigaction = on_segv;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+
+    mem_init(fast_mb);
+    translate_init();
+    jit_init();
+    mem_alloc_init();
+
+    /* assigns */
+    char cwd[PATH_MAX], tmp[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, "/");
+    dos_add_assign("SYS", cwd);
+    const char *td = getenv("TMPDIR");
+    snprintf(tmp, sizeof tmp, "%s/ami68x-ram-%u", td && *td ? td : "/tmp", (unsigned)getuid());
+    mkdirs(tmp);
+    dos_add_assign("RAM", tmp);
+    snprintf(tmp + strlen(tmp), sizeof tmp - strlen(tmp), "/T");
+    mkdirs(tmp);
+    dos_add_assign("T", tmp);
+    const char *home = getenv("HOME");
+    snprintf(tmp, sizeof tmp, "%s/.ami68x/env", home ? home : "/tmp");
+    mkdirs(tmp);
+    dos_add_assign("ENV", tmp);
+    dos_add_assign("ENVARC", tmp);
+    dos_add_assign("HOST", "/");
+    dos_add_assign("PROGDIR", progdir);
+    for (int k = 0; k < nextra; k++) {
+        char *eq = strchr(extra_assigns[k], '=');
+        if (!eq) usage();
+        *eq = 0;
+        dos_add_assign(extra_assigns[k], eq + 1);
+    }
+
+    exec_init();
+    dos_init();
+    misc_init();
+    g_dosbase = os_open_library("dos.library", 0);
+
+    /* stubs: return-to-native and program exit */
+    uint32_t stubs = mem_alloc(8, MEMF_PUBLIC);
+    wr16_raw(stubs, LINEA_BASE | HLE_RET);
+    wr16_raw(stubs + 2, LINEA_BASE | HLE_EXIT);
+    g_ret_stub = stubs;
+
+    int err = 0;
+    uint32_t seglist = load_seg(progpath, &err);
+    if (!seglist) {
+        fprintf(stderr, "ami68x: %s: %s (error %d)\n", prog,
+                err == 121 ? "not an AmigaOS executable" : err == 103 ? "out of memory" : "cannot load", err);
+        return 20;
+    }
+
+    const char *pname = strrchr(prog, '/') ? strrchr(prog, '/') + 1 : prog;
+    char *args = join_args(argc - i - 1, argv + i + 1);
+    uint32_t stacksize = stack_kb * 1024;
+    dos_setup_process(pname, args, seglist, stacksize, progdir);
+
+    uint32_t stack = mem_alloc(stacksize, MEMF_PUBLIC);
+    if (!stack) fatal("cannot allocate %u KB of stack", stack_kb);
+    uint32_t top = stack + stacksize;
+    wr32(g_this_task + TC_SPLOWER, stack);
+    wr32(g_this_task + TC_SPUPPER, top);
+
+    cpu_t *c = &g_cpu;
+    cpu_reset(c);
+    c->a[7] = top - 8;
+    wr32(top - 8, stubs + 2);      /* return address: program exit */
+    wr32(top - 4, stacksize);      /* 4(sp) = stack size */
+    uint32_t argp = rd32(g_this_task + PR_ARGUMENTS);
+    c->d[0] = (uint32_t)strlen(args);
+    c->a[0] = argp;
+    c->a[6] = g_execbase;
+    c->pc = BADDR(seglist) + 4;
+
+    cpu_run(c);
+    os_exit((int)c->d[0]);
+}

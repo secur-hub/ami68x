@@ -1,0 +1,606 @@
+/* utility.library, the math libraries, timer.device, and library opening.
+ *
+ * The math libraries are where "translate the CPU, run the OS natively"
+ * pays off most: a 68000 program calling mathieeedoubtrans/IEEEDPSin runs
+ * the host's libm at full speed instead of an emulated software FPU. */
+#include "os.h"
+#include <math.h>
+#include <stdlib.h>
+#include <ctype.h>
+#include <time.h>
+#include <sys/time.h>
+
+/* ------------------------------------------------------------------ */
+/* utility.library                                                     */
+
+#define TAG_DONE   0
+#define TAG_IGNORE 1
+#define TAG_MORE   2
+#define TAG_SKIP   3
+#define TAG_USER   0x80000000u
+
+NATIVE(ut_SMult32)   { D(0) = (uint32_t)((int32_t)D(0) * (int32_t)D(1)); return 0; }
+NATIVE(ut_UMult32)   { D(0) = D(0) * D(1); return 0; }
+NATIVE(ut_SMult64)   { int64_t r = (int64_t)(int32_t)D(0) * (int32_t)D(1); D(0) = (uint32_t)((uint64_t)r >> 32); D(1) = (uint32_t)r; return 0; }
+NATIVE(ut_UMult64)   { uint64_t r = (uint64_t)D(0) * D(1); D(0) = (uint32_t)(r >> 32); D(1) = (uint32_t)r; return 0; }
+
+NATIVE(ut_SDivMod32)
+{
+    int32_t a = (int32_t)D(0), b = (int32_t)D(1);
+    if (b == 0) guru(c, "utility.library/SDivMod32: division by zero");
+    if (a == INT32_MIN && b == -1) { D(0) = (uint32_t)a; D(1) = 0; return 0; }
+    D(0) = (uint32_t)(a / b);
+    D(1) = (uint32_t)(a % b);
+    return 0;
+}
+
+NATIVE(ut_UDivMod32)
+{
+    if (D(1) == 0) guru(c, "utility.library/UDivMod32: division by zero");
+    uint32_t q = D(0) / D(1), r = D(0) % D(1);
+    D(0) = q; D(1) = r;
+    return 0;
+}
+
+static int l1_upper(int ch)
+{
+    ch &= 0xFF;
+    if (ch >= 'a' && ch <= 'z') return ch - 32;
+    if (ch >= 0xE0 && ch <= 0xFE && ch != 0xF7) return ch - 32;
+    return ch;
+}
+
+static int l1_lower(int ch)
+{
+    ch &= 0xFF;
+    if (ch >= 'A' && ch <= 'Z') return ch + 32;
+    if (ch >= 0xC0 && ch <= 0xDE && ch != 0xD7) return ch + 32;
+    return ch;
+}
+
+NATIVE(ut_ToUpper) { D(0) = (uint32_t)l1_upper((int)D(0)); return 0; }
+NATIVE(ut_ToLower) { D(0) = (uint32_t)l1_lower((int)D(0)); return 0; }
+
+static int32_t stricmp_n(uint32_t a, uint32_t b, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        int x = l1_upper((int)rd8(a + i)), y = l1_upper((int)rd8(b + i));
+        if (x != y) return x < y ? -1 : 1;
+        if (!x) break;
+    }
+    return 0;
+}
+
+NATIVE(ut_Stricmp)  { D(0) = (uint32_t)stricmp_n(A(0), A(1), 0xFFFFFFFFu); return 0; }
+NATIVE(ut_Strnicmp) { D(0) = (uint32_t)stricmp_n(A(0), A(1), D(0)); return 0; }
+
+/* Walk a tag list, following TAG_MORE / TAG_SKIP. */
+static uint32_t next_tag(uint32_t *pp)
+{
+    uint32_t p = *pp;
+    while (p) {
+        uint32_t tag = rd32(p);
+        switch (tag) {
+        case TAG_DONE:   *pp = 0; return 0;
+        case TAG_MORE:   p = rd32(p + 4); continue;
+        case TAG_IGNORE: p += 8; continue;
+        case TAG_SKIP:   p += 8 * (rd32(p + 4) + 1); continue;
+        default:         *pp = p + 8; return p;
+        }
+    }
+    *pp = 0;
+    return 0;
+}
+
+static uint32_t find_tag(uint32_t tag, uint32_t list)
+{
+    uint32_t t;
+    while ((t = next_tag(&list))) if (rd32(t) == tag) return t;
+    return 0;
+}
+
+NATIVE(ut_FindTagItem) { D(0) = find_tag(D(0), A(0)); return 0; }
+NATIVE(ut_GetTagData)  { uint32_t t = find_tag(D(0), A(0)); D(0) = t ? rd32(t + 4) : D(1); return 0; }
+
+NATIVE(ut_NextTagItem)
+{
+    uint32_t pp = A(0), p = rd32(pp);
+    uint32_t t = next_tag(&p);
+    wr32(pp, p);
+    D(0) = t;
+    return 0;
+}
+
+NATIVE(ut_TagInArray)
+{
+    for (uint32_t p = A(0); rd32(p) != TAG_DONE; p += 4)
+        if (rd32(p) == D(0)) { D(0) = DOSTRUE; return 0; }
+    D(0) = 0;
+    return 0;
+}
+
+NATIVE(ut_PackBoolTags)
+{
+    uint32_t flags = D(0), t, tl = A(0);
+    while ((t = next_tag(&tl))) {
+        uint32_t m = find_tag(rd32(t), A(1));
+        if (!m) continue;
+        if (rd32(t + 4)) flags |= rd32(m + 4); else flags &= ~rd32(m + 4);
+    }
+    D(0) = flags;
+    return 0;
+}
+
+NATIVE(ut_AllocateTagItems)
+{
+    uint32_t n = D(0);
+    uint32_t a = mem_alloc(n * 8 + 8, MEMF_PUBLIC | MEMF_CLEAR);
+    if (a) { wr32(a, n * 8 + 8); a += 8; }
+    D(0) = a;
+    return 0;
+}
+
+NATIVE(ut_FreeTagItems) { if (A(0)) mem_free(A(0) - 8, rd32(A(0) - 8)); return 0; }
+
+NATIVE(ut_CloneTagItems)
+{
+    uint32_t n = 0, p = A(0), t;
+    while ((t = next_tag(&p))) n++;
+    uint32_t a = mem_alloc(n * 8 + 16, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!a) { D(0) = 0; return 0; }
+    wr32(a, n * 8 + 16);
+    a += 8;
+    p = A(0);
+    for (uint32_t i = 0; (t = next_tag(&p)); i++) { wr32(a + 8 * i, rd32(t)); wr32(a + 8 * i + 4, rd32(t + 4)); }
+    D(0) = a;
+    return 0;
+}
+
+NATIVE(ut_CallHookPkt)
+{
+    uint32_t hook = A(0);
+    /* struct Hook: h_MinNode(8), h_Entry(8), h_SubEntry(12), h_Data(16) */
+    uint32_t entry = rd32(hook + 8);
+    cpu_call(c, entry);
+    return 0;
+}
+
+static const int mdays[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+static int leap(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+
+NATIVE(ut_Amiga2Date)
+{
+    uint32_t s = D(0), cd = A(0);
+    uint32_t days = s / 86400, rem = s % 86400;
+    wr16(cd + 0, rem % 60);
+    wr16(cd + 2, (rem / 60) % 60);
+    wr16(cd + 4, rem / 3600);
+    wr16(cd + 12, (days + 0) % 7);   /* 1978-01-01 was a Sunday */
+    int y = 1978;
+    while (days >= (uint32_t)(leap(y) ? 366 : 365)) { days -= leap(y) ? 366 : 365; y++; }
+    int m = 0;
+    while (m < 12) {
+        int dm = mdays[m] + (m == 1 && leap(y));
+        if (days < (uint32_t)dm) break;
+        days -= (uint32_t)dm;
+        m++;
+    }
+    wr16(cd + 6, days + 1);
+    wr16(cd + 8, m + 1);
+    wr16(cd + 10, y);
+    return 0;
+}
+
+NATIVE(ut_Date2Amiga)
+{
+    uint32_t cd = A(0);
+    int y = (int)rd16(cd + 10), m = (int)rd16(cd + 8), d = (int)rd16(cd + 6);
+    uint32_t days = 0;
+    for (int yy = 1978; yy < y; yy++) days += leap(yy) ? 366 : 365;
+    for (int mm = 1; mm < m && mm <= 12; mm++) days += (uint32_t)(mdays[mm - 1] + (mm == 2 && leap(y)));
+    days += (uint32_t)(d - 1);
+    D(0) = days * 86400 + rd16(cd + 4) * 3600u + rd16(cd + 2) * 60u + rd16(cd + 0);
+    return 0;
+}
+
+NATIVE(ut_CheckDate)
+{
+    uint32_t cd = A(0);
+    int y = (int)rd16(cd + 10), m = (int)rd16(cd + 8), d = (int)rd16(cd + 6);
+    if (m < 1 || m > 12 || d < 1 || d > mdays[m - 1] + (m == 2 && leap(y)) || rd16(cd + 4) > 23 ||
+        rd16(cd + 2) > 59 || rd16(cd) > 59) { D(0) = 0; return 0; }
+    return ut_Date2Amiga(c);
+}
+
+NATIVE(ut_GetUniqueID) { static uint32_t id = 1000; D(0) = ++id; return 0; }
+
+static const native_def_t utility_natives[] = {
+    { "SMult32", ut_SMult32 }, { "UMult32", ut_UMult32 }, { "SMult64", ut_SMult64 }, { "UMult64", ut_UMult64 },
+    { "SDivMod32", ut_SDivMod32 }, { "UDivMod32", ut_UDivMod32 },
+    { "ToUpper", ut_ToUpper }, { "ToLower", ut_ToLower }, { "Stricmp", ut_Stricmp }, { "Strnicmp", ut_Strnicmp },
+    { "FindTagItem", ut_FindTagItem }, { "GetTagData", ut_GetTagData }, { "NextTagItem", ut_NextTagItem },
+    { "TagInArray", ut_TagInArray }, { "PackBoolTags", ut_PackBoolTags },
+    { "AllocateTagItems", ut_AllocateTagItems }, { "FreeTagItems", ut_FreeTagItems }, { "CloneTagItems", ut_CloneTagItems },
+    { "CallHookPkt", ut_CallHookPkt }, { "Amiga2Date", ut_Amiga2Date }, { "Date2Amiga", ut_Date2Amiga },
+    { "CheckDate", ut_CheckDate }, { "GetUniqueID", ut_GetUniqueID },
+    { 0, 0 }
+};
+
+/* ------------------------------------------------------------------ */
+/* Math                                                                */
+
+static double dbl(uint32_t hi, uint32_t lo) { uint64_t v = ((uint64_t)hi << 32) | lo; double d; memcpy(&d, &v, 8); return d; }
+static void ret_dbl(cpu_t *c, double d)
+{
+    uint64_t v; memcpy(&v, &d, 8);
+    D(0) = (uint32_t)(v >> 32); D(1) = (uint32_t)v;
+    c->n = d < 0; c->z = d == 0; c->v = 0; c->c = 0;
+}
+static float flt(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
+static void ret_flt(cpu_t *c, float f)
+{
+    uint32_t v; memcpy(&v, &f, 4);
+    D(0) = v;
+    c->n = f < 0; c->z = f == 0; c->v = 0; c->c = 0;
+}
+static void ret_int(cpu_t *c, int32_t i) { D(0) = (uint32_t)i; c->n = i < 0; c->z = i == 0; c->v = 0; c->c = 0; }
+static void ret_cmp(cpu_t *c, double a, double b) { ret_int(c, a < b ? -1 : a > b ? 1 : 0); }
+
+static int32_t fix(double d)
+{
+    if (isnan(d)) return 0;
+    if (d >= 2147483647.0) return INT32_MAX;
+    if (d <= -2147483648.0) return INT32_MIN;
+    return (int32_t)d;   /* truncates toward zero, like the Amiga libraries */
+}
+
+#define DP0 dbl(D(0), D(1))
+#define DP2 dbl(D(2), D(3))
+
+NATIVE(dp_Fix)   { ret_int(c, fix(DP0)); return 0; }
+NATIVE(dp_Flt)   { ret_dbl(c, (double)(int32_t)D(0)); return 0; }
+NATIVE(dp_Cmp)   { ret_cmp(c, DP0, DP2); return 0; }
+NATIVE(dp_Tst)   { ret_cmp(c, DP0, 0.0); return 0; }
+NATIVE(dp_Abs)   { ret_dbl(c, fabs(DP0)); return 0; }
+NATIVE(dp_Neg)   { ret_dbl(c, -DP0); return 0; }
+NATIVE(dp_Add)   { ret_dbl(c, DP0 + DP2); return 0; }
+NATIVE(dp_Sub)   { ret_dbl(c, DP0 - DP2); return 0; }
+NATIVE(dp_Mul)   { ret_dbl(c, DP0 * DP2); return 0; }
+NATIVE(dp_Div)   { ret_dbl(c, DP0 / DP2); return 0; }
+NATIVE(dp_Floor) { ret_dbl(c, floor(DP0)); return 0; }
+NATIVE(dp_Ceil)  { ret_dbl(c, ceil(DP0)); return 0; }
+
+NATIVE(dp_Atan)  { ret_dbl(c, atan(DP0)); return 0; }
+NATIVE(dp_Sin)   { ret_dbl(c, sin(DP0)); return 0; }
+NATIVE(dp_Cos)   { ret_dbl(c, cos(DP0)); return 0; }
+NATIVE(dp_Tan)   { ret_dbl(c, tan(DP0)); return 0; }
+NATIVE(dp_Sinh)  { ret_dbl(c, sinh(DP0)); return 0; }
+NATIVE(dp_Cosh)  { ret_dbl(c, cosh(DP0)); return 0; }
+NATIVE(dp_Tanh)  { ret_dbl(c, tanh(DP0)); return 0; }
+NATIVE(dp_Exp)   { ret_dbl(c, exp(DP0)); return 0; }
+NATIVE(dp_Log)   { ret_dbl(c, log(DP0)); return 0; }
+NATIVE(dp_Log10) { ret_dbl(c, log10(DP0)); return 0; }
+NATIVE(dp_Sqrt)  { ret_dbl(c, sqrt(DP0)); return 0; }
+NATIVE(dp_Asin)  { ret_dbl(c, asin(DP0)); return 0; }
+NATIVE(dp_Acos)  { ret_dbl(c, acos(DP0)); return 0; }
+NATIVE(dp_Pow)   { ret_dbl(c, pow(DP0, DP2)); return 0; }   /* arg in d0/d1, exp in d2/d3 */
+NATIVE(dp_Tieee) { ret_flt(c, (float)DP0); return 0; }
+NATIVE(dp_Fieee) { ret_dbl(c, (double)flt(D(0))); return 0; }
+
+NATIVE(dp_Sincos)
+{
+    double x = DP0, cs = cos(x);
+    uint64_t v; memcpy(&v, &cs, 8);
+    wr32(A(0), (uint32_t)(v >> 32));
+    wr32(A(0) + 4, (uint32_t)v);
+    ret_dbl(c, sin(x));
+    return 0;
+}
+
+#define SP0 flt(D(0))
+#define SP1 flt(D(1))
+NATIVE(sp_Fix)   { ret_int(c, fix(SP0)); return 0; }
+NATIVE(sp_Flt)   { ret_flt(c, (float)(int32_t)D(0)); return 0; }
+NATIVE(sp_Cmp)   { ret_cmp(c, SP0, SP1); return 0; }
+NATIVE(sp_Tst)   { ret_cmp(c, SP0, 0.0); return 0; }
+NATIVE(sp_Abs)   { ret_flt(c, fabsf(SP0)); return 0; }
+NATIVE(sp_Neg)   { ret_flt(c, -SP0); return 0; }
+NATIVE(sp_Add)   { ret_flt(c, SP0 + SP1); return 0; }
+NATIVE(sp_Sub)   { ret_flt(c, SP0 - SP1); return 0; }
+NATIVE(sp_Mul)   { ret_flt(c, SP0 * SP1); return 0; }
+NATIVE(sp_Div)   { ret_flt(c, SP0 / SP1); return 0; }
+NATIVE(sp_Floor) { ret_flt(c, floorf(SP0)); return 0; }
+NATIVE(sp_Ceil)  { ret_flt(c, ceilf(SP0)); return 0; }
+NATIVE(sp_Atan)  { ret_flt(c, atanf(SP0)); return 0; }
+NATIVE(sp_Sin)   { ret_flt(c, sinf(SP0)); return 0; }
+NATIVE(sp_Cos)   { ret_flt(c, cosf(SP0)); return 0; }
+NATIVE(sp_Tan)   { ret_flt(c, tanf(SP0)); return 0; }
+NATIVE(sp_Sinh)  { ret_flt(c, sinhf(SP0)); return 0; }
+NATIVE(sp_Cosh)  { ret_flt(c, coshf(SP0)); return 0; }
+NATIVE(sp_Tanh)  { ret_flt(c, tanhf(SP0)); return 0; }
+NATIVE(sp_Exp)   { ret_flt(c, expf(SP0)); return 0; }
+NATIVE(sp_Log)   { ret_flt(c, logf(SP0)); return 0; }
+NATIVE(sp_Log10) { ret_flt(c, log10f(SP0)); return 0; }
+NATIVE(sp_Sqrt)  { ret_flt(c, sqrtf(SP0)); return 0; }
+NATIVE(sp_Asin)  { ret_flt(c, asinf(SP0)); return 0; }
+NATIVE(sp_Acos)  { ret_flt(c, acosf(SP0)); return 0; }
+NATIVE(sp_Pow)   { ret_flt(c, powf(SP0, SP1)); return 0; }   /* arg d0, exp d1 */
+NATIVE(sp_Tieee) { ret_flt(c, SP0); return 0; }
+NATIVE(sp_Fieee) { ret_flt(c, SP0); return 0; }
+NATIVE(sp_Sincos){ float x = SP0, cs = cosf(x); uint32_t v; memcpy(&v, &cs, 4); wr32(A(0), v); ret_flt(c, sinf(x)); return 0; }
+
+/* Motorola Fast Floating Point: mmmmmmmm mmmmmmmm mmmmmmmm sEEEEEEE,
+ * value = mantissa/2^24 * 2^(E-64) */
+static double ffp_to_d(uint32_t f)
+{
+    if (!(f & 0xFFFFFF00u)) return 0.0;
+    double m = (double)(f >> 8) / 16777216.0;
+    double v = ldexp(m, (int)(f & 0x7F) - 64);
+    return (f & 0x80) ? -v : v;
+}
+
+static uint32_t d_to_ffp(double d)
+{
+    if (d == 0 || isnan(d)) return 0;
+    uint32_t sign = d < 0 ? 0x80 : 0;
+    if (isinf(d)) return 0xFFFFFF7Fu | sign;
+    int e;
+    double m = frexp(fabs(d), &e);
+    uint32_t mant = (uint32_t)llround(m * 16777216.0);
+    if (mant >= 0x1000000) { mant >>= 1; e++; }
+    int ex = e + 64;
+    if (ex > 127) return 0xFFFFFF7Fu | sign;
+    if (ex < 0) return 0;
+    return (mant << 8) | sign | (uint32_t)ex;
+}
+
+static void ret_ffp(cpu_t *c, double d) { uint32_t f = d_to_ffp(d); D(0) = f; c->n = (f & 0x80) != 0; c->z = f == 0; c->v = 0; c->c = 0; }
+
+NATIVE(ffp_Fix)   { ret_int(c, fix(ffp_to_d(D(0)))); return 0; }
+NATIVE(ffp_Flt)   { ret_ffp(c, (double)(int32_t)D(0)); return 0; }
+NATIVE(ffp_Cmp)   { ret_cmp(c, ffp_to_d(D(1)), ffp_to_d(D(0))); return 0; }
+NATIVE(ffp_Tst)   { ret_cmp(c, ffp_to_d(D(1)), 0.0); return 0; }
+NATIVE(ffp_Abs)   { ret_ffp(c, fabs(ffp_to_d(D(0)))); return 0; }
+NATIVE(ffp_Neg)   { ret_ffp(c, -ffp_to_d(D(0))); return 0; }
+NATIVE(ffp_Add)   { ret_ffp(c, ffp_to_d(D(0)) + ffp_to_d(D(1))); return 0; }
+NATIVE(ffp_Sub)   { ret_ffp(c, ffp_to_d(D(0)) - ffp_to_d(D(1))); return 0; }
+NATIVE(ffp_Mul)   { ret_ffp(c, ffp_to_d(D(0)) * ffp_to_d(D(1))); return 0; }
+NATIVE(ffp_Div)   { ret_ffp(c, ffp_to_d(D(0)) / ffp_to_d(D(1))); return 0; }
+NATIVE(ffp_Floor) { ret_ffp(c, floor(ffp_to_d(D(0)))); return 0; }
+NATIVE(ffp_Ceil)  { ret_ffp(c, ceil(ffp_to_d(D(0)))); return 0; }
+#define FFP1(nm, f) NATIVE(nm) { ret_ffp(c, f(ffp_to_d(D(0)))); return 0; }
+FFP1(ffp_Atan, atan) FFP1(ffp_Sin, sin) FFP1(ffp_Cos, cos) FFP1(ffp_Tan, tan) FFP1(ffp_Sinh, sinh)
+FFP1(ffp_Cosh, cosh) FFP1(ffp_Tanh, tanh) FFP1(ffp_Exp, exp) FFP1(ffp_Log, log) FFP1(ffp_Sqrt, sqrt)
+FFP1(ffp_Asin, asin) FFP1(ffp_Acos, acos) FFP1(ffp_Log10, log10)
+NATIVE(ffp_Pow)    { ret_ffp(c, pow(ffp_to_d(D(0)), ffp_to_d(D(1)))); return 0; }
+NATIVE(ffp_Sincos) { double x = ffp_to_d(D(0)); wr32(D(1), d_to_ffp(cos(x))); ret_ffp(c, sin(x)); return 0; }
+NATIVE(ffp_Tieee)  { float f = (float)ffp_to_d(D(0)); uint32_t v; memcpy(&v, &f, 4); D(0) = v; return 0; }
+NATIVE(ffp_Fieee)  { ret_ffp(c, (double)flt(D(0))); return 0; }
+
+static const native_def_t dpbas_natives[] = {
+    { "IEEEDPFix", dp_Fix }, { "IEEEDPFlt", dp_Flt }, { "IEEEDPCmp", dp_Cmp }, { "IEEEDPTst", dp_Tst },
+    { "IEEEDPAbs", dp_Abs }, { "IEEEDPNeg", dp_Neg }, { "IEEEDPAdd", dp_Add }, { "IEEEDPSub", dp_Sub },
+    { "IEEEDPMul", dp_Mul }, { "IEEEDPDiv", dp_Div }, { "IEEEDPFloor", dp_Floor }, { "IEEEDPCeil", dp_Ceil },
+    { 0, 0 }
+};
+static const native_def_t dptrans_natives[] = {
+    { "IEEEDPAtan", dp_Atan }, { "IEEEDPSin", dp_Sin }, { "IEEEDPCos", dp_Cos }, { "IEEEDPTan", dp_Tan },
+    { "IEEEDPSincos", dp_Sincos }, { "IEEEDPSinh", dp_Sinh }, { "IEEEDPCosh", dp_Cosh }, { "IEEEDPTanh", dp_Tanh },
+    { "IEEEDPExp", dp_Exp }, { "IEEEDPLog", dp_Log }, { "IEEEDPPow", dp_Pow }, { "IEEEDPSqrt", dp_Sqrt },
+    { "IEEEDPTieee", dp_Tieee }, { "IEEEDPFieee", dp_Fieee }, { "IEEEDPAsin", dp_Asin }, { "IEEEDPAcos", dp_Acos },
+    { "IEEEDPLog10", dp_Log10 },
+    { 0, 0 }
+};
+static const native_def_t spbas_natives[] = {
+    { "IEEESPFix", sp_Fix }, { "IEEESPFlt", sp_Flt }, { "IEEESPCmp", sp_Cmp }, { "IEEESPTst", sp_Tst },
+    { "IEEESPAbs", sp_Abs }, { "IEEESPNeg", sp_Neg }, { "IEEESPAdd", sp_Add }, { "IEEESPSub", sp_Sub },
+    { "IEEESPMul", sp_Mul }, { "IEEESPDiv", sp_Div }, { "IEEESPFloor", sp_Floor }, { "IEEESPCeil", sp_Ceil },
+    { 0, 0 }
+};
+static const native_def_t sptrans_natives[] = {
+    { "IEEESPAtan", sp_Atan }, { "IEEESPSin", sp_Sin }, { "IEEESPCos", sp_Cos }, { "IEEESPTan", sp_Tan },
+    { "IEEESPSincos", sp_Sincos }, { "IEEESPSinh", sp_Sinh }, { "IEEESPCosh", sp_Cosh }, { "IEEESPTanh", sp_Tanh },
+    { "IEEESPExp", sp_Exp }, { "IEEESPLog", sp_Log }, { "IEEESPPow", sp_Pow }, { "IEEESPSqrt", sp_Sqrt },
+    { "IEEESPTieee", sp_Tieee }, { "IEEESPFieee", sp_Fieee }, { "IEEESPAsin", sp_Asin }, { "IEEESPAcos", sp_Acos },
+    { "IEEESPLog10", sp_Log10 },
+    { 0, 0 }
+};
+static const native_def_t ffp_natives[] = {
+    { "SPFix", ffp_Fix }, { "SPFlt", ffp_Flt }, { "SPCmp", ffp_Cmp }, { "SPTst", ffp_Tst },
+    { "SPAbs", ffp_Abs }, { "SPNeg", ffp_Neg }, { "SPAdd", ffp_Add }, { "SPSub", ffp_Sub },
+    { "SPMul", ffp_Mul }, { "SPDiv", ffp_Div }, { "SPFloor", ffp_Floor }, { "SPCeil", ffp_Ceil },
+    { 0, 0 }
+};
+static const native_def_t ffptrans_natives[] = {
+    { "SPAtan", ffp_Atan }, { "SPSin", ffp_Sin }, { "SPCos", ffp_Cos }, { "SPTan", ffp_Tan },
+    { "SPSincos", ffp_Sincos }, { "SPSinh", ffp_Sinh }, { "SPCosh", ffp_Cosh }, { "SPTanh", ffp_Tanh },
+    { "SPExp", ffp_Exp }, { "SPLog", ffp_Log }, { "SPPow", ffp_Pow }, { "SPSqrt", ffp_Sqrt },
+    { "SPTieee", ffp_Tieee }, { "SPFieee", ffp_Fieee }, { "SPAsin", ffp_Asin }, { "SPAcos", ffp_Acos },
+    { "SPLog10", ffp_Log10 },
+    { 0, 0 }
+};
+
+/* ------------------------------------------------------------------ */
+/* locale.library: just enough for programs to fall back to built-in
+ * English strings. */
+
+NATIVE(lo_GetCatalogStr) { D(0) = A(1); return 0; }
+NATIVE(lo_Zero)          { D(0) = 0; return 0; }
+NATIVE(lo_Nop)           { return 0; }
+static const native_def_t locale_natives[] = {
+    { "GetCatalogStr", lo_GetCatalogStr }, { "OpenCatalogA", lo_Zero }, { "CloseCatalog", lo_Nop },
+    { "OpenLocale", lo_Zero }, { "CloseLocale", lo_Nop },
+    { "ConvToUpper", ut_ToUpper }, { "ConvToLower", ut_ToLower },
+    { 0, 0 }
+};
+
+/* ------------------------------------------------------------------ */
+/* timer.device                                                        */
+
+static uint32_t timer_base;
+
+static void get_systime(uint32_t tv)
+{
+    struct timeval t;
+    gettimeofday(&t, NULL);
+    struct tm tm;
+    localtime_r(&t.tv_sec, &tm);
+    wr32(tv, (uint32_t)(t.tv_sec + tm.tm_gmtoff - 252460800L));
+    wr32(tv + 4, (uint32_t)t.tv_usec);
+}
+
+NATIVE(tm_GetSysTime) { get_systime(A(0)); return 0; }
+
+NATIVE(tm_AddTime)
+{
+    uint64_t us = (uint64_t)rd32(A(0) + 4) + rd32(A(1) + 4);
+    wr32(A(0), rd32(A(0)) + rd32(A(1)) + (uint32_t)(us / 1000000));
+    wr32(A(0) + 4, (uint32_t)(us % 1000000));
+    return 0;
+}
+
+NATIVE(tm_SubTime)
+{
+    int64_t a = (int64_t)rd32(A(0)) * 1000000 + rd32(A(0) + 4);
+    int64_t b = (int64_t)rd32(A(1)) * 1000000 + rd32(A(1) + 4);
+    int64_t r = a - b;
+    wr32(A(0), (uint32_t)(r / 1000000));
+    wr32(A(0) + 4, (uint32_t)(r % 1000000));
+    return 0;
+}
+
+NATIVE(tm_CmpTime)
+{
+    int64_t a = (int64_t)rd32(A(0)) * 1000000 + rd32(A(0) + 4);
+    int64_t b = (int64_t)rd32(A(1)) * 1000000 + rd32(A(1) + 4);
+    D(0) = a == b ? 0 : a < b ? 1 : (uint32_t)-1;   /* +1 if dest < src */
+    return 0;
+}
+
+NATIVE(tm_ReadEClock)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t ticks = (uint64_t)ts.tv_sec * 709379 + (uint64_t)ts.tv_nsec * 709379 / 1000000000;
+    wr32(A(0), (uint32_t)(ticks >> 32));
+    wr32(A(0) + 4, (uint32_t)ticks);
+    D(0) = 709379;
+    return 0;
+}
+
+static const native_def_t timer_natives[] = {
+    { "AddTime", tm_AddTime }, { "SubTime", tm_SubTime }, { "CmpTime", tm_CmpTime },
+    { "ReadEClock", tm_ReadEClock }, { "GetSysTime", tm_GetSysTime },
+    { 0, 0 }
+};
+
+uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
+{
+    (void)flags;
+    if (!strcasecmp(name, "timer.device")) {
+        if (!timer_base) timer_base = make_library("timer.device", 34, 40, 0);
+        wr32(io + IO_DEVICE, timer_base);
+        wr32(io + IO_UNIT, unit);
+        wr8(io + IO_ERROR, 0);
+        return 0;
+    }
+    if (g_verbose) warn("OpenDevice(\"%s\", %u): device not available", name, unit);
+    wr8(io + IO_ERROR, 0xFF);   /* IOERR_OPENFAIL */
+    return (uint32_t)-1;
+}
+
+void dev_beginio(cpu_t *c, uint32_t io)
+{
+    (void)c;
+    uint32_t dev = rd32(io + IO_DEVICE);
+    uint32_t cmd = rd16(io + IO_COMMAND);
+    wr8(io + IO_ERROR, 0);
+    if (dev && dev == timer_base) {
+        uint32_t tv = io + 32;   /* struct timerequest: tr_time */
+        switch (cmd) {
+        case 9: {   /* TR_ADDREQUEST */
+            uint32_t unit = rd32(io + IO_UNIT);
+            uint64_t us = (uint64_t)rd32(tv) * 1000000 + rd32(tv + 4);
+            if (unit == 3 || unit == 4) {   /* UNIT_WAITUNTIL / WAITECLOCK: absolute */
+                struct timeval now;
+                gettimeofday(&now, NULL);
+                struct tm tm;
+                localtime_r(&now.tv_sec, &tm);
+                uint64_t cur = (uint64_t)(now.tv_sec + tm.tm_gmtoff - 252460800L) * 1000000 + (uint64_t)now.tv_usec;
+                us = us > cur ? us - cur : 0;
+            }
+            dos_flush_all();
+            while (us) {
+                os_check_break();
+                uint64_t step = us > 50000 ? 50000 : us;
+                struct timespec ts = { (time_t)(step / 1000000), (long)(step % 1000000) * 1000 };
+                nanosleep(&ts, NULL);
+                us -= step;
+                if (rd32(g_this_task + TC_SIGRECVD) & SIGBREAKF_CTRL_C) break;
+            }
+            return;
+        }
+        case 10: get_systime(tv); return;   /* TR_GETSYSTIME */
+        case 11: return;                     /* TR_SETSYSTIME */
+        }
+    }
+    wr8(io + IO_ERROR, 0xFD);   /* IOERR_NOCMD */
+}
+
+/* ------------------------------------------------------------------ */
+/* Library opening                                                     */
+
+typedef struct { const char *name; uint32_t possize; int version; } libspec_t;
+
+/* Libraries a CLI program may open.  intuition and graphics are provided
+ * as stubs (every call returns 0, e.g. OpenWindow fails cleanly) because
+ * many command-line tools open them just in case. */
+static const libspec_t known[] = {
+    { "dos.library", 70, 40 },
+    { "utility.library", 34, 40 },
+    { "mathieeedoubbas.library", 34, 40 },
+    { "mathieeedoubtrans.library", 34, 40 },
+    { "mathieeesingbas.library", 34, 40 },
+    { "mathieeesingtrans.library", 34, 40 },
+    { "mathffp.library", 34, 40 },
+    { "mathtrans.library", 34, 40 },
+    { "intuition.library", 1024, 40 },
+    { "graphics.library", 1024, 40 },
+    { 0, 0, 0 }
+};
+
+uint32_t os_open_library(const char *name, uint32_t version)
+{
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    if (strchr(base, ':')) base = strchr(base, ':') + 1;
+    uint32_t b = lib_base(base);
+    if (!b) {
+        for (int i = 0; known[i].name; i++) {
+            if (strcasecmp(known[i].name, base)) continue;
+            b = make_library(known[i].name, known[i].possize, known[i].version, 0);
+            if (!strcmp(known[i].name, "dos.library")) g_dosbase = b;
+            break;
+        }
+    }
+    if (!b) {
+        if (g_verbose || g_trace_calls) warn("OpenLibrary(\"%s\", %u): not available", name, version);
+        return 0;
+    }
+    if (rd16(b + LIB_VERSION) < version) return 0;
+    wr16(b + LIB_OPENCNT, rd16(b + LIB_OPENCNT) + 1);
+    return b;
+}
+
+void misc_init(void)
+{
+    hle_register("utility.library", utility_natives);
+    hle_register("mathieeedoubbas.library", dpbas_natives);
+    hle_register("mathieeedoubtrans.library", dptrans_natives);
+    hle_register("mathieeesingbas.library", spbas_natives);
+    hle_register("mathieeesingtrans.library", sptrans_natives);
+    hle_register("mathffp.library", ffp_natives);
+    hle_register("mathtrans.library", ffptrans_natives);
+    hle_register("locale.library", locale_natives);
+    hle_register("timer.device", timer_natives);
+}

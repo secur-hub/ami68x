@@ -1,0 +1,164 @@
+/* High-level emulation of AmigaOS: libraries implemented natively in C. */
+#ifndef AMI_OS_H
+#define AMI_OS_H
+
+#include "cpu.h"
+#include "util.h"
+#include <stdint.h>
+
+/* A native implementation of a library function.  It reads its arguments
+ * from the 68k registers and leaves the result in D0 (D1).  Return 0 to
+ * return to the caller (RTS), 1 if the function set c->pc itself. */
+typedef int (*native_fn)(cpu_t *c);
+
+typedef struct { const char *name; native_fn fn; } native_def_t;
+
+#define D(n) (c->d[n])
+#define A(n) (c->a[n])
+#define NATIVE(name) static int name(cpu_t *c)
+
+/* --- Amiga constants --- */
+#define NT_TASK      1
+#define NT_DEVICE    3
+#define NT_MSGPORT   4
+#define NT_MESSAGE   5
+#define NT_FREEMSG   6
+#define NT_REPLYMSG  7
+#define NT_LIBRARY   9
+#define NT_PROCESS   13
+#define NT_SEMAPHORE 15
+
+#define MEMF_PUBLIC  (1u << 0)
+#define MEMF_CHIP    (1u << 1)
+#define MEMF_FAST    (1u << 2)
+#define MEMF_CLEAR   (1u << 16)
+#define MEMF_LARGEST (1u << 17)
+#define MEMF_REVERSE (1u << 18)
+#define MEMF_TOTAL   (1u << 19)
+
+#define SIGBREAKF_CTRL_C (1u << 12)
+#define SIGBREAKF_CTRL_D (1u << 13)
+#define SIGBREAKF_CTRL_E (1u << 14)
+#define SIGBREAKF_CTRL_F (1u << 15)
+
+#define DOSTRUE  0xFFFFFFFFu
+#define DOSFALSE 0u
+
+/* struct offsets (verified against the NDK / amitools) */
+#define LN_SUCC 0
+#define LN_PRED 4
+#define LN_TYPE 8
+#define LN_PRI  9
+#define LN_NAME 10
+#define LH_HEAD 0
+#define LH_TAIL 4
+#define LH_TAILPRED 8
+#define LIB_FLAGS 14
+#define LIB_NEGSIZE 16
+#define LIB_POSSIZE 18
+#define LIB_VERSION 20
+#define LIB_REVISION 22
+#define LIB_IDSTRING 24
+#define LIB_OPENCNT 32
+#define MP_FLAGS 14
+#define MP_SIGBIT 15
+#define MP_SIGTASK 16
+#define MP_MSGLIST 20
+#define MN_REPLYPORT 14
+#define MN_LENGTH 18
+#define IO_DEVICE 20
+#define IO_UNIT 24
+#define IO_COMMAND 28
+#define IO_FLAGS 30
+#define IO_ERROR 31
+#define IO_ACTUAL 32
+#define IO_LENGTH 36
+#define IO_DATA 40
+#define TC_SIGALLOC 18
+#define TC_SIGWAIT 22
+#define TC_SIGRECVD 26
+#define TC_SPLOWER 58
+#define TC_SPUPPER 62
+#define PR_MSGPORT 92
+#define PR_SEGLIST 128
+#define PR_STACKSIZE 132
+#define PR_RESULT2 148
+#define PR_CURRENTDIR 152
+#define PR_CIS 156
+#define PR_COS 160
+#define PR_CONSOLETASK 164
+#define PR_CLI 172
+#define PR_RETURNADDR 176
+#define PR_WINDOWPTR 184
+#define PR_HOMEDIR 188
+#define PR_ARGUMENTS 204
+#define PR_CES 224
+#define CLI_COMMANDNAME 16
+#define CLI_DEFAULTSTACK 52
+#define CLI_STANDARDINPUT 28
+#define CLI_CURRENTINPUT 32
+#define CLI_INTERACTIVE 40
+#define CLI_CURRENTOUTPUT 48
+#define CLI_STANDARDOUTPUT 56
+#define CLI_PROMPT 24
+#define CLI_SETNAME 4
+#define CLI_MODULE 60
+#define CLI_COMMANDDIR 8
+
+/* --- guest memory helpers (os.c) --- */
+uint32_t mem_alloc(uint32_t size, uint32_t flags);
+void     mem_free(uint32_t addr, uint32_t size);
+uint32_t mem_avail(uint32_t flags);
+void     mem_alloc_init(void);
+
+uint32_t guest_strdup(const char *s);                 /* AllocVec'd copy */
+char    *host_str(uint32_t a);                        /* malloc'd copy of a C string */
+char    *host_bstr(uint32_t bptr);                    /* malloc'd copy of a BSTR */
+void     guest_strncpy(uint32_t dst, const char *s, uint32_t max);
+uint32_t guest_bstr(const char *s);                   /* new BSTR, returns BPTR */
+static inline uint32_t BADDR(uint32_t bptr) { return bptr << 2; }
+static inline uint32_t MKBADDR(uint32_t a) { return a >> 2; }
+
+/* exec lists */
+void list_init(uint32_t l);
+void list_addtail(uint32_t l, uint32_t n);
+void list_addhead(uint32_t l, uint32_t n);
+void list_remove(uint32_t n);
+uint32_t list_remhead(uint32_t l);
+
+/* libraries */
+uint32_t make_library(const char *name, uint32_t possize, int version, int revision);
+uint32_t lib_base(const char *name);                  /* already created? */
+const char *hle_name(uint32_t id);
+void     hle_register(const char *lib, const native_def_t *defs);
+uint32_t hle_stub_for(const char *lib, const char *fn);   /* address of a native stub */
+
+/* exec state */
+extern uint32_t g_execbase, g_dosbase, g_this_task;
+uint32_t exec_this_task(void);
+void     exec_signal(uint32_t task, uint32_t sigs);
+uint32_t exec_wait(cpu_t *c, uint32_t mask);
+void     os_check_break(void);
+extern volatile int g_sigint;
+
+/* modules */
+void exec_init(void);
+void dos_init(void);
+void misc_init(void);
+uint32_t os_open_library(const char *name, uint32_t version);
+
+/* dos / process */
+void     dos_setup_process(const char *progname, const char *args, uint32_t seglist,
+                           uint32_t stacksize, const char *progdir);
+void     dos_add_assign(const char *name, const char *hostpath);
+void     dos_flush_all(void);
+__attribute__((noreturn)) void os_exit(int code);
+uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist BPTR */
+void     unload_seg(uint32_t seglist);
+uint32_t dos_ioerr_set(uint32_t err);
+
+/* formatting (RawDoFmt semantics: default WORD arguments) */
+typedef void (*putch_fn)(void *ctx, int ch);
+uint32_t raw_do_fmt(uint32_t fmt, uint32_t data, putch_fn put, void *ctx);
+
+#endif

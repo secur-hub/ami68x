@@ -1,0 +1,15 @@
+#ifndef AMI_UTIL_H
+#define AMI_UTIL_H
+
+#include <stdio.h>
+#include <stdint.h>
+
+__attribute__((noreturn, format(printf, 1, 2))) void fatal(const char *fmt, ...);
+__attribute__((format(printf, 1, 2))) void warn(const char *fmt, ...);
+__attribute__((format(printf, 1, 2))) void tracef(const char *fmt, ...);
+
+extern int g_trace_calls;   /* -t: print every library call */
+extern int g_verbose;       /* -v: diagnostics */
+extern int g_strict;        /* -s: stop at unimplemented library functions */
+
+#endif
