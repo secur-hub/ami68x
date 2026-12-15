@@ -475,7 +475,7 @@ static int can_inline(const insn_t *in, int kind, int need)
     case K_MOVEM_MR:
         return ea_inline(&in->src);
     case K_MULL:
-        return !(in->ext & 0x400) && ea_inline(&in->src);
+        return ea_inline(&in->src);
     case K_SHIFT:
         if (in->cc == 2) return 0;                          /* ROXL/ROXR */
         if (in->src.mode == EA_DREG && nslows >= MAX_SLOW - 1) return 0;
@@ -686,6 +686,19 @@ static int emit(const insn_t *in, int kind, int need)
 
     case K_MULL: {
         int dl = (in->ext >> 12) & 7;
+        if (in->ext & 0x400) {                  /* 32 x 32 -> 64: Dh:Dl (Dh written first) */
+            int dh = in->ext & 7;
+            get(&in->src, 4, RDX, 0);
+            ld(4, 0, RAX, MT_RBX, O_D(dl));
+            e8(0xF7); e8((in->ext & 0x800) ? 0xEA : 0xE2);           /* imul edx / mul edx */
+            st(4, MT_RBX, O_D(dh), RDX);
+            st(4, MT_RBX, O_D(dl), RAX);
+            if (need & F_N) { test_rr(4, RDX); setcc(X_S, O_N); }
+            if (need & F_Z) { mov_r_r(RCX, RAX); alu_r_r(XA_OR, 4, RCX, RDX); setcc(X_E, O_Z); }
+            if (need & F_V) set_byte(O_V, 0);
+            if (need & F_C) set_byte(O_C, 0);
+            return 0;
+        }
         get(&in->src, 4, RDX, 0);
         ld(4, 0, RAX, MT_RBX, O_D(dl));
         if (in->ext & 0x800) op_r(4, "\x0F\xAF", 2, RAX, RDX);     /* imul eax,edx */
@@ -991,7 +1004,7 @@ void *jit_compile(block_t *b)
             static const int hosts[4] = { R10, R11, R14, R15 };
             for (int h = 0; h < 4; h++) {
                 int best = -1;
-                int min_uses = is_loop ? 2 : 3;     /* outside a loop: load + write back must pay off */
+                int min_uses = is_loop ? 1 : 3;     /* outside a loop: load + write back must pay off */
                 for (int r = 0; r < 16; r++) if (cnt[r] >= min_uses && (best < 0 || cnt[r] > cnt[best])) best = r;
                 if (best < 0) break;
                 cache_reg[best < 8 ? best : best] = (int8_t)hosts[h];   /* cpu_t: d[0..7] then a[0..7] */
@@ -1083,9 +1096,11 @@ void *jit_compile(block_t *b)
     static FILE *dump;
     static int dump_checked;
     if (!dump_checked) { const char *d = getenv("AMI68X_JITDUMP"); dump = d ? fopen(d, "wb") : NULL; dump_checked = 1; }
-    if (dump) {                       /* guest pc, length, x86 code: for objdump */
+    if (dump) {                       /* guest pc, length, host address, x86 code: for objdump */
         uint32_t hdr[2] = { b->start, (uint32_t)(ep - entry) };
+        uint64_t host = (uint64_t)(uintptr_t)entry;
         fwrite(hdr, 4, 2, dump);
+        fwrite(&host, 8, 1, dump);
         fwrite(entry, 1, (size_t)(ep - entry), dump);
         fflush(dump);
     }
