@@ -770,6 +770,21 @@ static uint32_t hd_lock_name_of(const char *aname, uint32_t *port)
     return l;
 }
 
+/* Examine name in a handler's directory into fib (MatchFirst/MatchNext) */
+static int hd_examine_in(uint32_t port, uint32_t dir, const char *name, uint32_t fib)
+{
+    uint32_t b = hd_bstr(name);
+    uint32_t l = (uint32_t)hd_pkt(port, ACTION_LOCATE_OBJECT, dir, MKBADDR(b), (uint32_t)SHARED_LOCK, 0, NULL);
+    hd_bfree(b);
+    if (!l) return 0;
+    uint32_t t = mem_alloc(FIB_SIZE, MEMF_PUBLIC | MEMF_CLEAR);   /* a BPTR needs it aligned */
+    int ok = hd_pkt(port, ACTION_EXAMINE_OBJECT, l, MKBADDR(t), 0, 0, NULL) != 0;
+    hd_pkt(port, ACTION_FREE_LOCK, l, 0, 0, 0, NULL);
+    if (ok) { fib_to_c(t); memcpy(H(fib), H(t), FIB_SIZE); }
+    mem_free(t, FIB_SIZE);
+    return ok;
+}
+
 /* the directory of a file a handler serves, locked */
 static __attribute__((noinline)) uint32_t hd_parent_lock(const char *aname)
 {

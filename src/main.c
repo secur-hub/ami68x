@@ -85,7 +85,7 @@ static void usage(void)
         "                the program and the files that follow as WBArgs\n"
         "  -m <MB>       fast RAM size (default 64)\n"
         "  -S <KB>       stack size (default 256)\n"
-        "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n"
+        "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga or -A C=DF0:C\n"
         "  -P dir        add a directory to the command search path (for child programs)\n"
         "  -M NAME=file  mount a device served by an AmigaDOS handler: file is a\n"
         "                DOSDrivers entry, a MountList, the handler itself or a\n"
@@ -128,7 +128,7 @@ int main(int argc, char **argv)
 {
     uint32_t fast_mb = 64, stack_kb = 256;
     const char *extra_assigns[32], *mounts[16];
-    int nextra = 0, nmount = 0, wb = 0;
+    int nextra = 0, nmount = 0, wb = 0, defer_assign[32] = { 0 };
     int i;
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
@@ -198,7 +198,9 @@ int main(int argc, char **argv)
         char *eq = strchr(extra_assigns[k], '=');
         if (!eq) usage();
         *eq = 0;
-        dos_add_assign(extra_assigns[k], eq + 1);
+        struct stat ast;
+        if (strchr(eq + 1, ':') && stat(eq + 1, &ast) != 0) defer_assign[k] = 1;   /* DEV:path */
+        else dos_add_assign(extra_assigns[k], eq + 1);
     }
 
     dos_add_cmd_path(progdir);   /* commands next to the main program, like vbcc:bin */
@@ -211,6 +213,8 @@ int main(int argc, char **argv)
         snprintf(dev, sizeof dev, "%.*s", (int)(eq - mounts[k]), mounts[k]);
         if (dos_mount(dev, eq + 1)) return 20;
     }
+    for (int k = 0; k < nextra; k++)
+        if (defer_assign[k]) dos_defer_assign(extra_assigns[k], extra_assigns[k] + strlen(extra_assigns[k]) + 1);
     misc_init();
     icon_init();
     gfx_init();
@@ -231,7 +235,8 @@ int main(int argc, char **argv)
     g_ret_stub = stubs;
 
     int err = 0;
-    uint32_t seglist = on_device ? dos_boot_seglist(prog) : load_seg(progpath, &err);
+    uint32_t seglist = on_device ? dos_boot_seglist(prog, 0) : load_seg(progpath, &err);
+    if (seglist && !on_device && dos_deferred_assigns()) seglist = dos_boot_seglist(NULL, seglist);
     if (!seglist) {
         fprintf(stderr, "ami68x: %s: %s (error %d)\n", prog,
                 err == 121 ? "not an AmigaOS executable" : err == 103 ? "out of memory" : "cannot load", err);
