@@ -522,6 +522,8 @@ static int rawkey_to_ascii(int code, int qual, uint8_t *out)
     return 0;
 }
 
+int con_rawkey(int code, int qual, uint8_t *out) { return rawkey_to_ascii(code, qual, out); }
+
 NATIVE(con_RawKeyConvert)
 {
     uint32_t ie = A(0), buf = A(1);

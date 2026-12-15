@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -147,7 +147,7 @@ done
 python3 "$OLDPWD/tools/gen_icon.py" icone --stack 20000 --tt "COLORE=rosso|verde" --tt "VELOCE" --tt "(DISATTIVO=1)"
 echo testo > lettera.txt
 python3 "$OLDPWD/tools/gen_icon.py" lettera.txt --type project --tool "SYS:Utilities/MultiView"
-out=$(timeout 30 "$A" -w icone lettera.txt 2>&1)
+out=$(AMI68X_CONSOLE=terminal timeout 30 "$A" -w icone lettera.txt 2>&1)   # its CON: output on the terminal
 for e in "avviato da Workbench con 2 argomenti" "argomento 0: SYS:icone" "argomento 1: SYS:lettera.txt" \
          "icona: tipo 3, stack 20000, 32x12" "tooltype COLORE = \"rosso|verde\"" "tooltype VELOCE = \"\"" \
          "tooltype ASSENTE assente" "MatchToolValue rosso: si" "MatchToolValue giallo: no" \
@@ -157,6 +157,13 @@ for e in "avviato da Workbench con 2 argomenti" "argomento 0: SYS:icone" "argome
     if echo "$out" | grep -qF "$e"; then echo "ok    icone -w: $e"; else echo "FAIL  icone -w: expected \"$e\""; echo "$out"; status=1; fi
 done
 check icone "avviato da CLI" ""
+
+# a CON: console window: formatted output, an edited line, status reports, RAW mode
+EV8="300:key:Amiga;350:key:bs;360:key:a;400:key:return;600:key:up;650:key:x"
+for e in "interattiva: si" "letto (6): Amiga" "finestra: 13 righe, 47 colonne" "cursore: riga 5 colonna 10" \
+         "tasti raw: 9b 41 78" "WaitForChar senza input: no" "fine"; do
+    check console "$e" "$EV8"
+done
 
 # the JIT drops condition codes its successor overwrites: patching that
 # successor must retranslate the block (exit code 0; 255 = stale flags)

@@ -171,6 +171,14 @@ void dos_init(void);
 void misc_init(void);
 void icon_init(void);
 uint32_t icon_get(const char *amiga_name);           /* GetDiskObject, or 0 */
+/* console windows (console.inc in intuition.c) */
+void *con_open(const char *spec, int raw);           /* NULL: no window */
+void  con_write(void *con, const uint8_t *p, size_t n);
+int   con_read(void *con, uint8_t *dst, int n);      /* 0 = end of file */
+int   con_wait_char(void *con, uint32_t us);
+void  con_set_raw(void *con, int raw);
+void  con_close(void *con);
+int   con_rawkey(int code, int qual, uint8_t *out);   /* os_misc.c: keymap */
 void dos_wb_start(uint32_t seglist, const char *progpath, int nfiles, char **files);
 void gfx_init(void);
 void gfx_lib_init(uint32_t base);
