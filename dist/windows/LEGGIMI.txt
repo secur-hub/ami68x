@@ -1,0 +1,43 @@
+ami68x per Windows (64 bit, Intel/AMD)
+======================================
+
+ami68x esegue i programmi Amiga 68k traducendoli in codice Intel e
+reimplementando AmigaOS: ogni finestra Amiga diventa una finestra di Windows.
+ami68x.exe è un file unico: non serve installare niente (SDL2 è dentro).
+
+Si usa dal Prompt dei comandi o da PowerShell, nella cartella di ami68x.exe:
+
+  ami68x.exe programma_amiga [argomenti...]
+
+Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
+
+  ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+
+  (doppio clic sulle icone per aprire i cassetti e lanciare i programmi;
+   le icone ancora non si trascinano)
+
+I comandi di AmigaOS 3.1 dal dischetto:
+
+  ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+  ami68x.exe -M DF0=Workbench.adf DF0:C/Info
+
+Opzioni utili:
+  -A NOME=cartella   un assign, es. -A Work=C:\Amiga\Work
+  -M DF0=file.adf    monta un dischetto (ADF) o un hard disk (HDF)
+  -L nome.library    usa la libreria da LIBS: invece di quella di ami68x
+  -z 1               finestre a grandezza originale (default 2)
+  -w                 avvia il programma come da Workbench
+
+Dove stanno le cose:
+  SYS:   la cartella da cui lanci ami68x.exe
+  RAM:   %TEMP%\ami68x-ram-0
+  ENV:   %USERPROFILE%\.ami68x\env
+
+libs\workbench.library è la 40.5 di Cloanto, che la offre in download
+gratuito su https://www.amigaforever.com/classic/download/ ; i diritti
+restano di Cloanto. Il dischetto Workbench non è incluso.
+
+Windows può avvisare che il programma non è firmato (SmartScreen):
+"Ulteriori informazioni" -> "Esegui comunque".
+
+Sorgenti: https://github.com/secur-hub/ami68x
