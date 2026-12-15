@@ -22,7 +22,8 @@ struct GfxBase *GfxBase;
 struct Library *UtilityBase;
 
 #define CONT_Count (TAG_USER + 1)
-struct contatore { LONG count; };
+#define CONT_Ticks (TAG_USER + 2)
+struct contatore { LONG count, ticks; };
 
 static void disegna(struct IClass *cl, struct Gadget *g, struct RastPort *rp, struct GadgetInfo *gi)
 {
@@ -58,6 +59,10 @@ static ULONG dispatcher(__reg("a0") struct IClass *cl, __reg("a2") Object *o, __
             *((struct opGet *)msg)->opg_Storage = ((struct contatore *)INST_DATA(cl, o))->count;
             return TRUE;
         }
+        if (((struct opGet *)msg)->opg_AttrID == CONT_Ticks) {
+            *((struct opGet *)msg)->opg_Storage = ((struct contatore *)INST_DATA(cl, o))->ticks;
+            return TRUE;
+        }
         return DoSuperMethodA(cl, o, msg);
     case GM_RENDER:
         disegna(cl, (struct Gadget *)o, ((struct gpRender *)msg)->gpr_RPort, ((struct gpRender *)msg)->gpr_GInfo);
@@ -71,6 +76,12 @@ static ULONG dispatcher(__reg("a0") struct IClass *cl, __reg("a2") Object *o, __
         return GMR_MEACTIVE;
     case GM_HANDLEINPUT: {
         struct gpInput *gp = (struct gpInput *)msg;
+        d = INST_DATA(cl, o);
+        if (gp->gpi_IEvent->ie_Class == IECLASS_RAWKEY && gp->gpi_IEvent->ie_Code == 0x4C) {   /* cursor up */
+            d->count += 10;
+            return GMR_MEACTIVE;
+        }
+        if (gp->gpi_IEvent->ie_Class == IECLASS_TIMER) { d->ticks++; return GMR_MEACTIVE; }
         if (gp->gpi_IEvent->ie_Class == IECLASS_RAWMOUSE && gp->gpi_IEvent->ie_Code == SELECTUP) {
             d = INST_DATA(cl, o);
             d->count++;
@@ -103,7 +114,8 @@ int main(void)
     struct DrawInfo *dri;
     struct Screen *scr;
     Object *frame, *check, *model, *ic;
-    struct Gadget *bottone, *toggle, *cont, *prop, *strg;
+    struct Gadget *bottone, *toggle, *cont, *prop, *strg, *gruppo, *uno, *due;
+    Object *cornice;
     struct IntuiMessage *im;
     struct TagItem map1[] = { { PGA_Top, STRINGA_LongVal }, { TAG_END, 0 } };
     struct TagItem *tl;
@@ -140,11 +152,20 @@ int main(void)
     prop = (struct Gadget *)NewObject(NULL, "propgclass", GA_Left, 20, GA_Top, 70, GA_Width, 240, GA_Height, 12, GA_ID, 4,
                                       GA_RelVerify, TRUE, PGA_Freedom, FREEHORIZ, PGA_Total, 100, PGA_Visible, 10, PGA_Top, 0,
                                       PGA_NewLook, TRUE, ICA_TARGET, model, GA_Previous, strg, TAG_DONE);
-    classico.NextGadget = NULL;
+    cornice = NewObject(NULL, "frameiclass", IA_FrameType, FRAME_BUTTON, IA_Width, 50, IA_Height, 14, TAG_DONE);
+    gruppo = (struct Gadget *)NewObject(NULL, "groupgclass", GA_Left, 250, GA_Top, 105, GA_ID, 20, GA_RelVerify, TRUE, TAG_DONE);
+    uno = (struct Gadget *)NewObject(NULL, "frbuttonclass", GA_Left, 0, GA_Top, 0, GA_Image, cornice, GA_Text, "Uno",
+                                     GA_ID, 21, GA_RelVerify, TRUE, TAG_DONE);
+    due = (struct Gadget *)NewObject(NULL, "frbuttonclass", GA_Left, 60, GA_Top, 0, GA_Image, cornice, GA_Text, "Due",
+                                     GA_ID, 22, GA_RelVerify, TRUE, TAG_DONE);
+    DoMethod((Object *)gruppo, OM_ADDMEMBER, uno);
+    DoMethod((Object *)gruppo, OM_ADDMEMBER, due);
+    printf("gruppo: %d,%d %dx%d\n", gruppo->LeftEdge, gruppo->TopEdge, gruppo->Width, gruppo->Height);
+    classico.NextGadget = gruppo;
     prop->NextGadget = &classico;
     if (!bottone || !toggle || !cont || !strg || !prop || !model || !ic) { printf("NewObject fallita\n"); return 20; }
 
-    w = OpenWindowTags(NULL, WA_Left, 40, WA_Top, 30, WA_InnerWidth, 460, WA_InnerHeight, 110,
+    w = OpenWindowTags(NULL, WA_Left, 40, WA_Top, 30, WA_InnerWidth, 460, WA_InnerHeight, 130,
                        WA_Title, "BOOPSI su ami68x", WA_Gadgets, bottone, WA_DragBar, TRUE, WA_CloseGadget, TRUE,
                        WA_DepthGadget, TRUE, WA_Activate, TRUE,
                        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_GADGETUP | IDCMP_IDCMPUPDATE, TAG_DONE);
@@ -172,7 +193,9 @@ int main(void)
                 switch (((struct Gadget *)ia)->GadgetID) {
                 case 1: printf("premi\n"); break;
                 case 2: GetAttr(GA_Selected, toggle, &val); printf("toggle -> %ld (codice %d)\n", val, code); break;
-                case 3: GetAttr(CONT_Count, cont, &val); printf("contatore -> %d (attributo %ld)\n", code, val); break;
+                case 3: GetAttr(CONT_Count, cont, &val); printf("contatore -> %d (attributo %ld)\n", code, val);
+                        GetAttr(CONT_Ticks, cont, &val); if (val) printf("tick del timer ricevuti\n"); break;
+                case 20: printf("gruppo -> membro %d\n", code); break;
                 case 4: GetAttr(PGA_Top, prop, &val); printf("prop -> %ld\n", val); break;
                 case 5: GetAttr(STRINGA_LongVal, strg, &val); printf("stringa -> %ld\n", val); break;
                 case 9: printf("prop classico -> %d\n", pinfo.VertPot >> 12); break;
@@ -188,6 +211,7 @@ int main(void)
 
     RemoveGList(w, bottone, -1);
     CloseWindow(w);
+    DisposeObject(gruppo); DisposeObject(cornice);
     DisposeObject(prop); DisposeObject(strg); DisposeObject(cont); DisposeObject(toggle); DisposeObject(bottone);
     DisposeObject(model);
     DisposeObject(frame); DisposeObject(check); DisposeObject(arrow); DisposeObject(ridge);

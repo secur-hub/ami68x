@@ -82,10 +82,13 @@ done
 # strgclass and IDCMP_IDCMPUPDATE, strgclass editing, a classic PROPGADGET
 EV6="300:click:65:27;400:click:142:27;500:click:142:27;600:click:210:27;650:click:210:27"
 EV6="$EV6;700:down:30:75;750:move:90:75;800:move:140:75;850:up:140:75"
-EV6="$EV6;900:click:300:75;910:key:bs;920:key:bs;930:key:bs;940:key:77;950:key:return;1000:down:428:30;1050:move:428:60;1100:up:428:60;1200:close"
+EV6="$EV6;900:click:300:75;910:key:bs;920:key:bs;930:key:bs;940:key:77;950:key:return;1000:down:428:30;1050:move:428:60;1100:up:428:60"
+EV6="$EV6;1150:down:210:27;1160:key:up;1450:up:210:27;1500:click:335:112;1550:click:270:112;1700:close"
 for e in "classe creata, istanza a 72" "premi" "toggle -> 1 (codice 1)" "toggle -> 0 (codice 0)" "contatore -> 41 (attributo 41)" \
          "contatore -> 42 (attributo 42)" "prop -> 46" "stringa -> 77" "prop classico -> 8" \
-         "aggiornamenti idcmp: si, ultimo top 46, stringa 77" "dopo SetGadgetAttrs: stringa 50" "FreeClass: ok"; do
+         "aggiornamenti idcmp: si, ultimo top 46, stringa 77" "dopo SetGadgetAttrs: stringa 50" "FreeClass: ok" \
+         "gruppo: 250,105 110x14" "contatore -> 53 (attributo 53)" "tick del timer ricevuti" \
+         "gruppo -> membro 22" "gruppo -> membro 21"; do
     check boopsi "$e" "$EV6"
 done
 # console.device as a library (RawKeyConvert), layers.library, locale.library

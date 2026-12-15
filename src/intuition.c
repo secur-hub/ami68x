@@ -2080,7 +2080,7 @@ static void handle(const disp_event_t *ev)
     case DE_MOTION:
         set_mouse(iw, wx, wy);
         if (iw->pressed == 4 && gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 1, (uint32_t)ev->qual);
-        if (iw->pressed == 5 && !bo_input(iw, iw->pgad, wx, wy, 1, (uint32_t)ev->qual)) iw->pressed = 0;
+        if (iw->pressed == 5 && bo_input(iw, iw->pgad, wx, wy, 1, (uint32_t)ev->qual, 0) != 1) iw->pressed = 0;
         if (iw->pressed == 7) {                          /* dragging by the title bar */
             iw->x += wx - iw->dragx;
             iw->y += wy - iw->dragy;
@@ -2120,6 +2120,12 @@ static void handle(const disp_event_t *ev)
         break;
     case DE_BUTTON:
         set_mouse(iw, wx, wy);
+        if (ev->button == 1 && ev->down && iw->pressed == 5) {   /* a click while a custom gadget is active */
+            int r = bo_input(iw, iw->pgad, wx, wy, 3, (uint32_t)ev->qual, 0);
+            if (r == 1) break;
+            iw->pressed = 0;
+            if (r != 2) break;                           /* GMR_REUSE: the click goes on */
+        }
         if (ev->button == 1 && ev->down) {
             if (!iw->active) activate(iw);
             if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_CLOSEGADGET) && wx < 20 && wy < iw->bt) { iw->pressed = 1; break; }
@@ -2133,7 +2139,7 @@ static void handle(const disp_event_t *ev)
                 break;
             }
             if (g && (rd16(g + G_TYPE) & 7) == 5) {     /* BOOPSI gadget */
-                int r = bo_input(iw, g, wx, wy, 0, (uint32_t)ev->qual);
+                int r = bo_input(iw, g, wx, wy, 0, (uint32_t)ev->qual, 0);
                 if (r == 1) { iw->pressed = 5; iw->pgad = g; }
                 if (r >= 0) break;
                 g = 0;
@@ -2196,7 +2202,7 @@ static void handle(const disp_event_t *ev)
             if (p == 7) { post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0); break; }
             if (p == 8) break;
             if (p == 4) { if (gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 2, (uint32_t)ev->qual); break; }
-            if (p == 5) { bo_input(iw, iw->pgad, wx, wy, 2, (uint32_t)ev->qual); break; }
+            if (p == 5) { if (bo_input(iw, iw->pgad, wx, wy, 2, (uint32_t)ev->qual, 0) == 1) iw->pressed = 5; break; }
             if (p == 6) {
                 prop_track(iw, iw->pgad, wx, wy, 2, &iw->pgrab, &iw->pdrag);
                 render_gadget(iw, iw->pgad);
@@ -2227,6 +2233,11 @@ static void handle(const disp_event_t *ev)
         uint32_t idcmp = rd32(iw->win + W_IDCMPFLAGS);
         /* Right-Amiga (host: Win/Cmd key, or AltGr) + key: menu shortcut */
         if (ev->down && (ev->qual & 0xA0) && ev->key && rd32(iw->win + W_MENUSTRIP) && menu_shortcut(iw, ev->key)) break;
+        if (iw->pressed == 5 && ev->rawkey >= 0) {     /* an active custom gadget gets the keys */
+            int x0 = (int16_t)rd16(iw->win + W_MOUSEX), y0 = (int16_t)rd16(iw->win + W_MOUSEY);
+            if (bo_input(iw, iw->pgad, x0, y0, 4, (uint32_t)ev->qual, ev->rawkey | (ev->down ? 0 : 0x80)) != 1) iw->pressed = 0;
+            break;
+        }
         if (iw->strgad && ev->down) {
             if (ev->vanilla >= 0 || ev->rawkey == 0x4F || ev->rawkey == 0x4E) string_key(iw, ev->vanilla, ev->rawkey);
             break;
@@ -2330,6 +2341,16 @@ static void intui_pump(int timeout_ms)
         while (disp_poll(&ev, 0)) handle(&ev);
     }
     uint64_t t = now_ms();
+    static uint64_t last_gtick;
+    if (t - last_gtick >= 100) {                         /* timer events for active custom gadgets */
+        last_gtick = t;
+        for (int i = 0; i < MAXWIN; i++) {
+            iwin_t *iw = wins[i];
+            if (!iw || iw->pressed != 5) continue;
+            int x0 = (int16_t)rd16(iw->win + W_MOUSEX), y0 = (int16_t)rd16(iw->win + W_MOUSEY);
+            if (bo_input(iw, iw->pgad, x0, y0, 5, 0, 0) != 1) iw->pressed = 0;
+        }
+    }
     for (int i = 0; i < MAXWIN; i++) {
         iwin_t *iw = wins[i];
         if (!iw || !iw->active || !(rd32(iw->win + W_IDCMPFLAGS) & IDCMP_INTUITICKS)) continue;

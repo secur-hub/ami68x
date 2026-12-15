@@ -155,7 +155,7 @@
 
 /* the system classes */
 enum { BC_ROOT = 1, BC_IMAGE, BC_FRAMEI, BC_SYSI, BC_FILLRECT, BC_ITEXTI, BC_GADGET, BC_BUTTONG,
-       BC_FRBUTTON, BC_PROPG, BC_STRG, BC_IC, BC_MODEL, BC_MAX };
+       BC_FRBUTTON, BC_PROPG, BC_STRG, BC_IC, BC_MODEL, BC_GROUPG, BC_MAX };
 
 /* instance layout: offsets from the object pointer */
 #define IMG_PRIV 20                     /* after struct Image */
@@ -179,6 +179,9 @@ enum { BC_ROOT = 1, BC_IMAGE, BC_FRAMEI, BC_SYSI, BC_FILLRECT, BC_ITEXTI, BC_GAD
 #define ST_OWNUNDO (GAD_SIZE + 40)
 #define ST_BUFSZ (GAD_SIZE + 44)
 #define ST_SIZE 48
+#define GR_LIST (GAD_SIZE + 0)          /* groupgclass: members (MinList) */
+#define GR_ACTIVE (GAD_SIZE + 12)       /* the member that is active */
+#define GR_SIZE 16
 #define IC_TARGET 0
 #define IC_MAP 4
 #define IC_LOOP 8
@@ -802,6 +805,60 @@ static void button_render(int frame, uint32_t o, uint32_t gi, uint32_t rp)
 /* draw the text of a string gadget: shared with Intuition's STRGADGET */
 static void string_render_text(iwin_t *iw, uint32_t rp, uint32_t g, int x, int y, int w, int h);
 
+/* groupgclass: the member under (x, y) in window coordinates */
+static uint32_t group_member_at(iwin_t *iw, uint32_t o, int x, int y)
+{
+    uint32_t hit = 0;
+    for (uint32_t n = rd32(o + GR_LIST); n && rd32(n); n = rd32(n)) {
+        uint32_t m = n + 12;
+        int mx, my, mw, mh;
+        gad_box(iw, m, &mx, &my, &mw, &mh);
+        if (x >= mx && y >= my && x < mx + mw && y < my + mh && !(rd16(m + G_FLAGS) & 0x100)) hit = m;
+    }
+    return hit;
+}
+
+/* forward a GM_ message carrying gpi_Mouse/gpht_Mouse (window -> member relative) */
+static uint32_t group_forward(iwin_t *iw, uint32_t o, uint32_t m, uint32_t msg, int mouse_off)
+{
+    int gx, gy, gw, gh, mx, my, mw, mh;
+    gad_box(iw, o, &gx, &gy, &gw, &gh);
+    gad_box(iw, m, &mx, &my, &mw, &mh);
+    uint32_t w[6];
+    for (int i = 0; i < 6; i++) w[i] = rd32(msg + 4 * (uint32_t)i);
+    if (mouse_off) {
+        uint32_t ms = w[mouse_off / 4];
+        int px = (int16_t)(ms >> 16) + gx - mx, py = (int16_t)(ms & 0xFFFF) + gy - my;
+        w[mouse_off / 4] = ((uint32_t)(uint16_t)px << 16) | (uint16_t)py;
+    }
+    return bo_do_n(m, 6, w);
+}
+
+/* the group's box: around all its members */
+static void group_bounds(uint32_t o)
+{
+    int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30), any = 0;
+    for (uint32_t n = rd32(o + GR_LIST); n && rd32(n); n = rd32(n)) {
+        uint32_t m = n + 12;
+        int x = (int16_t)rd16(m + G_LEFT), y = (int16_t)rd16(m + G_TOP), w = (int16_t)rd16(m + G_WIDTH), h = (int16_t)rd16(m + G_HEIGHT);
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x + w > x1) x1 = x + w;
+        if (y + h > y1) y1 = y + h;
+        any = 1;
+    }
+    if (!any) return;
+    int gx = (int16_t)rd16(o + G_LEFT), gy = (int16_t)rd16(o + G_TOP);
+    int gx1 = gx + (int16_t)rd16(o + G_WIDTH), gy1 = gy + (int16_t)rd16(o + G_HEIGHT);
+    if (rd16(o + G_WIDTH) == 0 && rd16(o + G_HEIGHT) == 0) { gx = x0; gy = y0; gx1 = x1; gy1 = y1; }
+    if (x0 < gx) gx = x0;
+    if (y0 < gy) gy = y0;
+    if (x1 > gx1) gx1 = x1;
+    if (y1 > gy1) gy1 = y1;
+    wr16(o + G_LEFT, (uint32_t)gx); wr16(o + G_TOP, (uint32_t)gy);
+    wr16(o + G_WIDTH, (uint32_t)(gx1 - gx)); wr16(o + G_HEIGHT, (uint32_t)(gy1 - gy));
+}
+
 static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
 {
     int id = bo_builtin(cl);
@@ -1231,6 +1288,88 @@ static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
         default: return bo_super(cl, o, msg);
         }
 
+    case BC_GROUPG: {
+        uint32_t gi = (m <= 10) ? rd32(msg + 4) : 0;
+        iwin_t *iw = gi ? find_win(rd32(gi + 4)) : win_with_gadget(o);
+        switch (m) {
+        case OM_NEW: {
+            uint32_t ob = bo_super(cl, o, msg);
+            if (ob) list_init(ob + GR_LIST);
+            return ob;
+        }
+        case OM_ADDMEMBER: {                         /* member coordinates are relative to the group */
+            uint32_t mem = rd32(msg + 4);
+            if (!mem) return 0;
+            wr16(mem + G_LEFT, rd16(mem + G_LEFT) + rd16(o + G_LEFT));
+            wr16(mem + G_TOP, rd16(mem + G_TOP) + rd16(o + G_TOP));
+            uint32_t w[2] = { OM_ADDTAIL, o + GR_LIST };
+            bo_do_n(mem, 2, w);
+            group_bounds(o);
+            return 0;
+        }
+        case OM_REMMEMBER: { uint32_t w[1] = { OM_REMOVE }; bo_do_n(rd32(msg + 4), 1, w); return 0; }
+        case OM_SET: case OM_UPDATE: {               /* moving the group moves its members */
+            int ox = (int16_t)rd16(o + G_LEFT), oy = (int16_t)rd16(o + G_TOP);
+            uint32_t r = bo_super(cl, o, msg);
+            int dx = (int16_t)rd16(o + G_LEFT) - ox, dy = (int16_t)rd16(o + G_TOP) - oy;
+            if (dx || dy)
+                for (uint32_t n = rd32(o + GR_LIST); n && rd32(n); n = rd32(n)) {
+                    wr16(n + 12 + G_LEFT, rd16(n + 12 + G_LEFT) + (uint32_t)dx);
+                    wr16(n + 12 + G_TOP, rd16(n + 12 + G_TOP) + (uint32_t)dy);
+                }
+            return r;
+        }
+        case OM_DISPOSE:
+            for (uint32_t n = rd32(o + GR_LIST); n && rd32(n);) {
+                uint32_t next = rd32(n), w[1] = { OM_DISPOSE };
+                list_remove(n);
+                bo_do_n(n + 12, 1, w);
+                n = next;
+            }
+            return bo_super(cl, o, msg);
+        case GM_RENDER:
+            for (uint32_t n = rd32(o + GR_LIST); n && rd32(n); n = rd32(n)) {
+                uint32_t w[4] = { GM_RENDER, rd32(msg + 4), rd32(msg + 8), rd32(msg + 12) };
+                bo_do_n(n + 12, 4, w);
+            }
+            return 0;
+        case GM_HITTEST: {
+            if (!iw) return 0;
+            int gx, gy, gw, gh;
+            gad_box(iw, o, &gx, &gy, &gw, &gh);
+            uint32_t ms = rd32(msg + 8);
+            uint32_t mem = group_member_at(iw, o, gx + (int16_t)(ms >> 16), gy + (int16_t)(ms & 0xFFFF));
+            if (!mem) return 0;
+            uint32_t r = group_forward(iw, o, mem, msg, 8);
+            if (r & GMR_GADGETHIT) wr32(o + GR_ACTIVE, mem);
+            return r & GMR_GADGETHIT;
+        }
+        case GM_GOACTIVE: {
+            uint32_t mem = rd32(o + GR_ACTIVE);
+            if (!mem || !iw) return GMR_NOREUSE;
+            uint32_t r = group_forward(iw, o, mem, msg, 16);
+            if (r != GMR_MEACTIVE) {
+                uint32_t gin[3] = { GM_GOINACTIVE, rd32(msg + 4), 0 };
+                bo_do_n(mem, 3, gin);
+                wr32(o + GR_ACTIVE, 0);
+            }
+            return r;
+        }
+        case GM_HANDLEINPUT: {
+            uint32_t mem = rd32(o + GR_ACTIVE);
+            if (!mem || !iw) return GMR_NOREUSE;
+            uint32_t r = group_forward(iw, o, mem, msg, 16);
+            return r;
+        }
+        case GM_GOINACTIVE: {
+            uint32_t mem = rd32(o + GR_ACTIVE);
+            if (mem) { bo_do_n(mem, 3, (uint32_t[3]){ GM_GOINACTIVE, rd32(msg + 4), rd32(msg + 8) }); wr32(o + GR_ACTIVE, 0); }
+            return 0;
+        }
+        default: return bo_super(cl, o, msg);
+        }
+    }
+
     case BC_IC:
         switch (m) {
         case OM_NEW: {
@@ -1324,6 +1463,7 @@ static void bo_init(void)
         { BC_FRBUTTON, BC_BUTTONG, "frbuttonclass", 0 }, { BC_PROPG, BC_GADGET, "propgclass", PR_SIZE },
         { BC_STRG, BC_GADGET, "strgclass", ST_SIZE }, { BC_IC, BC_ROOT, "icclass", 12 },
         { BC_MODEL, BC_IC, "modelclass", 12 },
+        { BC_GROUPG, BC_GADGET, "groupgclass", GR_SIZE },
     };
     for (unsigned i = 0; i < sizeof defs / sizeof *defs; i++) {
         uint32_t cl = make_class(guest_strdup(defs[i].name), 0, defs[i].super ? bo_class[defs[i].super] : 0, (uint32_t)defs[i].isize);
@@ -1463,9 +1603,12 @@ static uint32_t bo_ievent(int cls, int code, uint32_t qual, int x, int y)
     return ie;
 }
 
-/* mouse event for an active (or to be activated) custom gadget.
- * what: 0 button down, 1 move, 2 button up.  Returns 1 while it stays active. */
-static int bo_input(iwin_t *iw, uint32_t g, int wx, int wy, int what, uint32_t qual)
+/* Input for a custom gadget.  what: 0 button down (hit test, GM_GOACTIVE),
+ * 1 mouse move, 2 button up, 3 button down while it is active, 4 a key
+ * (raw code in 'code', bit 7 = released), 5 a timer tick.
+ * Returns 1 if it stays active, 0 if not, 2 if not and the event must be
+ * used again (GMR_REUSE), -1 if a button down missed it. */
+static int bo_input(iwin_t *iw, uint32_t g, int wx, int wy, int what, uint32_t qual, int code)
 {
     int x, y, w, h;
     gad_box(iw, g, &x, &y, &w, &h);
@@ -1479,17 +1622,20 @@ static int bo_input(iwin_t *iw, uint32_t g, int wx, int wy, int what, uint32_t q
         uint32_t ht[3] = { GM_HITTEST, gi, mouse };
         if (!(bo_do_n(g, 3, ht) & GMR_GADGETHIT)) return -1;
         bo_activate_str = 0;
-        uint32_t ga[3] = { GM_GOACTIVE, gi, bo_ievent(2, 0x68, qual, wx - x, wy - y) };
-        r = bo_do_n(g, 3, ga);
+        uint32_t ga[5] = { GM_GOACTIVE, gi, bo_ievent(2, 0x68, qual, wx - x, wy - y), term, mouse };
+        r = bo_do_n(g, 5, ga);
         if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, qual, g);
-        if (bo_activate_str == g) {                        /* strgclass: Intuition edits it */
-            iw->strgad = g;
-            render_gadget(iw, g);
+        if (bo_activate_str) {                             /* strgclass (perhaps in a group): Intuition edits it */
+            iw->strgad = bo_activate_str;
+            bo_activate_str = 0;
+            render_gadget(iw, iw->strgad);
             gfx_after_draw();
             return 0;
         }
     } else {
-        uint32_t hi[6] = { GM_HANDLEINPUT, gi, bo_ievent(2, what == 2 ? 0xE8 : 0xFF, qual, wx - x, wy - y), term, mouse, 0 };
+        int cls = what == 4 ? 1 : what == 5 ? 6 : 2;       /* IECLASS_RAWKEY, IECLASS_TIMER, IECLASS_RAWMOUSE */
+        int ecode = what == 4 ? code : what == 2 ? 0xE8 : what == 3 ? 0x68 : what == 5 ? 0 : 0xFF;
+        uint32_t hi[6] = { GM_HANDLEINPUT, gi, bo_ievent(cls, ecode, qual, wx - x, wy - y), term, mouse, 0 };
         r = bo_do_n(g, 6, hi);
         if ((act & 8) && what == 1) post(iw, IDCMP_MOUSEMOVE, 0, qual, g);
     }
@@ -1498,7 +1644,7 @@ static int bo_input(iwin_t *iw, uint32_t g, int wx, int wy, int what, uint32_t q
     bo_do_n(g, 3, gin);
     if ((r & GMR_VERIFY) && (act & 1)) post(iw, IDCMP_GADGETUP, rd32(term) & 0xFFFF, qual, g);
     gfx_after_draw();
-    return 0;
+    return (r & GMR_REUSE) ? 2 : 0;
 }
 
 /* a string gadget (STRGADGET or strgclass) finished editing */
