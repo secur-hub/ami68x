@@ -18,16 +18,35 @@ build/%.o: src/%.c | build
 build:
 	mkdir -p build
 
-tests/cputest: tests/cputest.c src/cpu.c src/mem.c src/translate.c src/util.c src/cpu.h src/fpu.inc
-	$(CC) $(CFLAGS) -o $@ tests/cputest.c src/cpu.c src/mem.c src/translate.c src/util.c $(LDLIBS)
+CORE = src/cpu.c src/mem.c src/translate.c src/jit_x64.c src/util.c
+
+tests/cputest: tests/cputest.c $(CORE) src/cpu.h src/fpu.inc
+	$(CC) $(CFLAGS) -o $@ tests/cputest.c $(CORE) $(LDLIBS)
+
+tests/jittest: tests/jittest.c $(CORE) src/cpu.h src/fpu.inc
+	$(CC) $(CFLAGS) -o $@ tests/jittest.c $(CORE) $(LDLIBS)
+
+# Amiga test programs (needs gcc-m68k-linux-gnu and: pip install pyelftools)
+test-programs:
+	tests/build_all.sh
+
+# Run the self-checking Amiga programs with the JIT and with the interpreter
+check: ami68x
+	tests/run_all.sh
+	tests/run_all.sh -i
+
+# CPU core vs Musashi (pip install machine68k), JIT vs interpreter
+difftest: tests/cputest tests/jittest
+	python3 tests/difftest.py 20000
+	tests/jittest 100000
 
 # Regenerate the library jump-table descriptions (needs: pip install amitools)
 lvo:
 	python3 tools/gen_lvo.py > src/lvo_tables.c
 
 clean:
-	rm -rf build ami68x tests/cputest
+	rm -rf build ami68x tests/cputest tests/jittest
 
 -include $(OBJ:.o=.d)
 
-.PHONY: all clean lvo
+.PHONY: all clean lvo check difftest test-programs

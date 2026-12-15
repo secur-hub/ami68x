@@ -189,7 +189,6 @@ static inline void rmw_write(cpu_t *c, int sz, const rmw_t *r, uint32_t v)
 /* ------------------------------------------------------------------ */
 /* ALU                                                                 */
 
-enum { ALU_OR, ALU_AND, ALU_SUB, ALU_ADD, ALU_EOR, ALU_CMP };
 
 static inline uint32_t do_add(cpu_t *c, uint32_t s, uint32_t d, int sz)
 {
@@ -1325,21 +1324,6 @@ void exec_block_interp(cpu_t *c, block_t *b)
     }
 }
 
-void cpu_run(cpu_t *c)
-{
-    while (!c->stop_run) {
-        block_t *b = block_get(c->pc);
-        if (b->native) b->native(c);
-        else exec_block_interp(c, b);
-        c->blocks_run++;
-        if (c->exit_req) {
-            c->exit_req = 0;
-            if (c->call_depth == 0) blocks_flush_dead();
-        }
-    }
-    c->stop_run = 0;
-}
-
 void cpu_call(cpu_t *c, uint32_t addr)
 {
     uint32_t save_pc = c->pc;
@@ -1359,25 +1343,41 @@ void cpu_reset(cpu_t *c)
     c->sr_hi = 0x0000;   /* user mode, IPL 0 */
 }
 
-/* Exported for the JIT: generic handlers used as fall-backs. */
-op_fn cpu_handler_bcc(void)  { return op_bcc; }
-op_fn cpu_handler_bra(void)  { return op_bra; }
-op_fn cpu_handler_dbcc(void) { return op_dbcc; }
-op_fn cpu_handler_move(void) { return op_move; }
-op_fn cpu_handler_moveq(void){ return op_moveq; }
-op_fn cpu_handler_alu_dn(void){ return op_alu_to_dn; }
-op_fn cpu_handler_alu_ea(void){ return op_alu_to_ea; }
-op_fn cpu_handler_adda(void) { return op_adda; }
-op_fn cpu_handler_suba(void) { return op_suba; }
-op_fn cpu_handler_lea(void)  { return op_lea; }
-op_fn cpu_handler_movea(void){ return op_movea; }
-op_fn cpu_handler_tst(void)  { return op_tst; }
-op_fn cpu_handler_rts(void)  { return op_rts; }
-op_fn cpu_handler_bsr(void)  { return op_bsr; }
-op_fn cpu_handler_cmpa(void) { return op_cmpa; }
-op_fn cpu_handler_shift_reg(void) { return op_shift_reg; }
-op_fn cpu_handler_ext(void) { return op_ext; }
-op_fn cpu_handler_swap(void) { return op_swap; }
-op_fn cpu_handler_clr(void) { return op_clr; }
-op_fn cpu_handler_jsr(void) { return op_jsr; }
-op_fn cpu_handler_jmp(void) { return op_jmp; }
+/* For the JIT: what kind of instruction a decoded insn_t is. */
+int insn_kind(const insn_t *in)
+{
+    op_fn f = in->fn;
+    if (f == op_move) return K_MOVE;
+    if (f == op_movea) return K_MOVEA;
+    if (f == op_moveq) return K_MOVEQ;
+    if (f == op_lea) return K_LEA;
+    if (f == op_pea) return K_PEA;
+    if (f == op_alu_to_dn) return K_ALU_DN;
+    if (f == op_alu_to_ea) return K_ALU_EA;
+    if (f == op_adda) return K_ADDA;
+    if (f == op_suba) return K_SUBA;
+    if (f == op_cmpa) return K_CMPA;
+    if (f == op_tst) return K_TST;
+    if (f == op_clr) return K_CLR;
+    if (f == op_not) return K_NOT;
+    if (f == op_neg) return K_NEG;
+    if (f == op_ext) return K_EXT;
+    if (f == op_swap) return K_SWAP;
+    if (f == op_exg) return K_EXG;
+    if (f == op_mulu_w) return K_MULU_W;
+    if (f == op_muls_w) return K_MULS_W;
+    if (f == op_mull) return K_MULL;
+    if (f == op_shift_reg) return K_SHIFT;
+    if (f == op_bra) return K_BRA;
+    if (f == op_bsr) return K_BSR;
+    if (f == op_bcc) return K_BCC;
+    if (f == op_dbcc) return K_DBCC;
+    if (f == op_scc) return K_SCC;
+    if (f == op_jmp) return K_JMP;
+    if (f == op_jsr) return K_JSR;
+    if (f == op_rts) return K_RTS;
+    if (f == op_nop) return K_NOP;
+    if (f == op_addx || f == op_subx || f == op_negx) return K_XREAD;
+    if (f == op_move_to_ccr || f == op_move_to_sr || f == op_ccr_imm || f == op_rtr || f == op_rte) return K_SETCCR;
+    return K_OTHER;
+}

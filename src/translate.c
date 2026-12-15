@@ -2,14 +2,13 @@
  *
  * A block is a run of 68k instructions ending at the first control-flow
  * change.  It is decoded once, kept in a hash table keyed by its start
- * address, optionally compiled to x86-64 by the JIT, and reused every time
- * the program gets there again.
+ * address, compiled to x86-64 by the JIT, and reused every time the program
+ * gets there again.
  *
- * Self-modifying code (common on the Amiga): every 4 KB page that holds
- * translated code is flagged in g_codepage; a guest store to a flagged page
- * takes the slow path in smc_write(), which throws away exactly the blocks
- * whose bytes were overwritten.  Data that merely shares a page with code
- * costs a range check, not a retranslation.
+ * Self-modifying code (common on the Amiga): every 256-byte chunk that holds
+ * translated code is flagged in g_codepage; a guest store into a flagged
+ * chunk takes the slow path in smc_write(), which throws away exactly the
+ * blocks whose bytes were overwritten (and unlinks chained jumps into them).
  */
 #include "cpu.h"
 #include "util.h"
@@ -25,7 +24,7 @@ static block_t *htab[HSIZE];
 static block_t *dead;
 
 typedef struct { block_t **v; uint32_t n, cap; } plist_t;
-static plist_t *pages;
+static plist_t *pages;   /* per 4 KB page: blocks overlapping it */
 
 static struct {
     uint64_t translated, insns, invalidated, smc_writes, jitted;
@@ -42,7 +41,6 @@ static void page_add(uint32_t pg, block_t *b)
         if (!p->v) fatal("out of memory");
     }
     p->v[p->n++] = b;
-    g_codepage[pg] = 1;
 }
 
 static void page_del(uint32_t pg, block_t *b)
@@ -51,7 +49,24 @@ static void page_del(uint32_t pg, block_t *b)
     for (uint32_t i = 0; i < p->n; i++) {
         if (p->v[i] == b) { p->v[i] = p->v[--p->n]; break; }
     }
-    if (p->n == 0) g_codepage[pg] = 0;
+}
+
+static void chunks_mark(uint32_t start, uint32_t end)
+{
+    for (uint32_t ch = start >> SMC_SHIFT; ch <= (end - 1) >> SMC_SHIFT; ch++) g_codepage[ch] = 1;
+}
+
+/* After removing a block, clear the chunk flags no other block needs. */
+static void chunks_recalc(uint32_t start, uint32_t end)
+{
+    for (uint32_t ch = start >> SMC_SHIFT; ch <= (end - 1) >> SMC_SHIFT; ch++) {
+        uint32_t lo = ch << SMC_SHIFT, hi = lo + (1u << SMC_SHIFT);
+        plist_t *p = &pages[lo >> PAGE_SHIFT];
+        int used = 0;
+        for (uint32_t i = 0; i < p->n && !used; i++)
+            if (p->v[i]->start < hi && p->v[i]->end > lo) used = 1;
+        g_codepage[ch] = (uint8_t)used;
+    }
 }
 
 static block_t *translate(uint32_t pc)
@@ -84,6 +99,7 @@ static block_t *translate(uint32_t pc)
     b->hnext = htab[h];
     htab[h] = b;
     for (uint32_t pg = pc >> PAGE_SHIFT; pg <= (p - 1) >> PAGE_SHIFT; pg++) page_add(pg, b);
+    chunks_mark(pc, p);
 
     st.translated++;
     st.insns += n;
@@ -107,6 +123,8 @@ static void invalidate(block_t *b)
     while (*pp && *pp != b) pp = &(*pp)->hnext;
     if (*pp) *pp = b->hnext;
     for (uint32_t pg = b->start >> PAGE_SHIFT; pg <= (b->end - 1) >> PAGE_SHIFT; pg++) page_del(pg, b);
+    chunks_recalc(b->start, b->end);
+    jit_unlink(b);
     b->valid = 0;
     b->dnext = dead;
     dead = b;
@@ -114,9 +132,12 @@ static void invalidate(block_t *b)
     g_cpu.exit_req = 1;   /* the current block may be the one that changed */
 }
 
+uint64_t g_smc_calls;
+
 void smc_write(uint32_t a, uint32_t len)
 {
     st.smc_writes++;
+    g_smc_calls++;
     uint32_t end = a + len;
     for (uint32_t pg = a >> PAGE_SHIFT; pg <= (end - 1) >> PAGE_SHIFT; pg++) {
         plist_t *p = &pages[pg];
@@ -134,12 +155,11 @@ void blocks_flush_dead(void)
     while (dead) {
         block_t *b = dead;
         dead = b->dnext;
-        free(b);   /* JIT code is reclaimed when its buffer is recycled */
+        free(b->in_slots);
+        free(b);
     }
 }
 
-/* exec CacheClearU()/CacheClearE(): programs that load or generate code call
- * these; our write tracking already covers it, so this is just a safety net. */
 void blocks_flush_range(uint32_t a, uint32_t len)
 {
     if (len == 0xFFFFFFFFu) {
@@ -161,7 +181,36 @@ void translate_stats(void)
     fprintf(stderr, "[ami68x] blocks translated: %llu (%llu insns, avg %.1f/block), JIT-compiled: %llu\n",
             (unsigned long long)st.translated, (unsigned long long)st.insns,
             st.translated ? (double)st.insns / st.translated : 0.0, (unsigned long long)st.jitted);
-    fprintf(stderr, "[ami68x] blocks executed: %llu, code-page writes: %llu, blocks invalidated: %llu\n",
+    fprintf(stderr, "[ami68x] dispatcher entries: %llu, code-chunk writes: %llu, blocks invalidated: %llu\n",
             (unsigned long long)g_cpu.blocks_run, (unsigned long long)st.smc_writes,
             (unsigned long long)st.invalidated);
+}
+
+/* ------------------------------------------------------------------ */
+/* Run loop                                                            */
+
+void cpu_run(cpu_t *c)
+{
+    while (!c->stop_run) {
+        if (c->call_depth == 0 && jit_needs_reset()) {
+            blocks_flush_range(0, 0xFFFFFFFFu);
+            blocks_flush_dead();
+            jit_reset();
+            c->exit_req = 0;
+        }
+        block_t *b = block_get(c->pc);
+        if (c->last_slot) {                     /* a JIT block exited through a chainable jump */
+            if (b->native) jit_link(c->last_slot, b);
+            c->last_slot = NULL;
+        }
+        if (b->native) { jit_ibtc_set(b); b->native(c); }
+        else exec_block_interp(c, b);
+        c->blocks_run++;
+        if (c->exit_req) {
+            c->exit_req = 0;
+            c->last_slot = NULL;
+            if (c->call_depth == 0) blocks_flush_dead();
+        }
+    }
+    c->stop_run = 0;
 }

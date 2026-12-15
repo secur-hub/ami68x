@@ -1,6 +1,7 @@
 build/
 ami68x
 tests/cputest
+tests/jittest
 tests/bin/
 tests/aminet/
 __pycache__/

@@ -172,7 +172,7 @@ static void copy_guest(uint32_t src, uint32_t dst, uint32_t n)
 {
     if (!n) return;
     memmove(H(dst), H(src), n);
-    for (uint32_t pg = dst >> PAGE_SHIFT; pg <= (dst + n - 1) >> PAGE_SHIFT; pg++)
+    for (uint32_t pg = dst >> SMC_SHIFT; pg <= (dst + n - 1) >> SMC_SHIFT; pg++)
         if (g_codepage[pg]) { smc_write(dst, n); break; }
 }
 
