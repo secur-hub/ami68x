@@ -17,6 +17,7 @@ typedef struct {
     int rawkey;          /* Amiga raw key code, -1 if none */
     int vanilla;         /* character for control keys (Return, Esc...), -1 if none */
     int qual;            /* Amiga qualifier bits */
+    int key;             /* DE_KEY: lowercase ASCII of the key, 0 if none (menu shortcuts) */
     char text[16];       /* DE_TEXT: ISO-8859-1 characters */
     int w, h;            /* DE_RESIZE: new logical size */
     int gained;          /* DE_FOCUS */

@@ -244,6 +244,7 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             ev->type = DE_KEY; ev->d = from_id(e.key.windowID);
             ev->down = e.type == SDL_KEYDOWN;
             ev->rawkey = rawkey(e.key.keysym.scancode);
+            if (e.key.keysym.sym >= 32 && e.key.keysym.sym < 127) ev->key = (int)e.key.keysym.sym;
             if (e.key.repeat) ev->qual |= 0x0200;
             switch (e.key.keysym.sym) {
             case SDLK_RETURN: case SDLK_KP_ENTER: ev->vanilla = 13; break;
