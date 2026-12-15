@@ -1729,15 +1729,17 @@ static int has_wild(const char *p)
     return 0;
 }
 
-/* ParsePattern stores the source pattern verbatim (plus a marker byte) in
- * the destination buffer; MatchPattern reads it back. */
+/* ParsePattern stores a wildcard pattern verbatim after a marker byte in
+ * the destination buffer, and MatchPattern reads it back.  A pattern without
+ * wildcards is copied as it is, as the real one does: an empty pattern gives
+ * an empty buffer, which reqtools takes for "no filter". */
 static int do_parse_pattern(uint32_t src, uint32_t dst, uint32_t len)
 {
     char *p = host_str(src);
     int wild = has_wild(p);
-    if (strlen(p) + 2 > len) { free(p); return -1; }
-    wr8(dst, wild ? 0x80 : 0x81);
-    guest_strncpy(dst + 1, p, len - 1);
+    if (strlen(p) + 1 + (wild ? 1u : 0u) > len) { free(p); return -1; }
+    if (wild) { wr8(dst, 0x80); guest_strncpy(dst + 1, p, len - 1); }
+    else guest_strncpy(dst, p, len);
     free(p);
     return wild;
 }

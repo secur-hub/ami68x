@@ -711,8 +711,60 @@ static const native_def_t gfx_dispdb_natives[] = {
     { "BestModeIDA", g_BestModeIDA }, { 0, 0 }
 };
 
+
+/* ViewPortExtra for VideoControl(VTAG_VIEWPORTEXTRA_GET) and GfxLookUp():
+ * one per screen, its DisplayClip the whole screen */
+static struct { gscreen_t *s; uint32_t vpe; } vpes[16];
+
+static uint32_t screen_vpe(gscreen_t *s)
+{
+    if (!s) return 0;
+    int free_i = -1;
+    for (int i = 0; i < 16; i++) {
+        if (vpes[i].s == s) return vpes[i].vpe;
+        if (!vpes[i].s && free_i < 0) free_i = i;
+    }
+    if (free_i < 0) return 0;
+    uint32_t v = mem_alloc(64, MEMF_PUBLIC | MEMF_CLEAR);
+    wr8(v + 8, 0xFE);                                          /* ln_Type: NT_GRAPHICS */
+    wr32(v + 24, s->guest + 44);                               /* ViewPort */
+    wr16(v + 28, 0); wr16(v + 30, 0);
+    wr16(v + 32, (uint32_t)(s->w - 1)); wr16(v + 34, (uint32_t)(s->h - 1));   /* DisplayClip */
+    vpes[free_i].s = s;
+    vpes[free_i].vpe = v;
+    if (s->cmap) wr32(s->cmap + 8, v);                         /* cm_vpe */
+    return v;
+}
+
+NATIVE(g_VideoControl)
+{
+    gscreen_t *s = screen_by_cm(A(0));
+    for (uint32_t t = A(1); t;) {
+        uint32_t tag = rd32(t);
+        if (tag == 0) break;                                   /* VTAG_END_CM */
+        if (tag == 2) { t = rd32(t + 4); continue; }
+        if (tag == 0x80000013) wr32(t + 4, screen_vpe(s));     /* VTAG_VIEWPORTEXTRA_GET: in ti_Data */
+        else if (tag == 0x80000081 || tag == 0x80000083 || tag == 0x80000085 || tag == 0x80000032 ||
+                 tag == 0x8000003C || tag == 0x80000039 || tag == 0x8000002E) wr32(t + 4, 0);   /* other _GETs: off */
+        t += 8;
+    }
+    D(0) = 0;                                                  /* success */
+    return 0;
+}
+
+NATIVE(g_GfxLookUp)
+{
+    uint32_t n = A(0);
+    D(0) = 0;
+    for (int i = 0; i < 16; i++) if (screens[i] && screens[i]->guest + 44 == n) D(0) = screen_vpe(screens[i]);
+    return 0;
+}
+
+static const native_def_t gfx_video_natives[] = { { "VideoControl", g_VideoControl }, { "GfxLookUp", g_GfxLookUp }, { 0, 0 } };
+
 void rtg_init(void)
 {
     hle_register("cybergraphics.library", cgx_natives);
     hle_register("graphics.library", gfx_dispdb_natives);
+    hle_register("graphics.library", gfx_video_natives);
 }

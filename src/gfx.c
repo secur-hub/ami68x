@@ -484,8 +484,15 @@ static int tgt_get(uint32_t rp, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
     if (!rp) return 0;
-    for (int i = 0; i < MAXBIND; i++) {
-        if (binds[i].rp != rp) continue;
+    /* a copy of a window's RastPort (programs do that) draws where the original does:
+     * same Layer */
+    uint32_t lay = mem_valid(rp, RP_SIZE) ? rd32(rp + RP_LAYER) : 0;
+    int bi = -1;
+    for (int i = 0; i < MAXBIND && bi < 0; i++) if (binds[i].rp == rp) bi = i;
+    for (int i = 0; i < MAXBIND && bi < 0 && lay; i++)
+        if (binds[i].rp && rd32(binds[i].rp + RP_LAYER) == lay && rd32(binds[i].rp + RP_BITMAP) == rd32(rp + RP_BITMAP)) bi = i;
+    for (int i = (bi < 0 ? MAXBIND : bi); i < MAXBIND; i++) {
+        if (i != bi) continue;
         bind_t *b = &binds[i];
         t->cv = b->cv;
         t->ox = b->ox; t->oy = b->oy;
@@ -745,7 +752,7 @@ static int font_width(const fontinfo_t *f, const uint8_t *s, int n, int style, i
         if (gx < lo) lo = gx;
         int right = gx + w - 1 + ((style & 2) ? f->smear : 0) + ((style & 4) ? f->ysize / 2 : 0);
         if (right > hi) hi = right;
-        x += kern + adv + ((style & 2) ? f->smear : 0) + spacing;
+        x += kern + adv + spacing;                      /* bold widens the ink, not the advance */
     }
     if (minx) *minx = lo;
     if (maxx) *maxx = n ? hi : 0;
@@ -757,13 +764,21 @@ static int t_text_font(tgt_t *t, const fontinfo_t *f, int x, int ytop, const uin
 {
     int jam2 = mode & JAM2, compl = mode & COMPLEMENT, inv = mode & INVERSVID;
     int bold = (style & 2) != 0, ital = (style & 4) != 0, under = (style & 1) != 0;
+    if ((jam2 || inv) && !compl) {                        /* the background first: bold ink overhangs the next cell */
+        int x0 = x;
+        for (int i = 0; i < n; i++) {
+            int off, w, adv, kern;
+            font_glyph(f, s[i], &off, &w, &adv, &kern);
+            int cell = kern + adv + spacing + (bold && i == n - 1 ? f->smear : 0);
+            for (int r = 0; r < f->ysize; r++)
+                for (int c = 0; c < cell; c++) tput(t, x0 + c, ytop + r, inv ? fg : bg, 0);
+            x0 += cell;
+        }
+    }
     for (int i = 0; i < n; i++) {
         int off, w, adv, kern;
         font_glyph(f, s[i], &off, &w, &adv, &kern);
-        int cell = kern + adv + (bold ? f->smear : 0) + spacing;
-        if ((jam2 || inv) && !compl)                      /* the background of the cell */
-            for (int r = 0; r < f->ysize; r++)
-                for (int c = 0; c < cell; c++) tput(t, x + c, ytop + r, inv ? fg : bg, 0);
+        int cell = kern + adv + spacing;
         for (int r = 0; r < f->ysize; r++) {
             const uint8_t *row = f->data + r * f->mod;
             int sh = ital ? (f->base - r) / 2 : 0;
@@ -826,6 +841,34 @@ void gfx_rp_fill(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode)
 {
     tgt_t t;
     if (tgt_get(rp, &t)) t_fill(&t, x0, y0, x1, y1, pen, mode & COMPLEMENT);
+}
+
+/* RectFill through an area pattern (SetAfPt): rows of 16-bit words, 2^|size|
+   rows, aligned to the RastPort's coordinates.  JAM1 draws the set bits in
+   fg, JAM2 also the clear ones in bg, COMPLEMENT inverts the set bits. */
+void gfx_rp_fill_pat(uint32_t rp, int x0, int y0, int x1, int y1, int fg, int bg, int mode, uint32_t pat, int size)
+{
+    tgt_t t;
+    if (x1 < x0 || y1 < y0 || !tgt_get(rp, &t)) return;
+    if (size < 0) size = -size;
+    if (size > 8) size = 8;
+    int rows = 1 << size, cmp = mode & COMPLEMENT, jam2 = (mode & JAM2) != 0;
+    if (mode & 4) { int tmp = fg; fg = bg; bg = tmp; }   /* INVERSVID */
+    for (int y = y0; y <= y1; y++) {
+        uint16_t w = rd16(pat + 2u * (uint32_t)(y & (rows - 1)));
+        if (w == 0xFFFF || w == 0) {
+            if (w) t_fill(&t, x0, y, x1, y, fg, cmp);
+            else if (jam2 && !cmp) t_fill(&t, x0, y, x1, y, bg, 0);
+            continue;
+        }
+        for (int x = x0; x <= x1;) {
+            int bit = (w >> (15 - (x & 15))) & 1, e = x;
+            while (e < x1 && ((w >> (15 - ((e + 1) & 15))) & 1) == bit) e++;
+            if (bit) t_fill(&t, x, y, e, y, fg, cmp);
+            else if (jam2 && !cmp) t_fill(&t, x, y, e, y, bg, 0);
+            x = e + 1;
+        }
+    }
 }
 
 void gfx_rp_text(uint32_t rp, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode)
@@ -1096,7 +1139,11 @@ NATIVE(g_PolyDraw)
 NATIVE(g_RectFill)
 {
     uint32_t rp = A(1);
-    gfx_rp_fill(rp, (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), rd8(rp + RP_FGPEN), rp_mode(rp));
+    if (rd32(rp + RP_AREAPTRN))
+        gfx_rp_fill_pat(rp, (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), rd8(rp + RP_FGPEN), rd8(rp + RP_BGPEN),
+                        rp_mode(rp), rd32(rp + RP_AREAPTRN), (int8_t)rd8(rp + RP_AREAPTSZ));
+    else
+        gfx_rp_fill(rp, (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), rd8(rp + RP_FGPEN), rp_mode(rp));
     gfx_after_draw();
     return 0;
 }

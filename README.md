@@ -333,6 +333,32 @@ stringa BOOPSI (MUI ci scrive i colori: senza, scriveva su ExecBase),
 `NextDosEntry`, `FindDosEntry`) e le AppWindow di workbench.library. Le
 tabelle di salto di commodities, rexxsyslib, lowlevel e amigaguide vengono
 dai file `.sfd` dell'NDK 3.2 (`tools/gen_lvo.py` ora legge anche quelli).
+
+### ReqTools
+
+La vera `reqtools.library` 2.x di Aminet (`util/libs/ReqToolsUsr`) e la sua
+demo girano senza modifiche: requester di messaggio con lo sfondo a trama,
+stringa, numero, file (anche a selezione multipla e di cassetti), font,
+palette, volumi e modi video.
+
+```sh
+R=tests/aminet/reqtools/ReqTools
+cd $R/Demo && ami68x -A LIBS=$R/libs ./demo
+```
+
+![reqtools](docs/reqtools.png)
+
+Per reqtools sono serviti: `VideoControl` con la ViewPortExtra (da lì prende
+l'area visibile e quindi la misura dei requester), il riempimento con
+pattern di `RectFill` (`SetAfPt`) e di `fillrectclass` (`IA_APattern`,
+`IA_Mode`), la catena `NextImage` seguita anche dopo le immagini BOOPSI,
+l'ordine di disegno di Intuition (i gadget GadTools, marcati
+`GTYP_GADTOOLS`, dopo gli altri e dall'ultimo al primo: così lo sfondo,
+creato per ultimo, finisce sotto i pulsanti), il grassetto che non allarga
+il passo dei caratteri, `ParsePattern` che copia tali e quali i pattern
+senza caratteri jolly (un pattern vuoto vuol dire "nessun filtro"),
+`ViewPort.RasInfo` (da cui il palette requester legge la profondità) e
+`InitRequester`.
 `AMI68X_WATCH=indirizzo` segnala il blocco che cambia un long in memoria:
 così si è trovata la scrittura su ExecBase.
 
@@ -558,8 +584,8 @@ tradotta inline.
 
 ## Prossimi passi
 
-1. Handler AmigaDOS caricati da disco (oggi i pacchetti li serve ami68x), priorità dei task.
-2. reqtools, e le classi di AmigaOS 3.x che MUI e altri chiedono (colorwheel, gradientslider).
+1. Handler AmigaDOS caricati da disco (oggi i pacchetti li serve ami68x).
+2. Le classi di AmigaOS 3.x che MUI e altri chiedono (colorwheel, gradientslider).
 3. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 

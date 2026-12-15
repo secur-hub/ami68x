@@ -42,7 +42,9 @@ struct gscreen {
 /* RastPort / BitMap / font field offsets (NDK 3.2) */
 #define RP_LAYER 0
 #define RP_BITMAP 4
+#define RP_AREAPTRN 8
 #define RP_MASK 24
+#define RP_AREAPTSZ 29
 #define RP_FGPEN 25
 #define RP_BGPEN 26
 #define RP_AOLPEN 27
@@ -88,6 +90,7 @@ uint32_t  gfx_default_font(void);
 /* drawing through a RastPort with explicit pens (for intuition) */
 void      gfx_rp_line(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode);
 void      gfx_rp_fill(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode);
+void      gfx_rp_fill_pat(uint32_t rp, int x0, int y0, int x1, int y1, int fg, int bg, int mode, uint32_t pat, int size);
 void      gfx_rp_text(uint32_t rp, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode);
 void      gfx_rp_image(uint32_t rp, uint32_t image, int x, int y);
 void      gfx_rp_pixels(uint32_t rp, int dx, int dy, int w, int h, const uint32_t *rgb, const uint8_t *pens,

@@ -307,6 +307,36 @@ else
     echo "skip: mui (needs tests/aminet/mui38usr and Python PIL)"
 fi
 
+# ReqTools 2.x from Aminet (util/libs/ReqToolsUsr), if extracted: the demo's
+# requesters draw their backdrop pattern under the buttons, the file
+# requester lists the drawer and the palette requester opens
+RT="$OLDPWD/tests/aminet/reqtools/ReqTools"
+if [ -f "$RT/Demo/demo" ] && python3 -c "import PIL" 2>/dev/null; then
+    mkdir -p rtsnap
+    ev="1000:snap:rt1;"; t=1000
+    for i in $(seq 1 36); do ev="$ev$((t+200)):key:return;"; t=$((t+600)); [ $i = 25 ] && ev="$ev$((t+300)):snap:rtfile;"; done
+    (cd "$RT/Demo" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/rtsnap" AMI68X_EVENTS="$ev$((t+800)):snap:rtpal;$((t+1200)):quit" \
+        timeout 60 "$A" -A LIBS="$RT/libs" ./demo >/dev/null 2>&1)
+    res=$(python3 -c "
+import sys
+from PIL import Image
+d = sys.argv[1]
+a = Image.open(d + '/rt1.bmp').convert('RGB')
+pat = len(set(a.getpixel((x, 75)) for x in range(5, 12)))          # backdrop: two pens alternating
+btn = sum(a.getpixel((x, y)) == (0, 0, 0) for x in range(105, 230) for y in range(68, 78))   # the button's text
+f = Image.open(d + '/rtfile.bmp').convert('RGB')
+lst = sum(f.getpixel((x, y)) == (0, 0, 0) for x in range(12, 60) for y in range(12, 20))      # 'demo' listed
+p = Image.open(d + '/rtpal.bmp')
+print(a.size == (334, 84) and pat == 2 and btn > 30, f.size == (330, 282) and lst > 10, p.size == (256, 116))
+" "$W/rtsnap" 2>/dev/null)
+    set -- $res
+    if [ "$1" = True ]; then echo "ok    reqtools: requester con sfondo a trama e pulsante"; else echo "FAIL  reqtools: requester ($res)"; status=1; fi
+    if [ "$2" = True ]; then echo "ok    reqtools: il file requester elenca il cassetto"; else echo "FAIL  reqtools: file requester ($res)"; status=1; fi
+    if [ "$3" = True ]; then echo "ok    reqtools: palette requester aperto"; else echo "FAIL  reqtools: palette requester ($res)"; status=1; fi
+else
+    echo "skip: reqtools (needs tests/aminet/reqtools and Python PIL)"
+fi
+
 # the JIT drops condition codes its successor overwrites: patching that
 # successor must retranslate the block (exit code 0; 255 = stale flags)
 "$A" "$V/bin/vasmm68k_mot" -quiet -no-opt -Fhunkexe -nosym -o smcflag smcflag.s >/dev/null
@@ -329,7 +359,7 @@ if [ -f $X/clR8x13.pcf.gz ] && python3 -c "import PIL" 2>/dev/null; then
              "OpenFont trova cleanprop in memoria: si" "OpenFont di un font assente: NULL" \
              "TextLength proporzionale \"Amiga illumina\": 98" "TextExtent \"Testo\": 38 x 13, y da -10 a 2" \
              "TextFit in 40 pixel: 5 caratteri (38 pixel)" "TextLength fisso \"Amiga illumina\": 112" \
-             "TextLength in grassetto: 45" "fine"; do
+             "TextLength in grassetto: 40" "fine"; do
         fcheck "$e"
     done
 else
