@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -102,6 +102,36 @@ for e in "processo creato: si" "FindTask trova il figlio: si" "figlio: parto" "i
          "SystemTags asincrono: 0" "uscita del comando: asincrono" "[CLI " "uscita di Run: run" "fine"; do
     check processi "$e" ""
 done
+# overlapping windows on a custom screen: drag by the title bar, depth gadget,
+# size gadget; the composed screen is checked pixel by pixel
+EV7="300:snap:l1;400:down:@120:65;450:move:@170:105;500:up:@170:105;600:snap:l2;700:click:@262:105;800:snap:l3"
+EV7="$EV7;900:down:@275:185;950:move:@245:165;1000:up:@245:165;1100:snap:l4;1200:close"
+for e in "A in 10,20  B in 80,60" "B ora in 130,100 dimensioni 150x90" "B ora in 130,100 dimensioni 120x70" "dopo MoveWindow: A in 110,20" "fine"; do
+    check livelli "$e" "$EV7"
+done
+mkdir -p snap
+SDL_VIDEODRIVER=dummy AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="$EV7" timeout 30 "$A" livelli >/dev/null 2>&1
+if python3 -c "import PIL" 2>/dev/null; then
+    python3 - "$W/snap" <<'PY' || status=1
+import sys
+from PIL import Image
+d = sys.argv[1]
+px = lambda n, x, y: Image.open("%s/%s.bmp" % (d, n)).convert("RGB").getpixel((x, y))
+green, blue = (85, 221, 85), (0, 68, 221)
+tests = [("B sopra A", px("l1", 150, 105) == green),
+         ("A ricompare dove B era sopra", px("l2", 100, 90) == blue),
+         ("B trascinata: la sua barra in 135,105", px("l2", 135, 105) not in (green, blue)),
+         ("gadget di profondita': A davanti a B", px("l3", 135, 105) == blue),
+         ("B ancora visibile dietro A", px("l3", 200, 150) == green),
+         ("B ridimensionata", px("l3", 240, 160) == green and px("l4", 240, 160) != green)]
+bad = 0
+for name, ok in tests:
+    print("%s livelli: %s" % ("ok   " if ok else "FAIL ", name))
+    bad += not ok
+sys.exit(1 if bad else 0)
+PY
+fi
+
 # diskfont.library: Amiga fonts made from the X11 "Clean" fonts
 X=/usr/share/fonts/X11/misc
 if [ -f $X/clR8x13.pcf.gz ] && python3 -c "import PIL" 2>/dev/null; then

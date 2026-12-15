@@ -66,8 +66,11 @@ static uint64_t now_ms(void)
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
+void (*g_compose_hook)(void);
+
 void gfx_present_all(void)
 {
+    if (g_compose_hook) g_compose_hook();
     for (int i = 0; i < MAXCV; i++) {
         canvas_t *cv = canvases[i];
         if (cv && cv->dirty && cv->disp && cv->scr) {

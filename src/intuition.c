@@ -149,6 +149,8 @@ typedef struct {
     uint64_t last_tick;
     int serial;
     int pgrab, pdrag;            /* proportional gadget being dragged */
+    int layered;                 /* on a custom screen: own canvas, composed onto the screen */
+    int dragx, dragy;            /* title bar drag / size gadget: grab point */
 } iwin_t;
 
 #define MAXWIN 32
@@ -164,6 +166,8 @@ static void bo_draw_image(uint32_t rp, uint32_t img, int x, int y, int state, ui
 static void prop_render(iwin_t *iw, uint32_t rp, uint32_t g, int x, int y, int w, int h);
 static void bo_string_done(iwin_t *iw, uint32_t g);
 static uint32_t bo_do_n(uint32_t obj, int n, const uint32_t *w);
+static void restack(iwin_t *iw, int front);
+static void clamp_layered(iwin_t *iw);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
 static uint32_t ibase;
@@ -321,13 +325,14 @@ static void wb_init(void)
 
 static void draw_screen_bar(gscreen_t *s)
 {
-    if (!s->cv) return;
+    canvas_t *cv = s->bg ? s->bg : s->cv;
+    if (!cv) return;
     char *t = guest_title(rd32(s->guest + S_TITLE));
-    cv_fill(s->cv, 0, 0, s->w - 1, 9, pen(s, P_BARBLOCK));
-    cv_line(s->cv, 0, 10, s->w - 1, 10, pen(s, P_BARTRIM));
+    cv_fill(cv, 0, 0, s->w - 1, 9, pen(s, P_BARBLOCK));
+    cv_line(cv, 0, 10, s->w - 1, 10, pen(s, P_BARTRIM));
     int n = (int)strlen(t);
     if (n > (s->w - 10) / 8) n = (s->w - 10) / 8;
-    cv_text(s->cv, 5, 1, t, n, pen(s, P_BARDETAIL), 0, 0);
+    cv_text(cv, 5, 1, t, n, pen(s, P_BARDETAIL), 0, 0);
     free(t);
 }
 
@@ -395,9 +400,11 @@ NATIVE(i_OpenScreenTagList)
         return 0;
     }
     free(t);
-    gfx_bind(s->guest + S_RASTPORT, s->cv, 0, 0, 0, 0, w - 1, h - 1);
-    cv_fill(s->cv, 0, 0, w - 1, h - 1, 0);
+    s->bg = canvas_new(w, h, s);                        /* the screen's own layer */
+    gfx_bind(s->guest + S_RASTPORT, s->bg, 0, 0, 0, 0, w - 1, h - 1);
+    cv_fill(s->bg, 0, 0, w - 1, h - 1, 0);
     draw_screen_bar(s);
+    s->zdirty = 1;
     cscreens[si] = s;
     if (!t0_ms) t0_ms = now_ms();
     update_pump();
@@ -423,10 +430,12 @@ NATIVE(i_CloseScreen)
     gscreen_t *s = find_screen(A(0));
     if (!s || s->is_wb) { D(0) = 0; return 0; }
     for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i]->scr == s) { D(0) = 0; return 0; }  /* windows still open */
+    gfx_present_all();
     snapshot(s->cv, "screen");
     gfx_unbind(s->guest + S_RASTPORT);
     disp_close(s->cv->disp);
     canvas_free(s->cv);
+    canvas_free(s->bg);
     gfx_unregister_screen(s);
     for (int i = 0; i < 8; i++) if (cscreens[i] == s) cscreens[i] = NULL;
     if (ibase) { wr32(ibase + IB_FIRSTSCREEN, wb.guest); wr32(ibase + IB_ACTIVESCREEN, wb.guest); }
@@ -547,7 +556,9 @@ static void reclaim(void)
 /* ------------------------------------------------------------------ */
 /* Drawing the window frame and gadgets                                */
 
-static void win_origin(iwin_t *iw, int *ox, int *oy) { *ox = iw->own ? 0 : iw->x; *oy = iw->own ? 0 : iw->y; }
+/* every window draws into a canvas of its own (Workbench: the native window;
+ * custom screen: a backing store composed onto the screen) */
+static void win_origin(iwin_t *iw, int *ox, int *oy) { (void)iw; *ox = 0; *oy = 0; }
 
 static void frame_line(iwin_t *iw, int x0, int y0, int x1, int y1, int p)
 {
@@ -960,7 +971,9 @@ NATIVE(i_OpenWindowTagList)
             return 0;
         }
     } else {
-        iw->cv = s->cv;
+        iw->cv = canvas_new(w, h, s);
+        iw->layered = 1;
+        s->zdirty = 1;
     }
     int ox, oy;
     win_origin(iw, &ox, &oy);
@@ -1007,6 +1020,7 @@ NATIVE(i_CloseWindow)
     gfx_unbind(iw->rp);
     if (iw->brp) gfx_unbind(iw->brp);
     if (iw->own) { disp_close(iw->cv->disp); canvas_free(iw->cv); }
+    if (iw->layered) { iw->scr->zdirty = 1; canvas_free(iw->cv); iw->cv = NULL; }
     /* unlink from the screen */
     uint32_t sp = iw->scr->guest + S_FIRSTWINDOW;
     for (uint32_t w = rd32(sp), prev = 0; w; prev = w, w = rd32(w + W_NEXTWINDOW)) {
@@ -1060,10 +1074,62 @@ NATIVE(i_SetWindowTitles)
 
 NATIVE(i_RefreshWindowFrame) { iwin_t *iw = find_win(A(0)); if (iw) { draw_frame(iw); gfx_after_draw(); } return 0; }
 NATIVE(i_ActivateWindow) { iwin_t *iw = find_win(A(0)); if (iw) { activate(iw); if (iw->own) disp_raise(iw->cv->disp); } return 0; }
-NATIVE(i_WindowToFront) { iwin_t *iw = find_win(A(0)); if (iw && iw->own) disp_raise(iw->cv->disp); return 0; }
+NATIVE(i_WindowToFront)
+{
+    iwin_t *iw = find_win(A(0));
+    if (iw && iw->own) disp_raise(iw->cv->disp);
+    if (iw && iw->layered) restack(iw, 1);
+    return 0;
+}
+
+NATIVE(i_WindowToBack) { iwin_t *iw = find_win(A(0)); if (iw && iw->layered) restack(iw, 0); return 0; }
+
+NATIVE(i_MoveWindowInFrontOf)
+{
+    iwin_t *iw = find_win(A(0)), *other = find_win(A(1));
+    if (!iw || !other || !iw->layered || other->scr != iw->scr) return 0;
+    for (int i = 0; i < MAXWIN; i++)                    /* make room above 'other' */
+        if (wins[i] && wins[i] != iw && wins[i]->serial > other->serial) wins[i]->serial++;
+    iw->serial = other->serial + 1;
+    win_serial++;
+    iw->scr->zdirty = 1;
+    return 0;
+}
 NATIVE(i_Nop) { return 0; }
 NATIVE(i_Zero) { D(0) = 0; return 0; }
 NATIVE(i_True) { D(0) = DOSTRUE; return 0; }
+
+/* windows on custom screens: keep them on the screen, restack them */
+static void clamp_layered(iwin_t *iw)
+{
+    gscreen_t *s = iw->scr;
+    if (iw->x + iw->w > s->w) iw->x = s->w - iw->w;
+    if (iw->y + iw->h > s->h) iw->y = s->h - iw->h;
+    if (iw->x < 0) iw->x = 0;
+    if (iw->y < 0) iw->y = 0;
+    s->zdirty = 1;
+}
+
+static int is_backdrop(iwin_t *iw) { return (rd32(iw->win + W_FLAGS) & WFLG_BACKDROP) != 0; }
+
+static void restack(iwin_t *iw, int front)
+{
+    if (front) iw->serial = ++win_serial;
+    else {
+        int lo = iw->serial;
+        for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i]->scr == iw->scr && wins[i]->serial < lo) lo = wins[i]->serial;
+        iw->serial = lo - 1;
+    }
+    iw->scr->zdirty = 1;
+}
+
+/* the top non-backdrop window of a screen? */
+static int is_frontmost(iwin_t *iw)
+{
+    for (int i = 0; i < MAXWIN; i++)
+        if (wins[i] && wins[i] != iw && wins[i]->scr == iw->scr && !is_backdrop(wins[i]) && wins[i]->serial > iw->serial) return 0;
+    return 1;
+}
 
 static void resize_window(iwin_t *iw, int w, int h, int from_host)
 {
@@ -1072,9 +1138,10 @@ static void resize_window(iwin_t *iw, int w, int h, int from_host)
     if (w == iw->w && h == iw->h) return;
     int oldw = iw->w, oldh = iw->h;
     iw->w = w; iw->h = h;
-    if (iw->own) {
+    if (iw->own || iw->layered) {
         canvas_resize(iw->cv, w, h);
-        if (!from_host) disp_resize(iw->cv->disp, w, h);
+        if (iw->own && !from_host) disp_resize(iw->cv->disp, w, h);
+        if (iw->layered) iw->scr->zdirty = 1;
         /* new areas get the background pen; the old frame is redrawn */
         if (w > oldw) cv_fill(iw->cv, oldw - iw->br, 0, w - 1, h - 1, pen(iw->scr, P_BACKGROUND));
         if (h > oldh) cv_fill(iw->cv, 0, oldh - iw->bb, w - 1, h - 1, pen(iw->scr, P_BACKGROUND));
@@ -1096,9 +1163,9 @@ NATIVE(i_MoveWindow)
     iw->x += (int16_t)D(0);
     iw->y += (int16_t)D(1);
     if (iw->own) disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
+    if (iw->layered) clamp_layered(iw);
     set_geometry(iw);
     bind_rps(iw);
-    if (!iw->own) draw_frame(iw);
     post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
     return 0;
 }
@@ -1111,6 +1178,7 @@ NATIVE(i_ChangeWindowBox)
     iw->y = (int16_t)D(1);
     if (iw->own) disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
     resize_window(iw, (int16_t)D(2), (int16_t)D(3), 0);
+    if (iw->layered) clamp_layered(iw);
     set_geometry(iw);
     bind_rps(iw);
     return 0;
@@ -1459,10 +1527,13 @@ static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by
                   i == hl, enabled && (rd16(it + MI_FLAGS) & ITEMENABLED));
 }
 
+/* menus are drawn on what is shown: the native window, or the composed screen */
+static canvas_t *menu_cv(iwin_t *iw) { return iw->layered ? iw->scr->cv : iw->cv; }
+
 static void menu_render(void)
 {
     iwin_t *iw = ms.iw;
-    canvas_t *cv = iw->cv;
+    canvas_t *cv = menu_cv(iw);
     gscreen_t *s = iw->scr;
     memcpy(cv->pix, ms.saved, (size_t)cv->w * cv->h);
     gfx_bind(scratch_rp, cv, 0, 0, 0, 0, cv->w - 1, cv->h - 1);
@@ -1549,8 +1620,10 @@ static void menu_track(int x, int y)
 static void menu_begin(iwin_t *iw, int x, int y)
 {
     ms.iw = iw;
-    ms.saved = malloc((size_t)iw->cv->w * iw->cv->h);
-    memcpy(ms.saved, iw->cv->pix, (size_t)iw->cv->w * iw->cv->h);
+    if (iw->layered) gfx_present_all();                /* compose the screen first */
+    canvas_t *mc = menu_cv(iw);
+    ms.saved = malloc((size_t)mc->w * mc->h);
+    memcpy(ms.saved, mc->pix, (size_t)mc->w * mc->h);
     ms.menu = ms.item = ms.sub = -1;
     menu_render();
     menu_track(x, y);
@@ -1559,8 +1632,10 @@ static void menu_begin(iwin_t *iw, int x, int y)
 static void menu_cancel(void)
 {
     if (!ms.iw) return;
-    memcpy(ms.iw->cv->pix, ms.saved, (size_t)ms.iw->cv->w * ms.iw->cv->h);
-    ms.iw->cv->dirty = 1;
+    canvas_t *mc = menu_cv(ms.iw);
+    memcpy(mc->pix, ms.saved, (size_t)mc->w * mc->h);
+    mc->dirty = 1;
+    if (ms.iw->layered) ms.iw->scr->zdirty = 1;
     free(ms.saved);
     ms.saved = NULL;
     ms.iw = NULL;
@@ -1841,19 +1916,73 @@ static const native_def_t gadtools_natives[] = {
 static int gt_kind(gtgad_t *gt) { return gt->kind; }
 
 /* ------------------------------------------------------------------ */
+/* Custom screens: the screen's own layer, then its windows back to    */
+/* front, each from its backing store (smart refresh for everybody).   */
+
+static int z_cmp(const void *pa, const void *pb)
+{
+    iwin_t *a = *(iwin_t *const *)pa, *b = *(iwin_t *const *)pb;
+    if (is_backdrop(a) != is_backdrop(b)) return is_backdrop(a) ? -1 : 1;
+    return a->serial - b->serial;
+}
+
+static int screen_windows(gscreen_t *s, iwin_t **list)
+{
+    int n = 0;
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] && wins[i]->layered && wins[i]->scr == s) list[n++] = wins[i];
+    qsort(list, (size_t)n, sizeof *list, z_cmp);
+    return n;
+}
+
+static void compose_screen(gscreen_t *s)
+{
+    iwin_t *list[MAXWIN];
+    int n = screen_windows(s, list), dirty = s->zdirty || s->bg->dirty;
+    for (int i = 0; i < n; i++) if (list[i]->cv->dirty) dirty = 1;
+    if (!dirty) return;
+    memcpy(s->cv->pix, s->bg->pix, (size_t)s->w * s->h);
+    for (int i = 0; i < n; i++) {
+        iwin_t *w = list[i];
+        canvas_t *wc = w->cv;
+        for (int y = 0; y < wc->h; y++) {
+            int sy = w->y + y;
+            if (sy < 0 || sy >= s->h) continue;
+            int x0 = w->x < 0 ? -w->x : 0, x1 = wc->w;
+            if (w->x + x1 > s->w) x1 = s->w - w->x;
+            if (x1 > x0) memcpy(s->cv->pix + (size_t)sy * s->w + w->x + x0, wc->pix + (size_t)y * wc->w + x0, (size_t)(x1 - x0));
+        }
+        wc->dirty = 0;
+    }
+    s->bg->dirty = 0;
+    s->zdirty = 0;
+    if (ms.iw && ms.iw->layered && ms.iw->scr == s) {  /* menus stay on top */
+        memcpy(ms.saved, s->cv->pix, (size_t)s->w * s->h);
+        menu_render();
+    }
+    s->cv->dirty = 1;
+}
+
+static void compose_all(void)
+{
+    for (int i = 0; i < 8; i++) if (cscreens[i] && cscreens[i]->bg) compose_screen(cscreens[i]);
+}
+
+/* ------------------------------------------------------------------ */
 /* Input                                                               */
 
 static iwin_t *win_for_disp(disp_t *d, int sx, int sy, int *wx, int *wy)
 {
     for (int i = 0; i < MAXWIN; i++)
         if (wins[i] && wins[i]->own && wins[i]->cv->disp == d) { *wx = sx; *wy = sy; return wins[i]; }
-    /* a custom screen: the topmost window under the pointer, else the active one */
+    /* a custom screen: the window holding the mouse, else the topmost one under
+     * the pointer, else the active one */
     iwin_t *best = NULL, *act = NULL;
     for (int i = 0; i < MAXWIN; i++) {
         iwin_t *w = wins[i];
-        if (!w || w->own || !w->scr->cv || w->scr->cv->disp != d) continue;
+        if (!w || !w->layered || !w->scr->cv || w->scr->cv->disp != d) continue;
+        if (w->pressed) { best = w; act = NULL; break; }
         if (w->active) act = w;
-        if (sx >= w->x && sy >= w->y && sx < w->x + w->w && sy < w->y + w->h && (!best || w->serial > best->serial)) best = w;
+        if (sx >= w->x && sy >= w->y && sx < w->x + w->w && sy < w->y + w->h && (!best || z_cmp(&w, &best) > 0)) best = w;
     }
     if (!best) best = act;
     if (best) { *wx = sx - best->x; *wy = sy - best->y; }
@@ -1952,6 +2081,25 @@ static void handle(const disp_event_t *ev)
         set_mouse(iw, wx, wy);
         if (iw->pressed == 4 && gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 1, (uint32_t)ev->qual);
         if (iw->pressed == 5 && !bo_input(iw, iw->pgad, wx, wy, 1, (uint32_t)ev->qual)) iw->pressed = 0;
+        if (iw->pressed == 7) {                          /* dragging by the title bar */
+            iw->x += wx - iw->dragx;
+            iw->y += wy - iw->dragy;
+            clamp_layered(iw);
+            set_geometry(iw);
+            set_mouse(iw, iw->dragx, iw->dragy);
+        }
+        if (iw->pressed == 8) {                          /* the size gadget */
+            int nw = wx + iw->dragx, nh = wy + iw->dragy;
+            int minw = rd16(iw->win + W_MINWIDTH), minh = rd16(iw->win + W_MINHEIGHT);
+            int maxw = rd16(iw->win + W_MAXWIDTH), maxh = rd16(iw->win + W_MAXHEIGHT);
+            if (nw < minw) nw = minw;
+            if (nh < minh) nh = minh;
+            if (maxw && nw > maxw) nw = maxw;
+            if (maxh && nh > maxh) nh = maxh;
+            if (iw->x + nw > iw->scr->w) nw = iw->scr->w - iw->x;
+            if (iw->y + nh > iw->scr->h) nh = iw->scr->h - iw->y;
+            if (nw != iw->w || nh != iw->h) resize_window(iw, nw, nh, 0);
+        }
         if (iw->pressed == 6 && prop_track(iw, iw->pgad, wx, wy, 1, &iw->pgrab, &iw->pdrag)) {
             render_gadget(iw, iw->pgad);
             gfx_after_draw();
@@ -2024,12 +2172,29 @@ static void handle(const disp_event_t *ev)
                 if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, (uint32_t)ev->qual, g);
                 break;
             }
+            if (iw->layered && !(fl & WFLG_BORDERLESS)) {   /* custom screen: Intuition moves and sizes it */
+                int sb = iw->bb > 2 ? iw->bb : 10;
+                if ((fl & WFLG_SIZEGADGET) && wx >= iw->w - 18 && wy >= iw->h - sb) {
+                    iw->pressed = 8; iw->dragx = iw->w - wx; iw->dragy = iw->h - wy;
+                    break;
+                }
+                if ((fl & WFLG_DRAGBAR) && wy < iw->bt) {
+                    iw->pressed = 7; iw->dragx = wx; iw->dragy = wy;
+                    break;
+                }
+            }
             post(iw, IDCMP_MOUSEBUTTONS, 0x68, (uint32_t)ev->qual, 0);         /* SELECTDOWN */
         } else if (ev->button == 1) {
             int p = iw->pressed;
             iw->pressed = 0;
             if (p == 1) { if (wx < 20 && wy < iw->bt) post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0); break; }
-            if (p == 3) { if (iw->own) disp_raise(iw->cv->disp); break; }
+            if (p == 3) {
+                if (iw->own) disp_raise(iw->cv->disp);
+                if (iw->layered && wx >= iw->w - 23 && wx < iw->w && wy >= 0 && wy < iw->bt) restack(iw, !is_frontmost(iw));
+                break;
+            }
+            if (p == 7) { post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0); break; }
+            if (p == 8) break;
             if (p == 4) { if (gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 2, (uint32_t)ev->qual); break; }
             if (p == 5) { bo_input(iw, iw->pgad, wx, wy, 2, (uint32_t)ev->qual); break; }
             if (p == 6) {
@@ -2112,8 +2277,10 @@ static void scripted(void)
         memset(&ev, 0, sizeof ev);
         ev.rawkey = ev.vanilla = -1;
         ev.d = iw->own ? iw->cv->disp : iw->scr->cv->disp;
-        int ax = nf > 2 ? atoi(f[2]) : 0, ay = nf > 3 ? atoi(f[3]) : 0;
-        if (!iw->own) { ax += iw->x; ay += iw->y; }
+        /* coordinates are relative to the newest window; "@x" means the screen's own */
+        int absolute = nf > 2 && f[2][0] == '@';
+        int ax = nf > 2 ? atoi(f[2] + absolute) : 0, ay = nf > 3 ? atoi(f[3]) : 0;
+        if (!iw->own && !absolute) { ax += iw->x; ay += iw->y; }
         if (!strcmp(f[1], "click") || !strcmp(f[1], "rclick") || !strcmp(f[1], "sclick")) {
             if (f[1][0] == 's') ev.qual = 1;                /* with left Shift */
             ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
@@ -2202,7 +2369,8 @@ static const native_def_t intuition_natives[] = {
     { "ScreenToFront", i_Nop }, { "ScreenToBack", i_Nop }, { "ShowTitle", i_Nop }, { "MakeScreen", i_Zero },
     { "RethinkDisplay", i_Zero }, { "RemakeDisplay", i_Zero },
     { "ModifyIDCMP", i_ModifyIDCMP }, { "SetWindowTitles", i_SetWindowTitles }, { "RefreshWindowFrame", i_RefreshWindowFrame },
-    { "ActivateWindow", i_ActivateWindow }, { "WindowToFront", i_WindowToFront }, { "WindowToBack", i_Nop },
+    { "ActivateWindow", i_ActivateWindow }, { "WindowToFront", i_WindowToFront }, { "WindowToBack", i_WindowToBack },
+    { "MoveWindowInFrontOf", i_MoveWindowInFrontOf },
     { "MoveWindow", i_MoveWindow }, { "SizeWindow", i_SizeWindow }, { "ChangeWindowBox", i_ChangeWindowBox },
     { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_Nop }, { "EndRefresh", i_Nop },
     { "SetPointer", i_Nop }, { "ClearPointer", i_Nop }, { "SetWindowPointerA", i_Nop },
@@ -2227,6 +2395,7 @@ void intui_init(void)
     hle_register("gadtools.library", gadtools_gadget_natives);
     hle_register("asl.library", asl_natives);
     hle_register("intuition.library", boopsi_natives);
+    g_compose_hook = compose_all;
 }
 
 void intui_lib_init(uint32_t base)
