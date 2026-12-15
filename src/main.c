@@ -20,6 +20,7 @@ __attribute__((noreturn)) void os_exit(int code)
     if (!exec_is_main_task()) dos_process_exit(code);   /* Exit() in a process of its own */
     dos_flush_all();
     fflush(stdout);
+    audio_shutdown();
     intui_shutdown();
     if (show_stats) {
         translate_stats();
@@ -193,6 +194,8 @@ int main(int argc, char **argv)
     misc_init();
     icon_init();
     gfx_init();
+    audio_init();
+    iffparse_init();
     intui_init();
     g_dosbase = os_open_library("dos.library", 0);
 

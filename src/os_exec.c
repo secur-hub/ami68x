@@ -823,6 +823,7 @@ NATIVE(ex_OpenDevice)
 NATIVE(ex_CloseDevice)
 {
     uint32_t io = A(1), dev = rd32(io + IO_DEVICE);
+    if (audio_owns(dev)) audio_close(io);
     if (dev && is_disk_lib(dev)) call68k(c, dev - 12, 0, 0, 0, io, dev);
     return 0;
 }
@@ -838,11 +839,17 @@ static int disk_beginio(cpu_t *c, uint32_t io)
     return 1;
 }
 
+static int dev_pending(uint32_t io) { return exec_timer_pending(io) || audio_pending(io); }
+static void wait_io(cpu_t *c, uint32_t io);
+
 NATIVE(ex_DoIO)
 {
     uint32_t io = A(1);
     wr8(io + IO_FLAGS, rd8(io + IO_FLAGS) | 1);   /* IOF_QUICK */
-    if (!disk_beginio(c, io)) dev_beginio(c, io);
+    if (!disk_beginio(c, io)) {
+        dev_beginio(c, io);
+        if (!(rd8(io + IO_FLAGS) & 1)) wait_io(c, io);   /* queued by the device (audio): wait for it */
+    }
     else if (!(rd8(io + IO_FLAGS) & 1)) {           /* replied through its port: take it back */
         uint32_t rp = rd32(io + MN_REPLYPORT);
         if (rp && rd8(io + LN_TYPE) == NT_REPLYMSG) list_remove(io);
@@ -857,7 +864,7 @@ NATIVE(ex_SendIO)
     wr8(io + IO_FLAGS, rd8(io + IO_FLAGS) & ~1u);
     if (disk_beginio(c, io)) return 0;             /* the device replies itself */
     dev_beginio(c, io);
-    if (exec_timer_pending(io)) return 0;          /* timer.device: replied when it expires */
+    if (dev_pending(io) || (rd8(io + LN_TYPE) == NT_REPLYMSG)) return 0;   /* replied when it completes */
     /* everything else completes synchronously: reply right away */
     uint32_t rp = rd32(io + MN_REPLYPORT);
     if (rp) put_msg(rp, io, NT_REPLYMSG); else wr8(io + LN_TYPE, NT_REPLYMSG);
@@ -875,8 +882,15 @@ NATIVE(ex_CheckIO)
 NATIVE(ex_WaitIO)
 {
     uint32_t io = A(1);
+    wait_io(c, io);
+    D(0) = (uint32_t)(int8_t)rd8(io + IO_ERROR);
+    return 0;
+}
+
+static void wait_io(cpu_t *c, uint32_t io)
+{
     while (!(rd8(io + IO_FLAGS) & 1) && rd8(io + LN_TYPE) != NT_REPLYMSG && rd32(io + MN_REPLYPORT)
-           && (exec_timer_pending(io) || exec_mt_active())) {
+           && (dev_pending(io) || exec_mt_active())) {
         uint32_t rp = rd32(io + MN_REPLYPORT);
         exec_wait(c, 1u << (rd8(rp + MP_SIGBIT) & 31));
     }
@@ -888,13 +902,12 @@ NATIVE(ex_WaitIO)
                 if (n == io) { list_remove(io); break; }
         }
     }
-    D(0) = (uint32_t)(int8_t)rd8(io + IO_ERROR);
-    return 0;
 }
 
 NATIVE(ex_AbortIO)
 {
     uint32_t io = A(1);
+    if (audio_abort(io)) { D(0) = 0; return 0; }
     if (exec_timer_remove(io)) {
         wr8(io + IO_ERROR, (uint32_t)-2);          /* IOERR_ABORTED */
         exec_reply_msg(io);

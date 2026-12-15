@@ -1624,6 +1624,53 @@ static uint32_t rtg_alloc_bitmap(uint32_t w, uint32_t h, uint32_t depth, gscreen
     return bm;
 }
 
+uint32_t gfx_alloc_bitmap(uint32_t w, uint32_t h, uint32_t req_depth, uint32_t flags, uint32_t friend_bm)
+{
+    uint32_t depth = req_depth > 8 ? 8 : req_depth;
+    gscreen_t *fs = friend_bm ? screen_of_bm(friend_bm) : NULL;
+    rtgbm_t *fr = rtg_bm(friend_bm);
+    int rtg_depth = req_depth > 8 ? (int)req_depth : (flags & 0x80) ? 24 : fr ? (int)fr->depth : (fs && fs->truecolor) ? fs->truecolor : 0;
+    if (rtg_depth) return rtg_alloc_bitmap(w, h, rtg_depth > 24 ? 32 : 24, fs ? fs : fr ? fr->scr : NULL);
+    uint32_t bpr = (w + 15) / 16 * 2;
+    uint32_t bm = mem_alloc(40, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!bm) return 0;
+    wr16(bm, bpr);
+    wr16(bm + 2, h);
+    wr8(bm + 5, depth);
+    for (uint32_t i = 0; i < depth; i++) {
+        uint32_t p = mem_alloc(bpr * h > 0 ? bpr * h : 2, MEMF_CHIP | ((flags & 1) ? MEMF_CLEAR : 0));
+        if (!p) return 0;
+        wr32(bm + 8 + 4 * i, p);
+    }
+    return bm;
+}
+
+/* host pixels through a RastPort: colours (0x00RRGGBB) or pens (through penmap if given),
+ * clipped to cx0..cx1 / cy0..cy1 in RastPort coordinates */
+void gfx_rp_pixels(uint32_t rp, int dx, int dy, int w, int h, const uint32_t *rgb, const uint8_t *pens,
+                   const uint8_t *penmap, int stride, int cx0, int cy0, int cx1, int cy1)
+{
+    tgt_t t;
+    if (!tgt_get(rp, &t)) return;
+    for (int y = 0; y < h; y++) {
+        int ry = dy + y;
+        if (ry < cy0 || ry > cy1) continue;
+        for (int x = 0; x < w; x++) {
+            int rx = dx + x;
+            if (rx < cx0 || rx > cx1) continue;
+            size_t o = (size_t)y * stride + x;
+            if (rgb) tput_rgb(&t, rx, ry, rgb[o]);
+            else tput(&t, rx, ry, penmap ? penmap[pens[o]] : pens[o], 0);
+        }
+    }
+}
+
+int gfx_rp_truecolor(uint32_t rp)
+{
+    tgt_t t;
+    return tgt_get(rp, &t) && t.tc;
+}
+
 NATIVE(g_AllocBitMap)
 {
     uint32_t w = D(0), h = D(1), depth = D(2) > 8 ? 8 : D(2), flags = D(3), friend_bm = A(0);
@@ -1667,6 +1714,15 @@ NATIVE(g_FreeBitMap)
     }
     mem_free(bm, 40);
     return 0;
+}
+
+void gfx_free_bitmap(uint32_t bm)
+{
+    cpu_t *c = &g_cpu;
+    uint32_t sa = A(0);
+    A(0) = bm;
+    g_FreeBitMap(c);
+    A(0) = sa;
 }
 
 NATIVE(g_GetBitMapAttr)

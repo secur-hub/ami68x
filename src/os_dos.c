@@ -3121,3 +3121,20 @@ void dos_setup_process(const char *progname, const char *args, uint32_t seglist,
     arg_line = strdup(args);
     wr32(pr + PR_ARGUMENTS, guest_strdup(args));
 }
+
+/* filehandle access for host code (iffparse.library, datatypes) */
+static int32_t dos_call3(int (*fn)(cpu_t *), uint32_t d1, uint32_t d2, uint32_t d3)
+{
+    cpu_t *c = &g_cpu;
+    uint32_t sd[8];
+    memcpy(sd, c->d, sizeof sd);
+    D(1) = d1; D(2) = d2; D(3) = d3;
+    fn(c);
+    int32_t r = (int32_t)D(0);
+    memcpy(c->d, sd, sizeof sd);
+    return r;
+}
+int32_t dos_fh_read(uint32_t fh, uint32_t buf, int32_t n) { return dos_call3(dos_Read, fh, buf, (uint32_t)n); }
+int32_t dos_fh_write(uint32_t fh, uint32_t buf, int32_t n) { return dos_call3(dos_Write, fh, buf, (uint32_t)n); }
+int32_t dos_fh_seek(uint32_t fh, int32_t off, int32_t mode) { return dos_call3(dos_Seek, fh, (uint32_t)off, (uint32_t)mode); }
+const char *dos_lock_path(uint32_t bptr) { return lk_path(bptr); }

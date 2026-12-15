@@ -37,6 +37,8 @@ LIBS = [
     ("timer.device", "timer_lib.fd"),
     ("input.device", "input_lib.fd"),
     ("cybergraphics.library", "cybergraphics_lib.fd"),   # tools/fd: not in amitools
+    ("ahi.device", "ahi_lib.fd"),
+    ("audio.device", "audio_lib.fd"),
 ]
 
 LOCAL_FD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fd")

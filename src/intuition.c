@@ -2420,6 +2420,7 @@ void intui_shutdown(void)
 
 #include "asl.inc"
 #include "console.inc"
+#include "datatypes.inc"
 
 /* ------------------------------------------------------------------ */
 
@@ -2459,6 +2460,7 @@ void intui_init(void)
     hle_register("gadtools.library", gadtools_gadget_natives);
     hle_register("asl.library", asl_natives);
     hle_register("intuition.library", boopsi_natives);
+    hle_register("datatypes.library", dt_natives);
     g_compose_hook = compose_all;
     g_screen_writeback = screen_writeback;
 }

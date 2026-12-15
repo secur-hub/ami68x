@@ -1,0 +1,4 @@
+* audio.device: no functions beyond the device vectors (BeginIO, AbortIO)
+##base _AudioBase
+##bias 42
+##end

@@ -1257,6 +1257,31 @@ static const lvo_fn_t fn_cybergraphics_library[] = {
     { "WritePixelArrayAlpha", "srcRect/A0,SrcX/D0,SrcY/D1,SrcMod/D2,RastPort/A1,DestX/D3,DestY/D4,SizeX/D5,SizeY/D6,globalalpha/D7" },
     { "BltTemplateAlpha", "src/A0,srcx/D0,srcmod/D1,rastport/A1,destx/D2,desty/D3,width/D4,height/D5" },
 };
+static const lvo_fn_t fn_ahi_device[] = {
+    { "AHI_AllocAudioA", "tagList/A1" },
+    { "AHI_FreeAudio", "AudioCtrl/A2" },
+    { "AHI_KillAudio", "" },
+    { "AHI_ControlAudioA", "AudioCtrl/A2,tagList/A1" },
+    { "AHI_SetVol", "Channel/D0,Volume/D1,Pan/D2,AudioCtrl/A2,Flags/D3" },
+    { "AHI_SetFreq", "Channel/D0,Freq/D1,AudioCtrl/A2,Flags/D2" },
+    { "AHI_SetSound", "Channel/D0,Sound/D1,Offset/D2,Length/D3,AudioCtrl/A2,Flags/D4" },
+    { "AHI_SetEffect", "Effect/A0,AudioCtrl/A2" },
+    { "AHI_LoadSound", "Sound/D0,Type/D1,Info/A0,AudioCtrl/A2" },
+    { "AHI_UnloadSound", "Sound/D0,Audioctrl/A2" },
+    { "AHI_NextAudioID", "Last_ID/D0" },
+    { "AHI_GetAudioAttrsA", "ID/D0,Audioctrl/A2,tagList/A1" },
+    { "AHI_BestAudioIDA", "tagList/A1" },
+    { "AHI_AllocAudioRequestA", "tagList/A0" },
+    { "AHI_AudioRequestA", "Requester/A0,tagList/A1" },
+    { "AHI_FreeAudioRequest", "Requester/A0" },
+    { "AHI_PlayA", "Audioctrl/A2,tagList/A1" },
+    { "AHI_SampleFrameSize", "SampleType/D0" },
+    { "AHI_AddAudioMode", "AudioModeTags/A0" },
+    { "AHI_RemoveAudioMode", "ID/D0" },
+    { "AHI_LoadModeFile", "FileName/A0" },
+};
+static const lvo_fn_t fn_audio_device[] = {
+};
 
 const lvo_lib_t lvo_libs[] = {
     { "exec.library", 30, 158, fn_exec_library },
@@ -1285,5 +1310,7 @@ const lvo_lib_t lvo_libs[] = {
     { "timer.device", 42, 5, fn_timer_device },
     { "input.device", 42, 1, fn_input_device },
     { "cybergraphics.library", 30, 33, fn_cybergraphics_library },
+    { "ahi.device", 42, 21, fn_ahi_device },
+    { "audio.device", 42, 0, fn_audio_device },
     { 0, 0, 0, 0 }
 };

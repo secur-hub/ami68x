@@ -626,6 +626,8 @@ uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
         wr8(io + IO_ERROR, 0);
         return 0;
     }
+    if (!strcasecmp(name, "audio.device") || !strcasecmp(name, "ahi.device") || !strcasecmp(name, "devs:ahi.device"))
+        return audio_open(strcasecmp(name, "audio.device") ? "ahi.device" : "audio.device", unit, io);
     if (g_verbose) warn("OpenDevice(\"%s\", %u): device not available", name, unit);
     wr8(io + IO_ERROR, 0xFF);   /* IOERR_OPENFAIL */
     return (uint32_t)-1;
@@ -636,6 +638,7 @@ void dev_beginio(cpu_t *c, uint32_t io)
     (void)c;
     uint32_t dev = rd32(io + IO_DEVICE);
     uint32_t cmd = rd16(io + IO_COMMAND);
+    if (audio_owns(dev)) { audio_beginio(io); return; }
     wr8(io + IO_ERROR, 0);
     if (dev && dev == timer_base) {
         uint32_t tv = io + 32;   /* struct timerequest: tr_time */
@@ -694,6 +697,8 @@ static const libspec_t known[] = {
     { "icon.library", 64, 40, NULL },
     { "workbench.library", 64, 40, NULL },
     { "cybergraphics.library", 64, 41, NULL },
+    { "iffparse.library", 64, 40, NULL },
+    { "datatypes.library", 64, 44, NULL },
     { 0, 0, 0, NULL }
 };
 

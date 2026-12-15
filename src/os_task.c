@@ -103,6 +103,7 @@ int exec_timer_pending(uint32_t io)
 
 void exec_timer_poll(void)
 {
+    if (g_audio_poll) g_audio_poll();
     if (!ntq) return;
     uint64_t now = now_us();
     for (int i = 0; i < ntq;) {
@@ -128,8 +129,9 @@ static uint64_t next_deadline(void)
 uint64_t exec_timer_wait_us(void)
 {
     uint64_t d = next_deadline(), now = now_us();
-    if (!d) return 0;
-    return d > now ? d - now : 1;
+    uint64_t r = !d ? 0 : d > now ? d - now : 1;
+    if (g_audio_active > 0 && (!r || r > 4000)) r = 4000;     /* sound requests complete in the mixer */
+    return r;
 }
 
 /* --- switching --- */
