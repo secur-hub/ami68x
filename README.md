@@ -634,6 +634,11 @@ mingw-w64 (`gcc-mingw-w64-x86-64`) e il pacchetto mingw di SDL2
 make windows SDL2_WIN=SDL2-2.30.9/x86_64-w64-mingw32 PNG_WIN=prefisso   # -> ami68x.exe
 ```
 
+`tools/build-windows.sh` fa tutto da solo (scarica SDL2, zlib e libpng
+controllandone lo SHA-256, le compila e prepara `ami68x-windows.zip`), e il
+workflow `.github/workflows/windows.yml` lo esegue su GitHub: a ogni tag `v*`
+lo zip viene allegato alla Release di quel tag.
+
 `PNG_WIN`, facoltativo, è la cartella dove sono installate zlib e libpng
 compilate con mingw (per le immagini PNG dei datatypes). Il risultato usa solo
 DLL di sistema di Windows.
