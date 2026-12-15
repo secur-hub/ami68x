@@ -380,12 +380,14 @@ static void gt_render(iwin_t *iw, gtgad_t *gt)
         break;
     }
     case TEXT_KIND: case NUMBER_KIND: {
-        gfx_rp_fill(rp, x, y, x + w - 1, y + h - 1, pen(s, P_BACKGROUND), JAM2);
-        if (gt->border) gt_bevel(iw, x, y, w, h, 1);
         char buf[160];
         if (gt->kind == NUMBER_KIND) snprintf(buf, sizeof buf, "%d", gt->number);
         else if (gt->copytext) snprintf(buf, sizeof buf, "%s", gt->textcopy);
         else { char *t = host_str(gt->text); snprintf(buf, sizeof buf, "%s", t); free(t); }
+        /* an empty text gadget leaves its inside alone: reqtools draws the
+           requester body there with the backdrop gadget, drawn before it */
+        if (buf[0] || gt->kind == NUMBER_KIND) gfx_rp_fill(rp, x, y, x + w - 1, y + h - 1, pen(s, P_BACKGROUND), JAM2);
+        if (gt->border) gt_bevel(iw, x, y, w, h, 1);
         int n = (int)strlen(buf), room = (w - 8) / 8;
         if (n > room) n = room;
         gt_textn(iw, x + 4, y + (h - 8) / 2, buf, n, pen(s, P_TEXT));
@@ -461,7 +463,7 @@ NATIVE(gt_CreateContext)
 {
     uint32_t g = mem_alloc(44, MEMF_PUBLIC | MEMF_CLEAR);
     wr16(g + G_FLAGS, 3);                                 /* GADGHNONE */
-    wr16(g + G_TYPE, 1);                                  /* BOOLGADGET, 0x0 size: never hit */
+    wr16(g + G_TYPE, 0x101);                              /* GTYP_GADTOOLS BOOLGADGET, 0x0 size: never hit */
     if (A(0)) wr32(A(0), g);
     D(0) = g;
     return 0;
@@ -498,7 +500,7 @@ NATIVE(gt_CreateGadgetA)
     wr16(g + G_HEIGHT, (uint32_t)(kind == MX_KIND ? gt->count * (8 + gt->spacing + 1) : gt->h));
     wr16(g + G_FLAGS, 3 | (gt->disabled ? 0x100 : 0) | (gt->checked ? 0x80 : 0));   /* GADGHNONE */
     wr16(g + G_ACTIVATION, 1);                                 /* RELVERIFY */
-    wr16(g + G_TYPE, 1);
+    wr16(g + G_TYPE, 0x101);                                   /* GTYP_GADTOOLS | BOOLGADGET */
     wr16(g + G_ID, rd16(ng + 16));
     wr32(g + 40, rd32(ng + 26));                               /* UserData */
     if (kind == STRING_KIND || kind == INTEGER_KIND) {
@@ -527,7 +529,7 @@ NATIVE(gt_CreateGadgetA)
         wr16(g + G_TOP, (uint32_t)(gt->y + 3));
         wr16(g + G_WIDTH, (uint32_t)(gt->w - 12));
         wr16(g + G_HEIGHT, (uint32_t)(gt->h - 6));
-        wr16(g + G_TYPE, 4);                                   /* STRGADGET */
+        wr16(g + G_TYPE, 0x104);                               /* GTYP_GADTOOLS | STRGADGET */
         wr16(g + G_FLAGS, gt->disabled ? 0x100 : 0);
         wr32(g + G_SPECIAL, si);
     }

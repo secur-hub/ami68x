@@ -129,6 +129,8 @@
 #define IA_Data 0x80020007u
 #define IA_Pens 0x8002000Eu
 #define IA_Mode 0x80020012u
+#define IA_APattern 0x80020010u
+#define IA_APatSize 0x80020011u
 #define IA_Recessed 0x80020015u
 #define IA_DoubleEmboss 0x80020016u
 #define IA_EdgesOnly 0x80020017u
@@ -165,6 +167,10 @@ enum { BC_ROOT = 1, BC_IMAGE, BC_FRAMEI, BC_SYSI, BC_FILLRECT, BC_ITEXTI, BC_GAD
 #define FR_TYPE (IMG_PRIV + 2)
 #define SY_WHICH (IMG_PRIV + 0)
 #define SY_DRI (IMG_PRIV + 4)
+#define FI_PAT (IMG_PRIV + 0)
+#define FI_PATSZ (IMG_PRIV + 4)
+#define FI_MODE (IMG_PRIV + 5)
+#define FI_SET (IMG_PRIV + 6)
 #define GAD_TARGET 56                   /* after struct ExtGadget */
 #define GAD_MAP 60
 #define GAD_LOOP 64
@@ -993,13 +999,31 @@ static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
         }
 
     case BC_FILLRECT:
-        if (m == IM_DRAW || m == IM_DRAWFRAME) {
+        switch (m) {
+        case OM_NEW: case OM_SET: case OM_UPDATE: {
+            uint32_t ob = bo_super(cl, o, msg);
+            if (!ob) return 0;
+            uint32_t self = m == OM_NEW ? ob : o;
+            if (m == OM_NEW) wr8(self + FI_MODE, JAM2);
+            for (uint32_t p = rd32(msg + 4), t; (t = next_tag(&p));) {
+                if (rd32(t) == IA_APattern) wr32(self + FI_PAT, rd32(t + 4));
+                if (rd32(t) == IA_APatSize) wr8(self + FI_PATSZ, rd32(t + 4));
+                if (rd32(t) == IA_Mode) wr8(self + FI_MODE, rd32(t + 4));
+            }
+            return ob;
+        }
+        case IM_DRAW: case IM_DRAWFRAME: {
             int x, y, w, h;
             img_origin(o, msg, &x, &y, &w, &h);
-            gfx_rp_fill(rd32(msg + 4), x, y, x + w - 1, y + h - 1, rd8(o + 14), JAM2);
+            if (rd32(o + FI_PAT))
+                gfx_rp_fill_pat(rd32(msg + 4), x, y, x + w - 1, y + h - 1, rd8(o + 14), rd8(o + 15), rd8(o + FI_MODE),
+                                rd32(o + FI_PAT), (int8_t)rd8(o + FI_PATSZ));
+            else
+                gfx_rp_fill(rd32(msg + 4), x, y, x + w - 1, y + h - 1, rd8(o + 14), rd8(o + FI_MODE));
             return 0;
         }
-        return bo_super(cl, o, msg);
+        default: return bo_super(cl, o, msg);
+        }
 
     case BC_ITEXTI:
         if (m == IM_DRAW || m == IM_DRAWFRAME) {
@@ -1470,7 +1494,7 @@ static void bo_init(void)
     static const struct { int id, super; const char *name; int isize; } defs[] = {
         { BC_ROOT, 0, "rootclass", 0 }, { BC_IMAGE, BC_ROOT, "imageclass", IMG_PRIV },
         { BC_FRAMEI, BC_IMAGE, "frameiclass", 4 }, { BC_SYSI, BC_IMAGE, "sysiclass", 8 },
-        { BC_FILLRECT, BC_IMAGE, "fillrectclass", 4 }, { BC_ITEXTI, BC_IMAGE, "itexticlass", 0 },
+        { BC_FILLRECT, BC_IMAGE, "fillrectclass", 8 }, { BC_ITEXTI, BC_IMAGE, "itexticlass", 0 },
         { BC_GADGET, BC_ROOT, "gadgetclass", GAD_SIZE }, { BC_BUTTONG, BC_GADGET, "buttongclass", 0 },
         { BC_FRBUTTON, BC_BUTTONG, "frbuttonclass", 0 }, { BC_PROPG, BC_GADGET, "propgclass", PR_SIZE },
         { BC_STRG, BC_GADGET, "strgclass", ST_SIZE }, { BC_IC, BC_ROOT, "icclass", 12 },
@@ -1678,11 +1702,12 @@ static void bo_string_done(iwin_t *iw, uint32_t g)
 static void bo_draw_image(uint32_t rp, uint32_t img, int x, int y, int state, uint32_t dri)
 {
     for (int guard = 0; img && guard < 64; guard++) {
+        uint32_t next = rd32(img + 16);                   /* the NextImage chain, BOOPSI images included */
         if ((int16_t)rd16(img + 8) == -1) {
             draw_image_state(rp, img, x, y, state, dri, 0, 0);
-            return;                                        /* NextImage is not followed for BOOPSI images */
+            img = next;
+            continue;
         }
-        uint32_t next = rd32(img + 16);
         wr32(img + 16, 0);
         gfx_rp_image(rp, img, x, y);
         wr32(img + 16, next);

@@ -295,6 +295,9 @@ static void screen_struct(gscreen_t *s, const char *title)
     wr16(bm + 2, (uint32_t)s->h);
     wr8(bm + 5, (uint32_t)(s->truecolor ? s->truecolor : s->depth));
     if (s->truecolor) wr16(bm, (uint32_t)s->w * 4);
+    uint32_t ri = mem_alloc(12, MEMF_PUBLIC | MEMF_CLEAR);   /* ViewPort.RasInfo -> the screen's BitMap */
+    wr32(ri + 4, bm);
+    wr32(vp + 36, ri);
     gfx_init_rastport(sc + S_RASTPORT);
     wr32(sc + S_RASTPORT + RP_BITMAP, bm);
     /* DrawInfo */
@@ -454,6 +457,9 @@ NATIVE(i_OpenScreenTagList)
 NATIVE(i_OpenScreen) { A(1) = 0; return i_OpenScreenTagList(c); }
 
 /* AllocRemember(&key, size, flags): struct Remember { NextRemember, RememberSize, Memory } */
+/* InitRequester: clear a struct Requester (112 bytes) */
+NATIVE(i_InitRequester) { for (uint32_t i = 0; A(0) && i < 112; i += 4) wr32(A(0) + i, 0); return 0; }
+
 NATIVE(i_AllocRemember)
 {
     uint32_t key = A(0), size = D(0);
@@ -830,9 +836,18 @@ static void render_gadget(iwin_t *iw, uint32_t g)
             for (int xx = x + ((yy - y) / 2 & 1) * 2; xx < x + w; xx += 4) gfx_rp_fill(rp, xx, yy, xx, yy, pen(iw->scr, P_BLOCK), JAM1);
 }
 
+/* Like Intuition: the other gadgets in list order, then the GadTools ones
+   (GTYP_GADTOOLS) from the last to the first, so that a GENERIC_KIND
+   backdrop created last (reqtools) is drawn under the gadgets before it. */
 static void render_gadgets(iwin_t *iw, uint32_t g, int count)
 {
-    for (int i = 0; g && (count < 0 || i < count) && i < 256; i++, g = rd32(g + G_NEXT)) render_gadget(iw, g);
+    uint32_t gt[256];
+    int ngt = 0;
+    for (int i = 0; g && (count < 0 || i < count) && i < 256; i++, g = rd32(g + G_NEXT)) {
+        if (rd16(g + G_TYPE) & 0x100) gt[ngt++] = g;
+        else render_gadget(iw, g);
+    }
+    while (ngt) render_gadget(iw, gt[--ngt]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2557,7 +2572,7 @@ void intui_shutdown(void)
 static const native_def_t intuition_natives[] = {
     { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
-    { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "FreeRemember", i_FreeRemember },
+    { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "InitRequester", i_InitRequester }, { "FreeRemember", i_FreeRemember },
     { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench },
     { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },
