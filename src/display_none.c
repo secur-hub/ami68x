@@ -19,6 +19,11 @@ void disp_title(disp_t *d, const char *t) { (void)d; (void)t; }
 void disp_resize(disp_t *d, int w, int h) { (void)d; (void)w; (void)h; }
 void disp_move(disp_t *d, int x, int y) { (void)d; (void)x; (void)y; }
 void disp_raise(disp_t *d) { (void)d; }
+void disp_lower(disp_t *d) { (void)d; }
+void disp_position(disp_t *d, int *x, int *y) { (void)d; *x = *y = 0; }
+disp_t *disp_overlay(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; return NULL; }
+int disp_overlay_keyed(void) { return 0; }
+void disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy) { (void)d; *gx = lx; *gy = ly; }
 void disp_present(disp_t *d, const uint8_t *p, int w, int h, const uint32_t *pal) { (void)d; (void)p; (void)w; (void)h; (void)pal; }
 int disp_poll(disp_event_t *ev, int t) { (void)ev; (void)t; return 0; }
 void disp_desktop_size(int *w, int *h) { *w = 640; *h = 480; }

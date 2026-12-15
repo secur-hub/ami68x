@@ -8,6 +8,10 @@
 #include "display.h"
 #include "util.h"
 #include <SDL2/SDL.h>
+#ifdef _WIN32
+#include <SDL2/SDL_syswm.h>
+#include <windows.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +21,7 @@ struct disp {
     SDL_Window *win;
     uint32_t id;
     int w, h;          /* logical size */
+    int overlay;       /* 1: not shown yet, 2: shown */
 };
 
 static int inited, ok;
@@ -45,13 +50,14 @@ static void latin1_to_utf8(const char *in, char *out, size_t max)
     out[o] = 0;
 }
 
-disp_t *disp_open(const char *title, int x, int y, int w, int h, int resizable)
+disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
 {
     if (!disp_init()) return NULL;
     char t[512];
     latin1_to_utf8(title ? title : "", t, sizeof t);
     int s = g_disp_scale;
-    Uint32 fl = SDL_WINDOW_SHOWN | (resizable ? SDL_WINDOW_RESIZABLE : 0);
+    Uint32 fl = SDL_WINDOW_SHOWN | (flags & DISP_RESIZABLE ? SDL_WINDOW_RESIZABLE : 0) |
+                (flags & DISP_BORDERLESS ? SDL_WINDOW_BORDERLESS : 0);
     int px = x >= 0 ? x * s : (int)SDL_WINDOWPOS_UNDEFINED, py = y >= 0 ? y * s : (int)SDL_WINDOWPOS_UNDEFINED;
     SDL_Window *win = SDL_CreateWindow(t, px, py, w * s, h * s, fl);
     if (!win) { warn("cannot open window: %s", SDL_GetError()); return NULL; }
@@ -62,6 +68,51 @@ disp_t *disp_open(const char *title, int x, int y, int w, int h, int resizable)
     d->h = h;
     SDL_SetWindowData(win, "ami68x", d);
     return d;
+}
+
+disp_t *disp_overlay(int x, int y, int w, int h)
+{
+    if (!disp_init()) return NULL;
+    int s = g_disp_scale;
+    SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
+    SDL_Window *win = SDL_CreateWindow("", x * s, y * s, w * s, h * s,
+                                       SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALWAYS_ON_TOP | SDL_WINDOW_SKIP_TASKBAR);
+    if (!win) return NULL;
+#ifdef _WIN32
+    SDL_SysWMinfo wi;
+    SDL_VERSION(&wi.version);
+    if (SDL_GetWindowWMInfo(win, &wi)) {                /* see-through, click-through, never active */
+        HWND hw = wi.info.win.window;
+        SetWindowLongPtr(hw, GWL_EXSTYLE, GetWindowLongPtr(hw, GWL_EXSTYLE) | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+                                         WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
+        SetLayeredWindowAttributes(hw, RGB((DISP_KEY >> 16) & 255, (DISP_KEY >> 8) & 255, DISP_KEY & 255), 0, LWA_COLORKEY);
+    }
+#endif
+    disp_t *d = calloc(1, sizeof *d);
+    d->win = win;
+    d->id = SDL_GetWindowID(win);
+    d->w = w;
+    d->h = h;
+    d->overlay = 1;
+    SDL_SetWindowData(win, "ami68x", d);
+    return d;
+}
+
+int disp_overlay_keyed(void)
+{
+#ifdef _WIN32
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+void disp_position(disp_t *d, int *x, int *y)
+{
+    int wx = 0, wy = 0;
+    if (d) SDL_GetWindowPosition(d->win, &wx, &wy);
+    *x = wx / g_disp_scale;
+    *y = wy / g_disp_scale;
 }
 
 void disp_close(disp_t *d)
@@ -87,6 +138,35 @@ void disp_resize(disp_t *d, int w, int h)
 
 void disp_move(disp_t *d, int x, int y) { if (d) SDL_SetWindowPosition(d->win, x * g_disp_scale, y * g_disp_scale); }
 void disp_raise(disp_t *d) { if (d) SDL_RaiseWindow(d->win); }
+
+void disp_lower(disp_t *d)
+{
+#ifdef _WIN32
+    SDL_SysWMinfo wi;
+    SDL_VERSION(&wi.version);
+    if (d && SDL_GetWindowWMInfo(d->win, &wi))
+        SetWindowPos(wi.info.win.window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#else
+    (void)d;                                            /* SDL cannot lower a window */
+#endif
+}
+
+/* where a point of the window is on the desktop: the pointer itself while it is
+ * over the desktop (dragging a window), or the window position plus the point
+ * without a real pointer (the dummy driver of the tests) */
+void disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy)
+{
+    int s = g_disp_scale, wx = 0, wy = 0;
+    const char *drv = SDL_GetCurrentVideoDriver();
+    if (drv && strcmp(drv, "dummy") && strcmp(drv, "offscreen")) {
+        SDL_GetGlobalMouseState(gx, gy);
+        *gx /= s; *gy /= s;
+        return;
+    }
+    if (d) SDL_GetWindowPosition(d->win, &wx, &wy);
+    *gx = wx / s + lx;
+    *gy = wy / s + ly;
+}
 
 void disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal)
 {
@@ -119,6 +199,7 @@ void disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *p
 void disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
     if (!d) return;
+    if (d->overlay == 1) { SDL_ShowWindow(d->win); d->overlay = 2; }
     SDL_Surface *s = SDL_GetWindowSurface(d->win);
     if (!s) return;
     int sc = g_disp_scale;

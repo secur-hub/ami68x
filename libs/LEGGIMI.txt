@@ -1,15 +1,36 @@
-workbench.library 40.5 (24.5.93) di AmigaOS 3.1
+Librerie Amiga da disco, incluse per comodità. Nessuna delle due fa parte di
+ami68x né è coperta dalla sua licenza: restano dei loro autori.
 
-Il file non fa parte di ami68x e non è coperto dalla sua licenza: i diritti
-sono di Cloanto, che lo offre in download gratuito qui:
+workbench.library 40.5 (24.5.93) di AmigaOS 3.1
+-----------------------------------------------
+I diritti sono di Cloanto, che la offre in download gratuito qui:
 
   https://www.amigaforever.com/classic/download/
   (Workbench-Library-40-5.lha, "needed on disk if not included in 3.1 ROM")
 
-È incluso così com'è, per comodità. tools/get-wblib.sh lo riscarica dal sito
-di Cloanto.
+È inclusa così com'è. tools/get-wblib.sh la riscarica dal sito di Cloanto.
 
 SHA-256: 48c627724adf5ffe3ba8373c4b45a7057015980cf82982b0e1b3250b7b3fe7cb
 
-Uso:
+icon.library 46.4 (IconLib 46.4.605) di Peter Keunecke
+------------------------------------------------------
+Una icon.library sostitutiva, freeware, scritta da zero e indipendente dal
+copyright di AmigaOS (dalla documentazione: "This program is freeware. ...
+This icon.library is completely independent and free of the AmigaOS
+copyright."). Copyright 2007-2026 Peter Keunecke. Distribuita su Aminet
+(util/libs/IconLib_46.4.lha); qui c'è Libs/icon.library dell'archivio, la
+versione per 68020 e superiori, così com'è.
+
+Legge anche le icone a colori (NewIcons, GlowIcons/OS 3.5, PNG). ami68x ha
+una icon.library propria: questa si usa solo se la si chiede con -L.
+
+SHA-256: 16dd0e0fa1ef32d7215ffe79225daffd9a8a4861e8b183dd16802789dc30aff7
+
+Uso
+---
   ami68x -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
+
+con la icon.library di IconLib (sperimentale: alcune GlowIcon su uno schermo
+a 8 colori escono ancora vuote; quella di ami68x le mostra a colori):
+
+  ami68x -L workbench.library -L icon.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB

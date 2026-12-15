@@ -256,7 +256,10 @@ void cpu_run(cpu_t *c)
         if (g_watch_addr) {                     /* AMI68X_WATCH: who changes this longword? */
             uint32_t v = rd32(g_watch_addr);
             if (v != g_watch_val) {
-                fprintf(stderr, "[watch] $%08x: $%08x -> $%08x in the block at $%08x\n", g_watch_addr, g_watch_val, v, blk_pc);
+                extern const char *hle_name(uint32_t id) __attribute__((weak));
+                fprintf(stderr, "[watch] $%08x: $%08x -> $%08x in the block at $%08x%s%s\n", g_watch_addr, g_watch_val, v, blk_pc,
+                        hle_name && mem_valid(blk_pc, 2) && (rd16(blk_pc) & 0xF000) == 0xA000 ? ", native " : "",
+                        hle_name && mem_valid(blk_pc, 2) && (rd16(blk_pc) & 0xF000) == 0xA000 ? hle_name(rd16(blk_pc) & 0x0FFF) : "");
                 g_watch_val = v;
             }
         }

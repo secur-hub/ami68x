@@ -478,6 +478,34 @@ NATIVE(ly_InstallClipRegion)
     return 0;
 }
 
+/* layers.library BeginUpdate/EndUpdate: between them drawing in the layer stays
+ * inside its DamageList (the Workbench puts its own region there to scroll) */
+#define L_DAMAGELIST 156
+static struct { uint32_t layer, region; } updl[MAXCLIPL];
+
+static uint32_t layer_update(uint32_t layer)
+{
+    if (!layer) return 0;
+    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer) return updl[i].region;
+    return 0;
+}
+
+NATIVE(ly_BeginUpdate)
+{
+    uint32_t layer = A(0), dl = layer && mem_valid(layer + L_DAMAGELIST, 4) ? rd32(layer + L_DAMAGELIST) : 0;
+    D(0) = DOSTRUE;
+    if (!dl || !mem_valid(dl, 12)) return 0;           /* no damage known: everything may be drawn */
+    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer || !updl[i].layer) { updl[i].layer = layer; updl[i].region = dl; break; }
+    return 0;
+}
+
+NATIVE(ly_EndUpdate)
+{
+    uint32_t layer = A(0);
+    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer) updl[i].layer = 0;
+    return 0;
+}
+
 static int clipbuf[MAXRR][4];
 
 static int tgt_get(uint32_t rp, tgt_t *t)
@@ -504,10 +532,16 @@ static int tgt_get(uint32_t rp, tgt_t *t)
         t->mask = (uint8_t)(rd8(rp + RP_MASK) & ((1u << d) - 1));
         t->tc = b->cv->rgb != NULL;
         t->pal = b->cv->scr ? b->cv->scr->pal : default_pal();
-        uint32_t rg = layer_region(rd32(rp + RP_LAYER));
-        if (rg) {                                       /* region coordinates are the layer's */
-            static rect_t rr[MAXRR];
-            int n = region_read(rg, rr, MAXRR);
+        uint32_t rg = layer_region(rd32(rp + RP_LAYER)), ug = layer_update(rd32(rp + RP_LAYER));
+        if (rg || ug) {                                 /* region coordinates are the layer's */
+            static rect_t rr[MAXRR], ur[MAXRR], cr[MAXRR];
+            int n = region_read(rg ? rg : ug, rr, MAXRR);
+            if (rg && ug) {                             /* both: their intersection */
+                int nu = region_read(ug, ur, MAXRR), m = 0;
+                for (int k = 0; k < nu && m + n <= MAXRR; k++) m += rects_and(rr, n, ur[k], cr + m);
+                memcpy(rr, cr, sizeof *cr * (size_t)m);
+                n = m;
+            }
             for (int k = 0; k < n; k++) {
                 clipbuf[k][0] = rr[k].x0 + b->ox; clipbuf[k][1] = rr[k].y0 + b->oy;
                 clipbuf[k][2] = rr[k].x1 + b->ox; clipbuf[k][3] = rr[k].y1 + b->oy;
@@ -968,8 +1002,59 @@ static void set_color(gscreen_t *s, int i, uint32_t rgb)
         uint32_t tab = rd32(s->cmap + 4), cnt = rd16(s->cmap + 2);
         if (tab && (uint32_t)i < cnt)
             wr16(tab + 2 * (uint32_t)i, ((rgb >> 12) & 0xF00) | ((rgb >> 8) & 0xF0) | ((rgb >> 4) & 0xF));
+        uint32_t low = rd32(s->cmap + 12);
+        if (low && (uint32_t)i < cnt)
+            wr16(low + 2 * (uint32_t)i, ((rgb >> 8) & 0xF00) | ((rgb >> 4) & 0xF0) | (rgb & 0xF));
     }
 }
+
+/* a ColorMap of no screen (GetColorMap): 12-bit ColorTable + LowColorBits, as V39 keeps it */
+static uint32_t cm_get(uint32_t cm, uint32_t i)
+{
+    gscreen_t *s = screen_by_cm(cm);
+    if (s) return i < 256 ? s->pal[i] : 0;
+    if (!cm || i >= rd16(cm + 2) || !rd32(cm + 4)) return 0;
+    uint32_t hi = rd16(rd32(cm + 4) + 2 * i), lo = rd32(cm + 12) ? rd16(rd32(cm + 12) + 2 * i) : hi;
+    return ((hi >> 8 & 15) << 4 | (lo >> 8 & 15)) << 16 | ((hi >> 4 & 15) << 4 | (lo >> 4 & 15)) << 8 | ((hi & 15) << 4 | (lo & 15));
+}
+
+static void cm_set(uint32_t cm, uint32_t i, uint32_t rgb)
+{
+    gscreen_t *s = screen_by_cm(cm);
+    if (s) { set_color(s, (int)i, rgb); gfx_screen_changed(s); return; }
+    if (!cm || i >= rd16(cm + 2) || !rd32(cm + 4)) return;
+    wr16(rd32(cm + 4) + 2 * i, ((rgb >> 12) & 0xF00) | ((rgb >> 8) & 0xF0) | ((rgb >> 4) & 0xF));
+    if (rd32(cm + 12)) wr16(rd32(cm + 12) + 2 * i, ((rgb >> 8) & 0xF00) | ((rgb >> 4) & 0xF0) | (rgb & 0xF));
+}
+
+NATIVE(g_GetColorMap)
+{
+    uint32_t n = D(0) & 0xFFFF;
+    if (!n) n = 1;
+    uint32_t cm = mem_alloc(52, MEMF_PUBLIC | MEMF_CLEAR), tab = mem_alloc(4 * n, MEMF_PUBLIC | MEMF_CLEAR);
+    D(0) = 0;
+    if (!cm || !tab) return 0;
+    wr8(cm + 1, 1);                                     /* COLORMAP_TYPE_V39 */
+    wr16(cm + 2, n);
+    wr32(cm + 4, tab);
+    wr32(cm + 12, tab + 2 * n);                         /* LowColorBits */
+    wr8(cm + 18, 1); wr8(cm + 19, 1);                   /* SpriteResolution/Default: SPRITERESN_140NS */
+    wr16(cm + 44, 1); wr16(cm + 46, 1);                 /* SpriteBase_Even/Odd */
+    for (uint32_t i = 0; i < n; i++) cm_set(cm, i, g_wb_palette[i & 7]);
+    D(0) = cm;
+    return 0;
+}
+
+NATIVE(g_FreeColorMap)
+{
+    uint32_t cm = A(0);
+    if (!cm || screen_by_cm(cm)) return 0;
+    if (rd32(cm + 4)) mem_free(rd32(cm + 4), 4 * (uint32_t)rd16(cm + 2));
+    mem_free(cm, 52);
+    return 0;
+}
+
+NATIVE(g_SetRGB32CM) { cm_set(A(0), D(0), (D(1) >> 24) << 16 | (D(2) >> 24) << 8 | (D(3) >> 24)); return 0; }
 
 static uint32_t rgb4(int r, int g, int b) { return (uint32_t)((r & 15) * 17) << 16 | (uint32_t)((g & 15) * 17) << 8 | (uint32_t)((b & 15) * 17); }
 
@@ -983,9 +1068,7 @@ NATIVE(g_SetRGB4)
 
 NATIVE(g_SetRGB4CM)
 {
-    gscreen_t *s = screen_by_cm(A(0));
-    set_color(s, (int)D(0), rgb4((int)D(1), (int)D(2), (int)D(3)));
-    if (s) gfx_screen_changed(s);
+    cm_set(A(0), D(0), rgb4((int)D(1), (int)D(2), (int)D(3)));
     return 0;
 }
 
@@ -1028,17 +1111,15 @@ NATIVE(g_LoadRGB32)
 
 NATIVE(g_GetRGB4)
 {
-    gscreen_t *s = screen_by_cm(A(0));
-    uint32_t col = s && D(0) < 256 ? s->pal[D(0)] : 0;
+    uint32_t col = cm_get(A(0), D(0));
     D(0) = ((col >> 12) & 0xF00) | ((col >> 8) & 0xF0) | ((col >> 4) & 0xF);
     return 0;
 }
 
 NATIVE(g_GetRGB32)
 {
-    gscreen_t *s = screen_by_cm(A(0));
     for (uint32_t i = 0; i < D(1); i++) {
-        uint32_t col = s && D(0) + i < 256 ? s->pal[D(0) + i] : 0;
+        uint32_t col = cm_get(A(0), D(0) + i);
         wr32(A(1) + 12 * i, ((col >> 16) & 0xFF) * 0x01010101u);
         wr32(A(1) + 12 * i + 4, ((col >> 8) & 0xFF) * 0x01010101u);
         wr32(A(1) + 12 * i + 8, (col & 0xFF) * 0x01010101u);
@@ -2107,6 +2188,7 @@ static const native_def_t gfx_natives[] = {
     { "InitTmpRas", g_Zero }, { "ScrollRaster", g_ScrollRaster }, { "InitRastPort", g_InitRastPort },
     { "SetRGB4", g_SetRGB4 }, { "SetRGB4CM", g_SetRGB4CM }, { "LoadRGB4", g_LoadRGB4 }, { "SetRGB32", g_SetRGB32 },
     { "LoadRGB32", g_LoadRGB32 }, { "GetRGB4", g_GetRGB4 }, { "GetRGB32", g_GetRGB32 },
+    { "GetColorMap", g_GetColorMap }, { "FreeColorMap", g_FreeColorMap }, { "SetRGB32CM", g_SetRGB32CM },
     { "ObtainBestPenA", g_ObtainBestPenA }, { "ObtainPen", g_ObtainPen }, { "ReleasePen", g_Nop }, { "FindColor", g_FindColor },
     { "GetVPModeID", g_GetVPModeID },
     { "InitBitMap", g_InitBitMap }, { "AllocBitMap", g_AllocBitMap }, { "FreeBitMap", g_FreeBitMap },
@@ -2170,7 +2252,8 @@ void gfx_init(void)
 {
     hle_register("graphics.library", gfx_natives);
     hle_register("diskfont.library", diskfont_natives);
-    static const native_def_t gfx_layers_natives[] = { { "InstallClipRegion", ly_InstallClipRegion }, { 0, 0 } };
+    static const native_def_t gfx_layers_natives[] = { { "InstallClipRegion", ly_InstallClipRegion },
+        { "BeginUpdate", ly_BeginUpdate }, { "EndUpdate", ly_EndUpdate }, { 0, 0 } };
     hle_register("layers.library", gfx_layers_natives);
     rtg_init();
     if (!default_font) default_font = 0;      /* created when graphics.library opens */

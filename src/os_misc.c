@@ -119,6 +119,25 @@ NATIVE(ut_TagInArray)
     return 0;
 }
 
+static int in_array(uint32_t arr, uint32_t tag)
+{
+    for (uint32_t p = arr; p && rd32(p) != TAG_DONE; p += 4) if (rd32(p) == tag) return 1;
+    return 0;
+}
+
+/* FilterTagItems(tagList, filterArray, logic): TAGFILTER_AND keeps the tags in the array,
+ * TAGFILTER_NOT drops them; a dropped tag becomes TAG_IGNORE */
+NATIVE(ut_FilterTagItems)
+{
+    uint32_t tl = A(0), n = 0, t;
+    while ((t = next_tag(&tl))) {
+        int keep = in_array(A(1), rd32(t)) == (D(0) == 0);
+        if (keep) n++; else wr32(t, 1);
+    }
+    D(0) = n;
+    return 0;
+}
+
 NATIVE(ut_PackBoolTags)
 {
     uint32_t flags = D(0), t, tl = A(0);
@@ -153,6 +172,41 @@ NATIVE(ut_CloneTagItems)
     p = A(0);
     for (uint32_t i = 0; (t = next_tag(&p)); i++) { wr32(a + 8 * i, rd32(t)); wr32(a + 8 * i + 4, rd32(t + 4)); }
     D(0) = a;
+    return 0;
+}
+
+/* RefreshTagItemClones(clone, original): the clone takes the original's items again */
+NATIVE(ut_RefreshTagItemClones)
+{
+    uint32_t p = A(1), t, a = A(0), i = 0;
+    if (!a) return 0;
+    for (; (t = next_tag(&p)); i++) { wr32(a + 8 * i, rd32(t)); wr32(a + 8 * i + 4, rd32(t + 4)); }
+    wr32(a + 8 * i, TAG_DONE);
+    return 0;
+}
+
+/* MapTags(tagList, mapList, mapType): rename tags; MAP_REMOVE_NOT_FOUND drops the unmapped ones */
+NATIVE(ut_MapTags)
+{
+    uint32_t p = A(0), t;
+    while ((t = next_tag(&p))) {
+        uint32_t m = find_tag(rd32(t), A(1));
+        if (m) wr32(t, rd32(m + 4));
+        else if (D(0) == 0) wr32(t, 1);
+    }
+    return 0;
+}
+
+/* FilterTagChanges(changeList, originalList, apply): drop the items that change nothing */
+NATIVE(ut_FilterTagChanges)
+{
+    uint32_t p = A(0), t;
+    while ((t = next_tag(&p))) {
+        uint32_t o = find_tag(rd32(t), A(1));
+        if (!o) continue;
+        if (rd32(o + 4) == rd32(t + 4)) wr32(t, 1);
+        else if (D(0)) wr32(o + 4, rd32(t + 4));
+    }
     return 0;
 }
 
@@ -220,6 +274,8 @@ static const native_def_t utility_natives[] = {
     { "ToUpper", ut_ToUpper }, { "ToLower", ut_ToLower }, { "Stricmp", ut_Stricmp }, { "Strnicmp", ut_Strnicmp },
     { "FindTagItem", ut_FindTagItem }, { "GetTagData", ut_GetTagData }, { "NextTagItem", ut_NextTagItem },
     { "TagInArray", ut_TagInArray }, { "PackBoolTags", ut_PackBoolTags },
+    { "FilterTagItems", ut_FilterTagItems }, { "RefreshTagItemClones", ut_RefreshTagItemClones },
+    { "MapTags", ut_MapTags }, { "FilterTagChanges", ut_FilterTagChanges },
     { "AllocateTagItems", ut_AllocateTagItems }, { "FreeTagItems", ut_FreeTagItems }, { "CloneTagItems", ut_CloneTagItems },
     { "CallHookPkt", ut_CallHookPkt }, { "Amiga2Date", ut_Amiga2Date }, { "Date2Amiga", ut_Date2Amiga },
     { "CheckDate", ut_CheckDate }, { "GetUniqueID", ut_GetUniqueID },
@@ -455,11 +511,10 @@ static const native_def_t locale_natives[] = {
 
 NATIVE(ly_NewLayerInfo) { D(0) = mem_alloc(102, MEMF_PUBLIC | MEMF_CLEAR); return 0; }
 NATIVE(ly_DisposeLayerInfo) { if (A(0)) mem_free(A(0), 102); return 0; }
-NATIVE(ly_True) { D(0) = DOSTRUE; return 0; }
 static const native_def_t layers_natives[] = {
     { "LockLayer", lo_Nop }, { "UnlockLayer", lo_Nop }, { "LockLayers", lo_Nop }, { "UnlockLayers", lo_Nop },
     { "LockLayerInfo", lo_Nop }, { "UnlockLayerInfo", lo_Nop }, 
-    { "BeginUpdate", ly_True }, { "EndUpdate", lo_Nop },
+
     { "NewLayerInfo", ly_NewLayerInfo }, { "DisposeLayerInfo", ly_DisposeLayerInfo },
     { "FattenLayerInfo", lo_Zero }, { "ThinLayerInfo", lo_Nop }, { "InitLayers", lo_Nop },
     { "SortLayerCR", lo_Nop }, { "LayerOccluded", lo_Zero }, { "InstallLayerHook", lo_Zero },

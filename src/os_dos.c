@@ -233,12 +233,15 @@ static char *amiga_to_host(const char *apath, const char *base)
 }
 
 /* Host path back to an Amiga path, using the most specific assign. */
+static int sys_on_disk;                    /* booted from a disk: SYS: is there, the host directory is Work: */
+
 static void host_to_amiga(const char *host, char *out, size_t max)
 {
     const assign_t *best = NULL;
     size_t bl = 0;
     for (int i = 0; i < nassigns; i++) {
         if (!strcasecmp(assigns[i].name, "PROGDIR") || !strcasecmp(assigns[i].name, "HOST")) continue;
+        if (sys_on_disk && !strcasecmp(assigns[i].name, "SYS")) continue;
         size_t l = strlen(assigns[i].host);
         if (l >= bl && !strncmp(host, assigns[i].host, l) && (host[l] == '/' || !host[l] || l == 1)) {
             if (l == bl && best && strcasecmp(best->name, "SYS") == 0) continue;
@@ -3045,6 +3048,105 @@ static int32_t builtin_resident(const char *args, uint32_t out)
     return 0;
 }
 
+/* ---- the Shell's internal commands (in ROM on AmigaOS 3.x) ---- */
+
+static int32_t dos_call3(int (*fn)(cpu_t *), uint32_t d1, uint32_t d2, uint32_t d3);
+static int32_t spawn_newshell(cpu_t *c, const char *window);
+
+/* per process: the prompt and whether EndShell was given */
+typedef struct { uint32_t pr; char prompt[80]; int end; } shellst_t;
+static shellst_t shells[16];
+static shellst_t *shell_state(void)
+{
+    uint32_t pr = cur_proc();
+    shellst_t *f = NULL;
+    for (int i = 0; i < 16; i++) {
+        if (shells[i].pr == pr) return &shells[i];
+        if (!f && !shells[i].pr) f = &shells[i];
+    }
+    if (!f) f = &shells[0];
+    memset(f, 0, sizeof *f);
+    f->pr = pr;
+    snprintf(f->prompt, sizeof f->prompt, "%%N.%%S> ");
+    return f;
+}
+
+/* the current directory's full name, "Workbench3.1:Utilities" */
+static void cur_dir_name(char *out, size_t max)
+{
+    uint32_t l = rd32(cur_proc() + PR_CURRENTDIR), g = mem_alloc(512, MEMF_PUBLIC | MEMF_CLEAR);
+    if (dos_call3(dos_NameFromLock, l, g, 512)) { char *n = host_str(g); snprintf(out, max, "%s", n); free(n); }
+    else snprintf(out, max, "SYS:");
+    mem_free(g, 512);
+}
+
+static void unquote(char *t)
+{
+    size_t l = strlen(t);
+    if (l >= 2 && t[0] == '"' && t[l - 1] == '"') { memmove(t, t + 1, l - 2); t[l - 2] = 0; }
+}
+
+/* 1 if cmd is an internal command (its return code in *rc) */
+static int shell_internal(cpu_t *c, const char *cmd, const char *args, uint32_t out, int32_t *rc)
+{
+    char a[4096], msg[600];
+    snprintf(a, sizeof a, "%s", args);
+    *rc = 0;
+    if (!strcasecmp(cmd, "cd")) {
+        unquote(a);
+        if (!*a) { cur_dir_name(msg, sizeof msg - 1); strcat(msg, "\n"); out_str(out, msg); return 1; }
+        uint32_t l = dos_lock_amiga(a);
+        int ok = l != 0;
+        if (ok && !hd_lock_port(l)) { struct stat st; ok = stat(lk_path(l), &st) == 0 && S_ISDIR(st.st_mode); }
+        if (!ok) {
+            if (l) any_unlock(l);
+            snprintf(msg, sizeof msg, "Can't find %s\n", a);
+            out_str(out, msg);
+            *rc = 10;
+            return 1;
+        }
+        uint32_t pr = cur_proc(), old = rd32(pr + PR_CURRENTDIR);
+        wr32(pr + PR_CURRENTDIR, l);
+        if (old) any_unlock(old);
+        return 1;
+    }
+    if (!strcasecmp(cmd, "echo")) {
+        int noline = 0;
+        size_t l = strlen(a);
+        if (l >= 6 && !strcasecmp(a + l - 6, "NOLINE")) { noline = 1; a[l - 6] = 0; while (l > 6 && a[strlen(a) - 1] == ' ') a[strlen(a) - 1] = 0; }
+        unquote(a);
+        if (!noline) strcat(a, "\n");
+        out_str(out, a);
+        return 1;
+    }
+    if (!strcasecmp(cmd, "prompt")) {
+        unquote(a);
+        snprintf(shell_state()->prompt, sizeof shell_state()->prompt, "%.79s", *a ? a : "%N.%S> ");
+        return 1;
+    }
+    if (!strcasecmp(cmd, "endcli") || !strcasecmp(cmd, "endshell")) { shell_state()->end = 1; return 1; }
+    if (!strcasecmp(cmd, "why")) { out_str(out, "The last command did not set a return code\n"); return 1; }
+    if (!strcasecmp(cmd, "newshell") || !strcasecmp(cmd, "newcli")) {
+        const char *w = "CON:0/50//130/AmigaShell/CLOSE";
+        char *k = NULL;
+        for (char *q = a; *q && !k; q++) if (!strncasecmp(q, "WINDOW", 6)) k = q;
+        char spec[256] = "";
+        if (k) {
+            k += 6;
+            while (*k == ' ' || *k == '=') k++;
+            size_t n = 0;
+            int q = *k == '"';
+            if (q) k++;
+            while (*k && (q ? *k != '"' : *k != ' ') && n < sizeof spec - 1) spec[n++] = *k++;
+            spec[n] = 0;
+            if (*spec) w = spec;
+        }
+        *rc = spawn_newshell(c, w) > 0 ? 0 : 20;
+        return 1;
+    }
+    return 0;
+}
+
 static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
 {
     const char *p = line;
@@ -3112,7 +3214,9 @@ static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
     uint32_t use_in = fin ? fin : in, use_out = fout ? fout : out;
 
     int32_t rc;
-    if (!strcasecmp(cmd, "delete")) {
+    if (shell_internal(c, cmd, args, use_out, &rc)) {
+        ;
+    } else if (!strcasecmp(cmd, "delete")) {
         rc = builtin_delete(args, use_out);
     } else if (!strcasecmp(cmd, "mount")) {
         rc = builtin_mount(args, use_out);
@@ -3402,6 +3506,69 @@ NATIVE(dos_ShellEntry)
     return 0;
 }
 
+/* NewShell: a process with a console window of its own, reading command
+ * lines until EndShell or the window's close gadget */
+NATIVE(dos_NewShellEntry)
+{
+    char *spec = host_str(A(0));
+    uint32_t pr = cur_proc();
+    uint32_t con = open_amiga(spec, MODE_NEWFILE);
+    free(spec);
+    if (!con) { D(0) = 20; return 0; }
+    wr32(pr + PR_CIS, con);
+    wr32(pr + PR_COS, con);
+    uint32_t sys = dos_lock_amiga("SYS:"), old = rd32(pr + PR_CURRENTDIR);   /* a new Shell starts in SYS: */
+    if (sys) { wr32(pr + PR_CURRENTDIR, sys); if (old) any_unlock(old); }
+    hfile_t *h = hf_get(con);
+    shellst_t *st = shell_state();
+    int num = (int)rd32(pr + 140);
+    while (!st->end) {
+        char pr_txt[300], dir[256];
+        cur_dir_name(dir, sizeof dir);
+        size_t o = 0;
+        for (const char *q = st->prompt; *q && o < sizeof pr_txt - 64; q++) {
+            if (*q == '%' && (q[1] == 'N' || q[1] == 'n')) { o += (size_t)snprintf(pr_txt + o, sizeof pr_txt - o, "%d", num); q++; }
+            else if (*q == '%' && (q[1] == 'S' || q[1] == 's')) { o += (size_t)snprintf(pr_txt + o, sizeof pr_txt - o, "%s", dir); q++; }
+            else pr_txt[o++] = *q;
+        }
+        pr_txt[o] = 0;
+        out_str(con, pr_txt);
+        char line[1024];
+        size_t n = 0;
+        int got = 0;
+        uint8_t ch;
+        while (n < sizeof line - 1 && (got = hf_read(h, &ch, 1)) == 1 && ch != '\n') line[n++] = (char)ch;
+        line[n] = 0;
+        if (got <= 0 && !n) break;                   /* the window was closed */
+        shell_line(c, line, con, con);
+        st = shell_state();
+    }
+    st->pr = 0;
+    wr32(pr + PR_CIS, 0);
+    wr32(pr + PR_COS, 0);
+    hf_close(h);
+    D(0) = 0;
+    return 0;
+}
+
+static int32_t spawn_newshell(cpu_t *c, const char *window)
+{
+    static uint32_t entry;
+    if (!entry) entry = hle_stub_for("dos.library", "__newshell_entry");
+    uint32_t gw = guest_strdup(window), name = guest_strdup("Shell Process");
+    uint32_t nil = open_special("NIL:", 1005);
+    uint32_t pairs[][2] = {
+        { NP_Entry, entry }, { NP_Arguments, gw }, { NP_Name, name }, { NP_Cli, 1 },
+        { NP_Input, nil }, { NP_Output, 0 }, { NP_CloseInput, 1 }, { NP_CloseOutput, 0 },
+        { NP_StackSize, 65536 }, { 0, 0 } };
+    uint32_t n = sizeof pairs / sizeof *pairs, t = mem_alloc(8 * n, MEMF_PUBLIC | MEMF_CLEAR);
+    for (uint32_t i = 0; i < n; i++) { wr32(t + 8 * i, pairs[i][0]); wr32(t + 8 * i + 4, pairs[i][1]); }
+    int ok;
+    uint32_t np = new_process(c, t, &ok);
+    mem_free(t, 8 * n);
+    return np ? (int32_t)rd32(np + 140) : 0;
+}
+
 /* SystemTagList(SYS_Asynch) and Run: returns the new process number, or 0 */
 static int32_t spawn_shell(cpu_t *c, const char *text, uint32_t in, uint32_t out, int closeio)
 {
@@ -3469,6 +3636,7 @@ static void dl_free(void)
 static void hd_dl_append(uint32_t prev);
 
 static uint32_t hd_mount_dn(int i);
+static int hd_find(const char *name, size_t n);
 static char *dl_sig;                               /* what the list was built from */
 
 static uint32_t dl_build(void)
@@ -3496,9 +3664,10 @@ static uint32_t dl_build(void)
     dl_mem[ndl_mem++] = head;
     for (int i = 0; dos_assign_get(i, &name, &host) && ndl_mem < 64; i++) {
         if (!strcasecmp(name, "PROGDIR")) continue;
+        if (!strcasecmp(name, "SYS") && hd_find("SYS", 3) >= 0) continue;   /* booted from a disk: SYS: is there */
         uint32_t e = mem_alloc(DOL_SIZE + 36, MEMF_PUBLIC | MEMF_CLEAR);
         dl_mem[ndl_mem++] = e;
-        int vol = !strcasecmp(name, "SYS") || !strcasecmp(name, "RAM");
+        int vol = !strcasecmp(name, "SYS") || !strcasecmp(name, "RAM") || !strcasecmp(name, "Work");
         wr32(e + 4, vol ? 2 : 1);                     /* DLT_VOLUME / DLT_DIRECTORY */
         wr32(e + 8, !strcasecmp(name, "RAM") ? g_dos_ram_port : dummy_port);   /* dol_Task: the handler */
         if (!vol) wr32(e + 12, lk_new(host, SHARED_LOCK));
@@ -3619,7 +3788,7 @@ static const native_def_t dos_natives[] = {
     { "ExAll", dos_ExAll }, { "ExAllEnd", dos_ExAllEnd }, { "SetFileSize", dos_SetFileSize },
     { "SetIoErr", dos_SetIoErr }, { "Fault", dos_Fault }, { "PrintFault", dos_PrintFault },
     { "Cli", dos_Cli }, { "CreateNewProc", dos_CreateNewProc }, { "CreateProc", dos_CreateProc },
-    { "__process_exit", dos_ProcessExit }, { "__shell_entry", dos_ShellEntry }, { "RunCommand", dos_RunCommand },
+    { "__process_exit", dos_ProcessExit }, { "__shell_entry", dos_ShellEntry }, { "__newshell_entry", dos_NewShellEntry }, { "RunCommand", dos_RunCommand },
     { "GetConsoleTask", dos_GetConsoleTask }, { "SetConsoleTask", dos_Zero },
     { "GetFileSysTask", dos_GetFileSysTask }, { "SetFileSysTask", dos_Zero },
     { "GetArgStr", dos_GetArgStr }, { "SetArgStr", dos_SetArgStr }, { "FindCliProc", dos_FindCliProc },

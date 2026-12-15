@@ -56,8 +56,14 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
-  ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
-  nativa diventano `IDCMP_CLOSEWINDOW`, il ridimensionamento `IDCMP_NEWSIZE`.
+  ridimensionamento) disegnati da ami68x. La finestra nativa non ha cornice
+  dell'host: si vede solo la finestra Amiga, che si sposta trascinando la sua
+  barra del titolo, si ridimensiona col gadget in basso a destra
+  (`IDCMP_NEWSIZE`) e va sopra o sotto le altre col gadget di profondità.
+  Con `AMI68X_HOSTFRAME=1` le finestre riprendono la cornice dell'host.
+* **Menu in cima allo schermo**, come su Amiga: la barra e le tendine delle
+  finestre del Workbench si aprono in alto sul desktop dell'host (in finestre
+  trasparenti sempre in primo piano), non dentro la finestra.
 * **Schermi custom** (`OpenScreen`/`OpenScreenTagList`, fino a 256 colori,
   palette con `SetRGB4`/`LoadRGB4`/`SetRGB32`/`LoadRGB32`): ogni schermo è una
   finestra nativa e le sue finestre (anche backdrop/borderless) ci vengono
@@ -491,8 +497,31 @@ RomTag, `TaggedOpenLibrary`, le funzioni private di icon.library (`GetIcon`,
 `PutIcon`, le FreeList), i pacchetti di lock e cartelle alla porta dei volumi
 dell'host, `Flood` in graphics, e il processo Workbench resta vivo dopo che
 `LoadWB` è uscito. SYS: e RAM: senza `Disk.info` ricevono un'icona generata da
-ami68x (in `~/.ami68x/icons`, sostituibile). Le icone ancora non si
-trascinano: mancano i GEL (`AddBob`, `DrawGList`).
+ami68x (in `~/.ami68x/icons`, sostituibile).
+
+Avviando da un dischetto, SYS:, C:, S:, L:, DEVS: e FONTS: vanno sul dischetto
+(se non dati con `-A`) e la cartella corrente diventa il volume `Work:`. Dal
+Workbench funzionano:
+
+* **le icone si trascinano**: i GEL di graphics (`InitGels`, `AddBob`,
+  `SortGList`, `DrawGList`, `RemIBob`...) mostrano il Bob dell'icona in una
+  finestra trasparente che segue il mouse, e il Workbench la sposta o la
+  copia dove la lasci;
+* **Shell** dal cassetto System: la shell ha `CD`, `Echo`, `Prompt`,
+  `EndCLI`/`EndShell`, `Why`, `NewShell`/`NewCLI` integrati, e gli altri
+  comandi vengono da C: del dischetto;
+* **MultiView** apre i suoi requester e mostra le immagini con i datatypes
+  (anche in schermi DBLPAL e simili);
+* lo scorrimento e il ridimensionamento delle finestre: `BeginUpdate`/
+  `EndUpdate` limitano il disegno alla zona da rinfrescare, come fa il
+  Workbench.
+
+In `libs/` c'è anche la `icon.library` 46.4 di IconLib (freeware di Peter
+Keunecke, Aminet `util/libs/IconLib_46.4.lha`, vedi `libs/LEGGIMI.txt`):
+`-L icon.library` la usa al posto di quella di ami68x. È sperimentale: le
+icone classiche vanno, ma alcune GlowIcon su uno schermo a 8 colori escono
+vuote. La `icon.library` di ami68x, usata di serie, mostra le GlowIcon a
+colori.
 
 Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
 a programma avviato, il `Delete` integrato della mini-shell lavora solo
@@ -743,9 +772,7 @@ tradotta inline.
 ## Limiti attuali
 
 * **Interfaccia grafica parziale:** solo font bitmap (niente font scalabili/outline); gli hook
-  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; sulle
-  finestre Workbench piccole menu molto lunghi vengono tagliati al
-  bordo della finestra; dei layer veri c'è solo quanto serve alle finestre
+  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; dei layer veri c'è solo quanto serve alle finestre
   (niente `CreateUpfrontLayer` per layer creati a mano).
 * **Multitasking cooperativo:** i task cambiano solo dentro le chiamate al
   sistema, quindi un ciclo di puro calcolo che non chiama mai il sistema non
@@ -764,9 +791,9 @@ tradotta inline.
   a `Delete`, `Mount` e `Resident`: la `Startup-Sequence` di un dischetto
   ancora non gira.
 * `workbench.library` e `icon.library` di AmigaOS 3.1 stanno nella ROM
-  Kickstart, non sui dischetti: di serie ami68x usa le sue; la
-  `workbench.library` da disco gira con `-L`, ma le icone non si trascinano
-  ancora (mancano i GEL di graphics).
+  Kickstart, non sui dischetti: di serie ami68x usa le sue; quelle da disco
+  girano con `-L`. I GEL mostrano solo i Bob (niente sprite hardware
+  né collisioni).
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
   richiede un emulatore completo: ami68x lo riconosce e lo dice.
@@ -775,9 +802,7 @@ tradotta inline.
 
 1. Una shell con script (`Execute`, `If`, `Skip`, variabili) per far girare la
    `Startup-Sequence` di un dischetto.
-2. I GEL di graphics (`AddBob`, `DrawGList`) per trascinare le icone del
-   Workbench vero.
-3. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+2. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura
 

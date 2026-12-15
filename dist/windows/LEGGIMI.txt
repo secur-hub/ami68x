@@ -13,8 +13,12 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
 
   ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
 
-  (doppio clic sulle icone per aprire i cassetti e lanciare i programmi;
-   le icone ancora non si trascinano)
+  Doppio clic sulle icone per aprire i cassetti e lanciare i programmi
+  (Shell, MultiView, Clock...); le icone si trascinano col mouse. Le
+  finestre Amiga non hanno la cornice di Windows: si spostano trascinando
+  la barra del titolo, si ridimensionano col gadget in basso a destra, e
+  il pulsante destro apre i menu in cima allo schermo, come su Amiga.
+  La cartella da cui lanci ami68x.exe diventa il disco Work:.
 
 I comandi di AmigaOS 3.1 dal dischetto:
 
@@ -28,6 +32,9 @@ Opzioni utili:
   -z 1               finestre a grandezza originale (default 2)
   -w                 avvia il programma come da Workbench
 
+Variabili d'ambiente:
+  set AMI68X_HOSTFRAME=1   rimette la cornice di Windows alle finestre
+
 Dove stanno le cose:
   SYS:   la cartella da cui lanci ami68x.exe
   RAM:   %TEMP%\ami68x-ram-0
@@ -36,6 +43,11 @@ Dove stanno le cose:
 libs\workbench.library è la 40.5 di Cloanto, che la offre in download
 gratuito su https://www.amigaforever.com/classic/download/ ; i diritti
 restano di Cloanto. Il dischetto Workbench non è incluso.
+
+libs\icon.library è la 46.4 di IconLib (freeware di Peter Keunecke, Aminet
+util/libs/IconLib_46.4.lha). Si prova aggiungendo -L icon.library; è
+sperimentale (alcune GlowIcon possono uscire vuote): di serie ami68x usa la
+sua, che mostra le GlowIcon a colori.
 
 Windows può avvisare che il programma non è firmato (SmartScreen):
 "Ulteriori informazioni" -> "Esegui comunque".

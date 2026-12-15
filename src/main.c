@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include "os.h"
 #include <signal.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <limits.h>
 #include <unistd.h>
@@ -19,6 +20,7 @@ __attribute__((noreturn)) void os_exit(int code)
     dos_child_exit(code);   /* a program started by SystemTagList(): back to its parent */
     if (!exec_is_main_task()) dos_process_exit(code);   /* Exit() in a process of its own */
     exec_linger_for("Workbench", code);   /* after LoadWB: on until the Workbench quits */
+    exec_linger_for("Shell Process", code);   /* after NewShell: on until that Shell ends */
     os_shutdown(code);
 }
 
@@ -242,7 +244,24 @@ int main(int argc, char **argv)
         if (dos_mount(dev, eq + 1)) return 20;
     }
     for (int k = 0; k < nextra; k++)
-        if (defer_assign[k]) dos_defer_assign(extra_assigns[k], extra_assigns[k] + strlen(extra_assigns[k]) + 1);
+        if (defer_assign[k]) dos_defer_assign(extra_assigns[k], extra_assigns[k] + strlen(extra_assigns[k]) + 1, 0);
+    if (on_device) {
+        /* started from a disk, as an Amiga boots: SYS: and the system
+         * directories are on it (unless -A says otherwise), the host
+         * directory is the volume Work: */
+        static const char *const boot[][2] = { { "SYS", "" }, { "C", "C" }, { "S", "S" }, { "L", "L" },
+                                               { "DEVS", "Devs" }, { "FONTS", "Fonts" } };
+        char dev[64], t[96];
+        snprintf(dev, sizeof dev, "%.*s", (int)(strchr(prog, ':') - prog + 1), prog);
+        for (unsigned b = 0; b < sizeof boot / sizeof *boot; b++) {
+            int given = 0;
+            for (int k = 0; k < nextra; k++) if (!strcasecmp(extra_assigns[k], boot[b][0])) given = 1;
+            if (given) continue;
+            snprintf(t, sizeof t, "%s%s", dev, boot[b][1]);
+            dos_defer_assign(boot[b][0], t, 1);
+            if (!b) dos_add_assign("Work", cwd);
+        }
+    }
     misc_init();
     icon_init();
     gfx_init();

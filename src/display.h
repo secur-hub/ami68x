@@ -26,12 +26,22 @@ typedef struct {
 extern int g_disp_scale;   /* host pixels per Amiga pixel */
 
 int     disp_init(void);   /* 0 = no display available */
-disp_t *disp_open(const char *title, int x, int y, int w, int h, int resizable);
+enum { DISP_RESIZABLE = 1, DISP_BORDERLESS = 2 };
+disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags);   /* DISP_* */
 void    disp_close(disp_t *d);
 void    disp_title(disp_t *d, const char *title_latin1);
 void    disp_resize(disp_t *d, int w, int h);
 void    disp_move(disp_t *d, int x, int y);
 void    disp_raise(disp_t *d);
+void    disp_lower(disp_t *d);                          /* behind the other windows, where the host can */
+void    disp_position(disp_t *d, int *x, int *y);   /* desktop position, in Amiga pixels */
+/* an overlay: borderless, on top of everything, never focused, shown at its first
+ * disp_present_rgb; pixels of DISP_KEY are transparent where the host can do that
+ * (Windows), else they show as they are */
+#define DISP_KEY 0x00FF00FFu
+disp_t *disp_overlay(int x, int y, int w, int h);
+int     disp_overlay_keyed(void);                       /* 1 = DISP_KEY is transparent */
+void    disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy);   /* desktop position of a point of d */
 void    disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
 void    disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x00RRGGBB */
 int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
