@@ -460,10 +460,21 @@ Le istruzioni vengono poi raggruppate in blocchi base messi in cache
   successivi (decodificando le loro prime istruzioni): i flag che nessuno
   legge non vengono calcolati; il codice successivo esaminato diventa una
   dipendenza del blocco, così se viene modificato il blocco si ritraduce;
-* tiene i registri 68k più usati in **registri x86**: nei cicli (blocchi che
-  saltano al proprio inizio) per tutto il ciclo, negli altri blocchi quando un
-  registro viene usato almeno tre volte; li riscrive nella `cpu_t` solo
-  all'uscita o prima di chiamare un handler C;
+* tiene i registri 68k più usati in **registri x86** (quattro: `r10`, `r11`,
+  `r14`, `r15`), e **anche tra un blocco e l'altro**. I blocchi normali usano
+  tutti lo stesso insieme globale, i quattro registri più usati dal codice
+  tradotto fino a quel momento (ricalcolato dopo 32, 64, 128... blocchi;
+  se cambia, le traduzioni ripartono da zero al primo momento sicuro), e
+  quindi lungo i salti concatenati i registri restano dove sono, anche
+  attraverso blocchi che non li toccano. Un ciclo chiuso in un blocco sceglie
+  i suoi, mettendo quelli in comune con l'insieme globale negli stessi
+  registri x86. Ogni blocco ha una "mappa" dei registri: un salto fra due
+  blocchi con la stessa mappa va dritto dopo i caricamenti del blocco di
+  arrivo, altrimenti passa per un piccolo **adattatore** generato al momento
+  del collegamento, che sposta solo i registri diversi. Anche la cache dei
+  salti indiretti (`RTS`, `JMP (An)`) conosce le mappe. I registri tornano
+  nella `cpu_t` solo quando si esce verso il dispatcher o prima di chiamare
+  un handler C;
 * esegue `cmp` + `bcc` con un solo `jcc` x86 quando i flag host sono ancora validi;
 * **concatena i blocchi**: le uscite verso indirizzi noti diventano un solo
   `jmp` verso il blocco successivo, collegato la prima volta; il salvataggio
@@ -598,7 +609,17 @@ di circa 2,5 ms):
 | stesso C compilato nativo x86-64 `gcc -O2` | — | 25 ms |
 
 Il JIT è circa 20 volte più veloce di Musashi e circa 3 volte più lento del
-codice nativo ottimizzato. Sui programmi reali conta anche il sistema: la
+codice nativo ottimizzato.
+
+Il benchmark `tests/amiga/benchflow.c` misura il codice che salta di continuo
+fra blocchi diversi (diramazioni dentro un ciclo, una chiamata a funzione per
+iterazione, un ciclo con due `if`/`else`): lì tenere i registri nei registri
+x86 anche fra un blocco e l'altro conta molto.
+
+| `benchflow` | codice 68000 | codice 68020 |
+|---|---:|---:|
+| registri nei registri x86 solo dentro il blocco | 319 ms | 285 ms |
+| **registri tenuti anche fra i blocchi** | **214 ms** | **178 ms** | Sui programmi reali conta anche il sistema: la
 compilazione completa di un programma GadTools con vbcc (frontend,
 compilatore, assembler e linker come processi figli) richiede circa 150 ms.
 Un profilo con callgrind aveva mostrato che un terzo del tempo andava
@@ -634,9 +655,9 @@ tradotta inline.
 
 ## Prossimi passi
 
-1. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
-2. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
-3. Filesystem su device a blocchi (immagini ADF/HDF con FastFileSystem).
+1. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+2. Filesystem su device a blocchi (immagini ADF/HDF con FastFileSystem).
+3. Allocazione dei registri x86 più ampia (oggi quattro registri 68k).
 
 ## Struttura
 
