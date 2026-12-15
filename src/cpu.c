@@ -87,8 +87,32 @@ int test_cc(cpu_t *c, int cc)
 /* ------------------------------------------------------------------ */
 /* Diagnostics                                                         */
 
+extern uint32_t g_pc_ring[64];
+extern unsigned g_pc_ring_pos;
+
 void cpu_dump(cpu_t *c)
 {
+    if (getenv("AMI68X_PCTRACE")) {
+        fprintf(stderr, "  last blocks:");
+        for (unsigned i = 0; i < 64; i++) {
+            uint32_t pc = g_pc_ring[(g_pc_ring_pos + i) & 63];
+            if (pc) fprintf(stderr, "%s$%08x", i % 8 ? " " : "\n    ", pc);
+        }
+        fprintf(stderr, "\n");
+        const char *dm = getenv("AMI68X_DUMP");          /* addr,len (hex) */
+        unsigned da, dl;
+        if (dm && sscanf(dm, "%x,%x", &da, &dl) == 2 && mem_valid(da, dl)) {
+            fprintf(stderr, "  memory at $%08x:", da);
+            for (uint32_t i = 0; i < dl; i += 4) fprintf(stderr, "%s%08x", i % 32 ? " " : "\n    ", rd32(da + i));
+            fprintf(stderr, "\n");
+        }
+        uint32_t at = (c->cur ? c->cur->pc : c->pc) & ~1u;
+        if (mem_valid(at - 32, 64)) {
+            fprintf(stderr, "  code at $%08x:", at - 32);
+            for (uint32_t i = 0; i < 64; i += 2) fprintf(stderr, "%s%04x", i % 32 ? " " : "\n    ", rd16(at - 32 + i));
+            fprintf(stderr, "\n");
+        }
+    }
     fprintf(stderr, "  PC=$%08x SR=$%04x  (insn at $%08x)\n", c->pc, get_sr(c),
             c->cur ? c->cur->pc : 0);
     for (int i = 0; i < 8; i++)

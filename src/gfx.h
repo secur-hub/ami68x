@@ -33,6 +33,9 @@ struct gscreen {
     uint16_t pens[13];
     int is_wb;
     int truecolor;      /* RTG screen: 15, 16, 24 or 32 bits (0 = palette-mapped) */
+    uint32_t custom_bm; /* SA_BitMap: the program's own BitMap is what the screen shows */
+    uint64_t cbm_last;  /* when it was last copied to the screen's layer (ms) */
+    int no_title;       /* SA_ShowTitle FALSE */
     uint32_t modeid;    /* display mode ID */
 };
 
@@ -92,6 +95,8 @@ void      gfx_rp_pixels(uint32_t rp, int dx, int dy, int w, int h, const uint32_
 int       gfx_rp_truecolor(uint32_t rp);
 uint32_t  gfx_alloc_bitmap(uint32_t w, uint32_t h, uint32_t depth, uint32_t flags, uint32_t friend_bm);
 void      gfx_free_bitmap(uint32_t bm);
+void      gfx_bitmap_to_canvas(uint32_t bm, canvas_t *cv, int dx, int dy, int maxw, int maxh);   /* pens or colours */
+int       gfx_bitmap_depth(uint32_t bm, int *w, int *h);      /* > 8 for an RTG bitmap */
 void      gfx_rp_text_font(uint32_t rp, uint32_t tf, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode, int style);
 int       gfx_text_width(uint32_t tf, const uint8_t *s, int n);
 int       gfx_font_height(uint32_t tf, int *baseline);

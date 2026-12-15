@@ -262,8 +262,8 @@ PY
     out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO_WAV="$W/dt.wav" AMI68X_EVENTS="1300:close" timeout 30 "$A" datatipi 2>/dev/null)
     for e in "ParseIFF 0, BMHD 64x32 profondita' 3, CMAP 24 byte" "fermo su BODY, 768 byte; prima riga: 24 byte letti, ff ff ff" \
              "passo passo: FORM BMHD CMAP BODY (fine -1)" "barre.ilbm: ILBM, 64x32, 3 bit, 8 colori, pixel (5,5) 000000" \
-             "prova.png: PNG, 48x32, 24 bit, 0 colori, pixel (5,5) 1928c8" "prova.gif: GIF, 48x32, 2 bit, 4 colori, pixel (5,5) ff8000" \
-             "prova.bmp: BMP, 48x32, 24 bit, 0 colori, pixel (5,5) 1928c8" "png come suono: rifiutato (IoErr 212)" \
+             "prova.png: PNG, 48x32, 24 bit, 256 colori, pixel (5,5) 1928c8" "prova.gif: GIF, 48x32, 2 bit, 4 colori, pixel (5,5) ff8000" \
+             "prova.bmp: BMP, 48x32, 24 bit, 256 colori, pixel (5,5) 1928c8" "png come suono: rifiutato (IoErr 212)" \
              "finestra: barre in (35,25) ffff00, png in (95,25) 1928c8, gif in (155,25) ff8000" \
              "8svx: 8000 campioni, periodo 443" "wav: 11025 campioni, periodo 160, 16 bit" "suono finito: si" "fine"; do
         outcheck datatipi "$out" "$e"

@@ -151,6 +151,8 @@ typedef struct {
     int pgrab, pdrag;            /* proportional gadget being dragged */
     int layered;                 /* on a custom screen: own canvas, composed onto the screen */
     int dragx, dragy;            /* title bar drag / size gadget: grab point */
+    uint32_t superbm;            /* WA_SuperBitMap: the window shows this BitMap */
+    uint64_t sbm_last;
 } iwin_t;
 
 #define MAXWIN 32
@@ -332,7 +334,7 @@ static void wb_init(void)
 static void draw_screen_bar(gscreen_t *s)
 {
     canvas_t *cv = s->bg ? s->bg : s->cv;
-    if (!cv) return;
+    if (!cv || s->custom_bm || s->no_title) return;
     char *t = guest_title(rd32(s->guest + S_TITLE));
     cv_fill(cv, 0, 0, s->w - 1, 9, pen(s, P_BARBLOCK));
     cv_line(cv, 0, 10, s->w - 1, 10, pen(s, P_BARTRIM));
@@ -347,12 +349,14 @@ NATIVE(i_OpenScreenTagList)
     uint32_t ns = A(0), tags = A(1);
     int w = 0, h = 0, depth = 2;
     uint32_t title = 0, modes = 0x8000, colors = 0, colors32 = 0, pens = 0;
-    int like_wb = 0;
+    int like_wb = 0, notitle = 0;
+    uint32_t cbm = 0;
     if (ns) {
         w = (int16_t)rd16(ns + 4); h = (int16_t)rd16(ns + 6);
         depth = (int16_t)rd16(ns + 8);
         modes = rd16(ns + 12);
         title = rd32(ns + 20);
+        if (rd16(ns + 14) & 0x40) cbm = rd32(ns + 28);   /* CUSTOMBITMAP: ns_CustomBitMap */
         if ((rd16(ns + 14) & 0x1000) && ns) tags = rd32(ns + 32);   /* NS_EXTENDED */
     }
     for (uint32_t p = tags, t; (t = next_tag(&p));) {
@@ -367,12 +371,20 @@ NATIVE(i_OpenScreenTagList)
         case 0x8000003A: pens = v; break;                /* SA_Pens */
         case 0x80000043: colors32 = v; break;            /* SA_Colors32 */
         case 0x80000047: like_wb = v != 0; break;        /* SA_LikeWorkbench */
+        case 0x8000002E: cbm = v; break;                 /* SA_BitMap */
+        case 0x80000036: notitle = !v; break;            /* SA_ShowTitle */
         }
     }
     int si;
     for (si = 0; si < 8; si++) if (!cscreens[si]) break;
     if (si == 8) { D(0) = 0; return 0; }
     gscreen_t *s = calloc(1, sizeof *s);
+    if (cbm && mem_valid(cbm, 40)) {                    /* the screen shows the program's BitMap */
+        int bw, bh, bd = gfx_bitmap_depth(cbm, &bw, &bh);
+        if (w <= 0) w = bw;
+        if (h <= 0) h = bh;
+        depth = bd;
+    } else cbm = 0;
     int mdepth = rtg_mode_depth(modes);
     if (mdepth) {                                        /* an RTG display mode */
         int mw, mh;
@@ -419,7 +431,15 @@ NATIVE(i_OpenScreenTagList)
     s->bg = canvas_new(w, h, s);                        /* the screen's own layer */
     gfx_bind(s->guest + S_RASTPORT, s->bg, 0, 0, 0, 0, w - 1, h - 1);
     cv_fill(s->bg, 0, 0, w - 1, h - 1, 0);
-    draw_screen_bar(s);
+    s->no_title = notitle;
+    if (cbm) {
+        s->custom_bm = cbm;
+        for (int i = 0; i < 40; i += 4) wr32(s->guest + S_BITMAP + (uint32_t)i, rd32(cbm + (uint32_t)i));
+        gfx_unbind(s->guest + S_RASTPORT);               /* drawing goes to the BitMap itself */
+        wr32(s->guest + S_RASTPORT + RP_BITMAP, cbm);
+        gfx_bitmap_to_canvas(cbm, s->bg, 0, 0, s->w, s->h);
+        s->cbm_last = now_ms();
+    } else if (!notitle) draw_screen_bar(s);
     s->zdirty = 1;
     cscreens[si] = s;
     if (!t0_ms) t0_ms = now_ms();
@@ -431,6 +451,22 @@ NATIVE(i_OpenScreenTagList)
 }
 
 NATIVE(i_OpenScreen) { A(1) = 0; return i_OpenScreenTagList(c); }
+
+/* QueryOverscan(displayID, rect, type): the visible size of a display mode */
+NATIVE(i_QueryOverscan)
+{
+    uint32_t id = A(0), r = A(1);
+    int w, h;
+    if (rtg_mode_depth(id)) rtg_mode_size(id, &w, &h);
+    else {
+        w = (id & 0x8020) == 0x8020 ? 1280 : (id & 0x8000) ? 640 : 320;   /* SUPERHIRES / HIRES / LORES */
+        h = (id & 0xF0000) == 0x10000 ? 200 : 256;                        /* NTSC_MONITOR_ID: 200 lines */
+        if (id & 0x4) h *= 2;                                             /* LACE */
+    }
+    if (r) { wr16(r, 0); wr16(r + 2, 0); wr16(r + 4, (uint32_t)(w - 1)); wr16(r + 6, (uint32_t)(h - 1)); }
+    D(0) = r != 0;
+    return 0;
+}
 
 static void snapshot(canvas_t *cv, const char *name)
 {
@@ -839,11 +875,21 @@ static void delete_port(uint32_t p)
     mem_free(p, 34);
 }
 
+/* a SuperBitMap window: copy its BitMap into the inner area */
+static void super_refresh(iwin_t *iw)
+{
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    gfx_bitmap_to_canvas(iw->superbm, iw->cv, ox + iw->bl, oy + iw->bt, iw->w - iw->bl - iw->br, iw->h - iw->bt - iw->bb);
+    iw->sbm_last = now_ms();
+    if (iw->layered) iw->scr->zdirty = 1;
+}
+
 NATIVE(i_OpenWindowTagList)
 {
     uint32_t nw = A(0), tags = A(1);
     int x = 0, y = 0, w = 0, h = 0, innerw = 0, innerh = 0;
-    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0;
+    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0, superbm = 0;
     int detail = 0, block = 1, minw = 0, minh = 0, maxw = 0, maxh = 0, custom = 0;
     if (nw) {
         x = (int16_t)rd16(nw); y = (int16_t)rd16(nw + 2);
@@ -854,6 +900,7 @@ NATIVE(i_OpenWindowTagList)
         minw = (int16_t)rd16(nw + 38); minh = (int16_t)rd16(nw + 40);
         maxw = rd16(nw + 42); maxh = rd16(nw + 44);
         if ((rd16(nw + 46) & 0xF) == CUSTOMSCREEN) { scrp = rd32(nw + 30); custom = 1; }
+        if (flags & 0x80) superbm = rd32(nw + 34);         /* WFLG_SUPER_BITMAP: nw_BitMap */
         if (flags & WFLG_NW_EXTENDED) tags = rd32(nw + 48);
         if (!A(1) && !(flags & WFLG_NW_EXTENDED)) tags = 0;
     }
@@ -873,6 +920,7 @@ NATIVE(i_OpenWindowTagList)
         case 0x8000006E: title = v; break;                   /* WA_Title */
         case 0x8000006F: stitle = v; break;                  /* WA_ScreenTitle */
         case 0x80000070: scrp = v; custom = v != 0; break;   /* WA_CustomScreen */
+        case 0x80000071: superbm = v; break;                 /* WA_SuperBitMap */
         case 0x80000072: minw = (int)v; break;
         case 0x80000073: minh = (int)v; break;
         case 0x80000074: maxw = (int)v; break;
@@ -995,6 +1043,12 @@ NATIVE(i_OpenWindowTagList)
     win_origin(iw, &ox, &oy);
     cv_fill(iw->cv, ox, oy, ox + w - 1, oy + h - 1, pen(s, P_BACKGROUND));
     bind_rps(iw);
+    if (superbm && mem_valid(superbm, 40)) {             /* drawing goes to the BitMap, which the window shows */
+        iw->superbm = superbm;
+        gfx_unbind(iw->rp);
+        wr32(iw->rp + RP_BITMAP, superbm);
+        super_refresh(iw);
+    }
     iw->serial = ++win_serial;
     wins[si] = iw;
     /* link into the screen's window list */
@@ -1953,6 +2007,12 @@ static int screen_windows(gscreen_t *s, iwin_t **list)
 
 static void compose_screen(gscreen_t *s)
 {
+    for (int i = 0; i < MAXWIN; i++)                    /* SuperBitMap windows: the program draws into the BitMap */
+        if (wins[i] && wins[i]->scr == s && wins[i]->superbm && now_ms() - wins[i]->sbm_last >= 200) super_refresh(wins[i]);
+    if (s->custom_bm && now_ms() - s->cbm_last >= 200) {  /* the program may draw into its BitMap */
+        s->cbm_last = now_ms();
+        gfx_bitmap_to_canvas(s->custom_bm, s->bg, 0, 0, s->w, s->h);
+    }
     iwin_t *list[MAXWIN];
     int n = screen_windows(s, list), dirty = s->zdirty || s->bg->dirty;
     for (int i = 0; i < n; i++) if (list[i]->cv->dirty) dirty = 1;
@@ -2427,6 +2487,7 @@ void intui_shutdown(void)
 static const native_def_t intuition_natives[] = {
     { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
+    { "QueryOverscan", i_QueryOverscan },
     { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench },
     { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },

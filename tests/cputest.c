@@ -23,6 +23,7 @@ static uint32_t xorshift(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; 
 
 int main(void)
 {
+    setenv("AMI68X_STRICTMEM", "1", 1);
     mem_init(1);
     translate_init();
     g_use_jit = 0;
