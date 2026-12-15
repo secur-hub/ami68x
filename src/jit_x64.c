@@ -967,7 +967,10 @@ void *jit_compile(block_t *b)
     {
         const insn_t *last = &b->ins[n - 1];
         int kl = kind[n - 1];
-        if (!nocache && (kl == K_BCC || kl == K_DBCC || kl == K_BRA) && (uint32_t)last->imm == b->start) {
+        int is_loop = (kl == K_BCC || kl == K_DBCC || kl == K_BRA) && (uint32_t)last->imm == b->start;
+        static int straight = -1;
+        if (straight < 0) straight = getenv("AMI68X_NOBLOCKCACHE") == NULL;
+        if (!nocache && (is_loop || (straight && n >= 3))) {
             int cnt[16] = { 0 };
             for (int i = 0; i < n; i++) {
                 const insn_t *in = &b->ins[i];
@@ -988,7 +991,8 @@ void *jit_compile(block_t *b)
             static const int hosts[4] = { R10, R11, R14, R15 };
             for (int h = 0; h < 4; h++) {
                 int best = -1;
-                for (int r = 0; r < 16; r++) if (cnt[r] >= 2 && (best < 0 || cnt[r] > cnt[best])) best = r;
+                int min_uses = is_loop ? 2 : 3;     /* outside a loop: load + write back must pay off */
+                for (int r = 0; r < 16; r++) if (cnt[r] >= min_uses && (best < 0 || cnt[r] > cnt[best])) best = r;
                 if (best < 0) break;
                 cache_reg[best < 8 ? best : best] = (int8_t)hosts[h];   /* cpu_t: d[0..7] then a[0..7] */
                 cnt[best] = 0;
@@ -1009,9 +1013,12 @@ void *jit_compile(block_t *b)
     e8(0x49); e8(0xBD); e64((uint64_t)(uintptr_t)g_codepage);       /* mov r13, g_codepage */
     uint8_t *body = ep;
     if (cache_on) {
-        cache_sync(0);                                               /* load the loop's registers */
-        loop_label = ep;
-        loop_start = b->start;
+        cache_sync(0);                                               /* load the cached registers */
+        int kl2 = kind[n - 1];
+        if ((kl2 == K_BCC || kl2 == K_DBCC || kl2 == K_BRA) && (uint32_t)b->ins[n - 1].imm == b->start) {
+            loop_label = ep;
+            loop_start = b->start;
+        }
     }
 
     for (int i = 0; i < n && !overflow; i++) {
