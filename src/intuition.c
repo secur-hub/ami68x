@@ -635,6 +635,20 @@ static void draw_border(uint32_t rp, uint32_t b, int left, int top)
     }
 }
 
+/* the font of an IntuiText: its it_ITextFont if that is in memory, else the RastPort's */
+static uint32_t itext_font(uint32_t rp, uint32_t it)
+{
+    uint32_t ta = rd32(it + 8), tf = 0;
+    if (ta && rd32(ta)) {
+        char *name = host_str(rd32(ta));
+        tf = gfx_open_font(name, rd16(ta + 4));
+        if (tf) wr16(tf + 30, rd16(tf + 30) - 1);          /* no lasting reference */
+        free(name);
+    }
+    if (!tf && rp) tf = rd32(rp + RP_FONT);
+    return tf ? tf : gfx_default_font();
+}
+
 static void print_itext(uint32_t rp, uint32_t it, int left, int top)
 {
     for (int guard = 0; it && guard < 64; guard++, it = rd32(it + 16)) {
@@ -642,8 +656,8 @@ static void print_itext(uint32_t rp, uint32_t it, int left, int top)
         if (!s) continue;
         uint32_t n = 0;
         while (n < 1024 && rd8(s + n)) n++;
-        gfx_rp_text(rp, left + (int16_t)rd16(it + 4), top + (int16_t)rd16(it + 6), H(s), (int)n,
-                    rd8(it), rd8(it + 1), rd8(it + 2));
+        gfx_rp_text_font(rp, itext_font(rp, it), left + (int16_t)rd16(it + 4), top + (int16_t)rd16(it + 6), H(s), (int)n,
+                         rd8(it), rd8(it + 1), rd8(it + 2), 0);
     }
 }
 
@@ -1162,8 +1176,8 @@ NATIVE(i_EraseImage)
 NATIVE(i_IntuiTextLength)
 {
     uint32_t s = rd32(A(0) + 12), n = 0;
-    while (s && rd8(s + n)) n++;
-    D(0) = n * 8;
+    while (s && n < 1024 && rd8(s + n)) n++;
+    D(0) = s ? (uint32_t)gfx_text_width(itext_font(0, A(0)), H(s), (int)n) : 0;
     return 0;
 }
 

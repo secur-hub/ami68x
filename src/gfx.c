@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <math.h>
+#include <dirent.h>
+#include <strings.h>
 
 extern const uint8_t font8x8[95][8];
 
@@ -299,25 +301,148 @@ static void t_fill(tgt_t *t, int x0, int y0, int x1, int y1, int pen, int compl)
         for (int x = x0; x <= x1; x++) tput(t, x, y, pen, compl);
 }
 
-static void t_text(tgt_t *t, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode, int style)
+/* ------------------------------------------------------------------ */
+/* Text through a TextFont: any font, fixed or proportional            */
+
+#define TF_YSIZE 20
+#define TF_STYLE 22
+#define TF_FLAGS 23
+#define TF_XSIZE 24
+#define TF_BASELINE 26
+#define TF_BOLDSMEAR 28
+#define TF_ACCESSORS 30
+#define TF_LOCHAR 32
+#define TF_HICHAR 33
+#define TF_CHARDATA 34
+#define TF_MODULO 38
+#define TF_CHARLOC 40
+#define TF_CHARSPACE 44
+#define TF_CHARKERN 48
+#define FPF_DISKFONT 0x02
+#define FPF_PROPORTIONAL 0x20
+
+static uint32_t default_font;
+
+typedef struct {
+    uint32_t tf, loc, space, kern;
+    const uint8_t *data;
+    int lo, hi, ysize, xsize, base, mod, smear;
+} fontinfo_t;
+
+static int font_info(uint32_t tf, fontinfo_t *f)
+{
+    if (!tf || !mem_valid(tf, 52)) tf = default_font;
+    if (!tf) return 0;
+    f->tf = tf;
+    f->ysize = rd16(tf + TF_YSIZE);
+    f->xsize = rd16(tf + TF_XSIZE);
+    f->base = rd16(tf + TF_BASELINE);
+    f->smear = rd16(tf + TF_BOLDSMEAR) ? rd16(tf + TF_BOLDSMEAR) : 1;
+    f->lo = rd8(tf + TF_LOCHAR);
+    f->hi = rd8(tf + TF_HICHAR);
+    f->mod = rd16(tf + TF_MODULO);
+    f->loc = rd32(tf + TF_CHARLOC);
+    f->space = rd32(tf + TF_CHARSPACE);
+    f->kern = rd32(tf + TF_CHARKERN);
+    uint32_t data = rd32(tf + TF_CHARDATA);
+    if (!f->loc || !data || f->hi < f->lo || f->ysize <= 0 || f->ysize > 256 ||
+        !mem_valid(data, (uint32_t)(f->mod * f->ysize)) || !mem_valid(f->loc, 4u * (uint32_t)(f->hi - f->lo + 2))) {
+        if (tf != default_font) return font_info(default_font, f);
+        return 0;
+    }
+    f->data = H(data);
+    return 1;
+}
+
+/* glyph of ch: bit offset and width in the strike, advance and kerning */
+static void font_glyph(const fontinfo_t *f, int ch, int *off, int *w, int *adv, int *kern)
+{
+    int idx = ch < f->lo || ch > f->hi ? f->hi - f->lo + 1 : ch - f->lo;
+    uint32_t l = rd32(f->loc + 4 * (uint32_t)idx);
+    *off = (int)(l >> 16);
+    *w = (int)(l & 0xFFFF);
+    *kern = f->kern ? (int16_t)rd16(f->kern + 2 * (uint32_t)idx) : 0;
+    *adv = f->space ? (int16_t)rd16(f->space + 2 * (uint32_t)idx) : f->xsize;
+}
+
+/* width of a string as Text() would advance; style: FSF_ bits */
+static int font_width(const fontinfo_t *f, const uint8_t *s, int n, int style, int spacing, int *minx, int *maxx)
+{
+    int x = 0, lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) {
+        int off, w, adv, kern;
+        font_glyph(f, s[i], &off, &w, &adv, &kern);
+        int gx = x + kern;
+        if (gx < lo) lo = gx;
+        int right = gx + w - 1 + ((style & 2) ? f->smear : 0) + ((style & 4) ? f->ysize / 2 : 0);
+        if (right > hi) hi = right;
+        x += kern + adv + ((style & 2) ? f->smear : 0) + spacing;
+    }
+    if (minx) *minx = lo;
+    if (maxx) *maxx = n ? hi : 0;
+    return x;
+}
+
+static int t_text_font(tgt_t *t, const fontinfo_t *f, int x, int ytop, const uint8_t *s, int n,
+                       int fg, int bg, int mode, int style, int spacing)
 {
     int jam2 = mode & JAM2, compl = mode & COMPLEMENT, inv = mode & INVERSVID;
-    for (int i = 0; i < n; i++, x += 8) {
-        uint8_t rows[8];
-        glyph_rows(s[i], rows);
-        if (style & 1) rows[7] = 0xFF;                  /* FSF_UNDERLINED */
-        for (int r = 0; r < 8; r++) {
-            uint8_t bits = rows[r];
-            if (style & 2) bits |= bits >> 1;           /* FSF_BOLD */
-            if (inv) bits = (uint8_t)~bits;
-            for (int c = 0; c < 8; c++) {
-                int on = bits & (0x80 >> c);
-                if (compl) { if (on) tput(t, x + c, ytop + r, 0, 1); }
-                else if (on) tput(t, x + c, ytop + r, fg, 0);
-                else if (jam2) tput(t, x + c, ytop + r, bg, 0);
+    int bold = (style & 2) != 0, ital = (style & 4) != 0, under = (style & 1) != 0;
+    for (int i = 0; i < n; i++) {
+        int off, w, adv, kern;
+        font_glyph(f, s[i], &off, &w, &adv, &kern);
+        int cell = kern + adv + (bold ? f->smear : 0) + spacing;
+        if ((jam2 || inv) && !compl)                      /* the background of the cell */
+            for (int r = 0; r < f->ysize; r++)
+                for (int c = 0; c < cell; c++) tput(t, x + c, ytop + r, inv ? fg : bg, 0);
+        for (int r = 0; r < f->ysize; r++) {
+            const uint8_t *row = f->data + r * f->mod;
+            int sh = ital ? (f->base - r) / 2 : 0;
+            for (int c = 0; c < w; c++) {
+                int bit = off + c;
+                if (!(row[bit >> 3] & (0x80 >> (bit & 7)))) continue;
+                for (int k = 0; k <= (bold ? f->smear : 0); k++) {
+                    int px = x + kern + c + sh + k, py = ytop + r;
+                    if (compl) tput(t, px, py, 0, 1);
+                    else tput(t, px, py, inv ? bg : fg, 0);
+                }
             }
         }
+        if (under && f->base + 1 < f->ysize + 1)
+            for (int c = 0; c < cell; c++) {
+                if (compl) tput(t, x + c, ytop + f->base + 1, 0, 1);
+                else tput(t, x + c, ytop + f->base + 1, inv ? bg : fg, 0);
+            }
+        x += cell;
     }
+    return x;
+}
+
+static void t_text(tgt_t *t, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode, int style)
+{
+    fontinfo_t f;
+    if (font_info(default_font, &f)) t_text_font(t, &f, x, ytop, s, n, fg, bg, mode, style, 0);
+}
+
+void gfx_rp_text_font(uint32_t rp, uint32_t tf, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode, int style)
+{
+    tgt_t t;
+    fontinfo_t f;
+    if (tgt_get(rp, &t) && font_info(tf, &f)) t_text_font(&t, &f, x, ytop, s, n, fg, bg, mode, style, 0);
+}
+
+int gfx_text_width(uint32_t tf, const uint8_t *s, int n)
+{
+    fontinfo_t f;
+    return font_info(tf, &f) ? font_width(&f, s, n, 0, 0, NULL, NULL) : 8 * n;
+}
+
+int gfx_font_height(uint32_t tf, int *baseline)
+{
+    fontinfo_t f;
+    if (!font_info(tf, &f)) { if (baseline) *baseline = 6; return 8; }
+    if (baseline) *baseline = f.base;
+    return f.ysize;
 }
 
 void gfx_rp_line(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode)
@@ -524,8 +649,6 @@ NATIVE(g_GetVPModeID) { D(0) = 0x00029004; return 0; }   /* PAL hires interlaced
 /* ------------------------------------------------------------------ */
 /* RastPort state                                                      */
 
-static uint32_t default_font;
-
 uint32_t gfx_default_font(void) { return default_font; }
 
 void gfx_init_rastport(uint32_t rp)
@@ -557,12 +680,12 @@ NATIVE(g_Move) { wr16(A(1) + RP_CPX, D(0)); wr16(A(1) + RP_CPY, D(1)); return 0;
 
 NATIVE(g_SetSoftStyle)
 {
-    uint32_t st = (rd8(A(1) + RP_ALGOSTYLE) & ~D(1)) | (D(0) & D(1) & 3);
+    uint32_t st = (rd8(A(1) + RP_ALGOSTYLE) & ~D(1)) | (D(0) & D(1) & 7);
     wr8(A(1) + RP_ALGOSTYLE, st);
     D(0) = st;
     return 0;
 }
-NATIVE(g_AskSoftStyle) { D(0) = 3; return 0; }   /* underline and bold can be synthesized */
+NATIVE(g_AskSoftStyle) { D(0) = 7; return 0; }   /* underline, bold and italic can be synthesized */
 
 static int rp_mode(uint32_t rp) { return rd8(rp + RP_DRAWMODE); }
 
@@ -640,62 +763,309 @@ NATIVE(g_Text)
 {
     uint32_t rp = A(1), s = A(0), n = D(0) & 0xFFFF;
     tgt_t t;
-    int x = (int16_t)rd16(rp + RP_CPX), y = (int16_t)rd16(rp + RP_CPY) - 6;
-    if (n && tgt_get(rp, &t) && mem_valid(s, n))
-        t_text(&t, x, y, H(s), (int)n, rd8(rp + RP_FGPEN), rd8(rp + RP_BGPEN), rp_mode(rp), rd8(rp + RP_ALGOSTYLE));
-    wr16(rp + RP_CPX, (uint32_t)(x + 8 * (int)n));
+    fontinfo_t f;
+    if (!font_info(rd32(rp + RP_FONT), &f)) return 0;
+    int x = (int16_t)rd16(rp + RP_CPX), y = (int16_t)rd16(rp + RP_CPY) - f.base;
+    int style = rd8(rp + RP_ALGOSTYLE), spacing = (int16_t)rd16(rp + RP_TXSPACING);
+    if (n && mem_valid(s, n)) {
+        if (tgt_get(rp, &t))
+            x = t_text_font(&t, &f, x, y, H(s), (int)n, rd8(rp + RP_FGPEN), rd8(rp + RP_BGPEN), rp_mode(rp), style, spacing);
+        else x += font_width(&f, H(s), (int)n, style, spacing, NULL, NULL);
+    }
+    wr16(rp + RP_CPX, (uint32_t)x);
     D(0) = 0;
     gfx_after_draw();
     return 0;
 }
 
-NATIVE(g_TextLength) { D(0) = (D(0) & 0xFFFF) * 8; return 0; }
+static int rp_text_width(uint32_t rp, uint32_t s, int n, fontinfo_t *f, int *minx, int *maxx)
+{
+    if (!font_info(rd32(rp + RP_FONT), f)) return 8 * n;
+    if (!n || !mem_valid(s, (uint32_t)n)) { if (minx) *minx = 0; if (maxx) *maxx = 0; return 0; }
+    return font_width(f, H(s), n, rd8(rp + RP_ALGOSTYLE), (int16_t)rd16(rp + RP_TXSPACING), minx, maxx);
+}
+
+NATIVE(g_TextLength)
+{
+    fontinfo_t f;
+    D(0) = (uint32_t)rp_text_width(A(1), A(0), (int)(D(0) & 0xFFFF), &f, NULL, NULL);
+    return 0;
+}
+
+static void fill_extent(uint32_t te, const fontinfo_t *f, int width, int minx, int maxx)
+{
+    wr16(te, (uint32_t)width);
+    wr16(te + 2, (uint32_t)f->ysize);
+    wr16(te + 4, (uint32_t)minx);
+    wr16(te + 6, (uint32_t)-f->base);
+    wr16(te + 8, (uint32_t)maxx);
+    wr16(te + 10, (uint32_t)(f->ysize - f->base - 1));
+}
 
 NATIVE(g_TextExtent)
 {
-    uint32_t te = A(2), n = D(0) & 0xFFFF;
-    wr16(te, n * 8);
-    wr16(te + 2, 8);
-    wr16(te + 4, 0);
-    wr16(te + 6, (uint32_t)-6);
-    wr16(te + 8, n ? n * 8 - 1 : 0);
-    wr16(te + 10, 1);
+    fontinfo_t f;
+    int minx = 0, maxx = 0;
+    int w = rp_text_width(A(1), A(0), (int)(D(0) & 0xFFFF), &f, &minx, &maxx);
+    fill_extent(A(2), &f, w, minx, maxx);
     return 0;
 }
 
+/* TextFit(rp, string, len, extent, constraint, direction, width, height) */
 NATIVE(g_TextFit)
 {
-    uint32_t n = D(0) & 0xFFFF, maxw = D(2) & 0xFFFF;
-    uint32_t fit = maxw / 8;
-    if (fit > n) fit = n;
-    if (A(2)) { wr16(A(2), fit * 8); wr16(A(2) + 2, 8); wr16(A(2) + 4, 0); wr16(A(2) + 6, (uint32_t)-6); wr16(A(2) + 8, fit ? fit * 8 - 1 : 0); wr16(A(2) + 10, 1); }
-    D(0) = fit;
+    uint32_t rp = A(1), s = A(0), te = A(2);
+    int n = (int)(D(0) & 0xFFFF), dir = (int16_t)D(1), maxw = (int)(D(2) & 0xFFFF), maxh = (int)(D(3) & 0xFFFF);
+    fontinfo_t f;
+    if (!font_info(rd32(rp + RP_FONT), &f) || f.ysize > maxh) { D(0) = 0; return 0; }
+    int fit = 0, w = 0, minx = 0, maxx = 0;
+    for (int k = 1; k <= n; k++) {
+        uint32_t start = dir < 0 ? s - (uint32_t)(k - 1) : s;
+        int mn, mx, ww = rp_text_width(rp, start, k, &f, &mn, &mx);
+        if (mx - mn + 1 > maxw || ww > maxw) break;
+        fit = k; w = ww; minx = mn; maxx = mx;
+    }
+    if (te) fill_extent(te, &f, w, minx, maxx);
+    D(0) = (uint32_t)fit;
     return 0;
 }
 
-NATIVE(g_OpenFont) { D(0) = default_font; return 0; }   /* every font request gets the 8x8 font */
-NATIVE(g_CloseFont) { return 0; }
+/* fonts in memory: GfxBase->TextFonts */
+static uint32_t gfx_base;
+
+static int font_name_eq(uint32_t tf, const char *name)
+{
+    uint32_t nm = rd32(tf + LN_NAME);
+    if (!nm) return 0;
+    char *h = host_str(nm);
+    int eq = !strcasecmp(h, name);
+    free(h);
+    return eq;
+}
+
+/* best size of a font already in memory (exact = only that size) */
+static uint32_t find_font_mem(const char *name, int ysize, int exact)
+{
+    uint32_t best = 0;
+    int bd = 1 << 30;
+    if (gfx_base)
+        for (uint32_t n = rd32(gfx_base + 140); n && rd32(n); n = rd32(n)) {
+            if (!font_name_eq(n, name)) continue;
+            int d = abs((int)rd16(n + TF_YSIZE) - ysize);
+            if (exact && d) continue;
+            if (d < bd) { bd = d; best = n; }
+        }
+    if (!best && !strcasecmp(name, "topaz.font") && (!exact || ysize == 8)) best = default_font;
+    return best;
+}
+
+uint32_t gfx_open_font(const char *name, int ysize)
+{
+    uint32_t tf = find_font_mem(name, ysize, 0);
+    if (tf) wr16(tf + TF_ACCESSORS, rd16(tf + TF_ACCESSORS) + 1);
+    return tf;
+}
+
+NATIVE(g_OpenFont)
+{
+    uint32_t ta = A(0);
+    D(0) = 0;
+    if (!ta || !rd32(ta)) return 0;
+    char *name = host_str(rd32(ta));
+    D(0) = gfx_open_font(name, rd16(ta + 4));
+    free(name);
+    return 0;
+}
+
+NATIVE(g_CloseFont)
+{
+    uint32_t tf = A(1);
+    if (tf && mem_valid(tf, 52) && rd16(tf + TF_ACCESSORS)) wr16(tf + TF_ACCESSORS, rd16(tf + TF_ACCESSORS) - 1);
+    return 0;
+}
+
+NATIVE(g_AddFont) { if (gfx_base && A(1)) list_addtail(gfx_base + 140, A(1)); return 0; }
+NATIVE(g_RemFont) { if (A(1)) list_remove(A(1)); return 0; }
 
 NATIVE(g_SetFont)
 {
     uint32_t rp = A(1);
-    wr32(rp + RP_FONT, A(0) ? A(0) : default_font);
-    wr16(rp + RP_TXHEIGHT, 8);
-    wr16(rp + RP_TXWIDTH, 8);
-    wr16(rp + RP_TXBASELINE, 6);
+    fontinfo_t f;
+    if (!font_info(A(0), &f)) return 0;
+    wr32(rp + RP_FONT, f.tf);
+    wr16(rp + RP_TXHEIGHT, (uint32_t)f.ysize);
+    wr16(rp + RP_TXWIDTH, (uint32_t)f.xsize);
+    wr16(rp + RP_TXBASELINE, (uint32_t)f.base);
     D(0) = 0;
     return 0;
 }
 
 NATIVE(g_AskFont)
 {
-    uint32_t ta = A(0);
-    wr32(ta, rd32(default_font + LN_NAME));
-    wr16(ta + 4, 8);
-    wr8(ta + 6, 0);
-    wr8(ta + 7, 0x41);
+    uint32_t ta = A(0), tf = rd32(A(1) + RP_FONT);
+    if (!tf || !mem_valid(tf, 52)) tf = default_font;
+    wr32(ta, rd32(tf + LN_NAME));
+    wr16(ta + 4, rd16(tf + TF_YSIZE));
+    wr8(ta + 6, rd8(tf + TF_STYLE));
+    wr8(ta + 7, rd8(tf + TF_FLAGS));
     return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* diskfont.library: bitmap fonts from FONTS:                          */
+
+/* sizes listed in FONTS:<name>.font (FontContentsHeader) or found in the drawer */
+static int font_sizes(const char *dir, const char *base, int *sizes, int max)
+{
+    int n = 0;
+    char p[600];
+    snprintf(p, sizeof p, "%s%s.font", dir, base);
+    char *h = dos_to_host(p);
+    FILE *fp = h ? fopen(h, "rb") : NULL;
+    free(h);
+    if (fp) {
+        uint8_t hdr[4];
+        if (fread(hdr, 1, 4, fp) == 4 && (((hdr[0] << 8) | hdr[1]) == 0x0F00 || ((hdr[0] << 8) | hdr[1]) == 0x0F02)) {
+            int cnt = (hdr[2] << 8) | hdr[3], esz = ((hdr[0] << 8) | hdr[1]) == 0x0F02 ? 260 : 260;
+            uint8_t e[260];
+            for (int i = 0; i < cnt && n < max && fread(e, 1, (size_t)esz, fp) == (size_t)esz; i++) {
+                int ys = (e[256] << 8) | e[257];
+                const char *sl = strrchr((const char *)e, '/');
+                if (sl && atoi(sl + 1) > 0) ys = atoi(sl + 1);
+                sizes[n++] = ys;
+            }
+        }
+        fclose(fp);
+    }
+    if (!n) {                                        /* no contents file: the size files */
+        snprintf(p, sizeof p, "%s%s", dir, base);
+        h = dos_to_host(p);
+        DIR *d = h ? opendir(h) : NULL;
+        struct dirent *de;
+        while (d && (de = readdir(d)) && n < max) if (atoi(de->d_name) > 0) sizes[n++] = atoi(de->d_name);
+        if (d) closedir(d);
+        free(h);
+    }
+    return n;
+}
+
+static void split_font_name(const char *name, char *dir, size_t dmax, char *base, size_t bmax)
+{
+    const char *cut = strrchr(name, '/');
+    if (!cut) cut = strrchr(name, ':');
+    if (cut) snprintf(dir, dmax, "%.*s", (int)(cut - name + 1), name);
+    else snprintf(dir, dmax, "FONTS:");
+    snprintf(base, bmax, "%s", cut ? cut + 1 : name);
+    size_t l = strlen(base);
+    if (l > 5 && !strcasecmp(base + l - 5, ".font")) base[l - 5] = 0;
+}
+
+uint32_t gfx_open_disk_font(const char *name, int ysize)
+{
+    char dir[300], base[128], fname[160];
+    split_font_name(name, dir, sizeof dir, base, sizeof base);
+    snprintf(fname, sizeof fname, "%s.font", base);
+    uint32_t tf = find_font_mem(fname, ysize, 1);
+    if (tf) { wr16(tf + TF_ACCESSORS, rd16(tf + TF_ACCESSORS) + 1); return tf; }
+    int sizes[64], n = font_sizes(dir, base, sizes, 64), best = -1;
+    for (int i = 0; i < n; i++)
+        if (best < 0 || abs(sizes[i] - ysize) < abs(sizes[best] - ysize)) best = i;
+    if (best < 0) return gfx_open_font(fname, ysize);  /* only what is in memory */
+    tf = find_font_mem(fname, sizes[best], 1);
+    if (tf) { wr16(tf + TF_ACCESSORS, rd16(tf + TF_ACCESSORS) + 1); return tf; }
+    char p[600];
+    snprintf(p, sizeof p, "%s%s/%d", dir, base, sizes[best]);
+    char *h = dos_to_host(p);
+    int err = 0;
+    uint32_t seg = h ? load_seg(h, &err) : 0;
+    free(h);
+    if (!seg) return 0;
+    uint32_t dfh = BADDR(seg) + 4 + 4;               /* after "moveq #-1,d0; rts" */
+    if (rd16(dfh + 14) != 0x0F80) { unload_seg(seg); return 0; }
+    wr32(dfh + 18, seg);                             /* dfh_Segment */
+    tf = dfh + 54;
+    wr32(tf + LN_NAME, guest_strdup(fname));
+    wr8(tf + LN_TYPE, 12);
+    wr8(tf + TF_FLAGS, rd8(tf + TF_FLAGS) | FPF_DISKFONT);
+    wr16(tf + TF_ACCESSORS, 1);
+    if (gfx_base) list_addtail(gfx_base + 140, tf);
+    return tf;
+}
+
+NATIVE(df_OpenDiskFont)
+{
+    uint32_t ta = A(0);
+    D(0) = 0;
+    if (!ta || !rd32(ta)) return 0;
+    char *name = host_str(rd32(ta));
+    D(0) = gfx_open_disk_font(name, rd16(ta + 4));
+    if (!D(0) && g_verbose) warn("OpenDiskFont(\"%s\", %u): not found", name, rd16(ta + 4));
+    free(name);
+    return 0;
+}
+
+/* AvailFonts(buffer, size, flags): AFF_MEMORY 1, AFF_DISK 2, AFF_TAGGED 0x10000 */
+NATIVE(df_AvailFonts)
+{
+    uint32_t buf = A(0), size = D(0), flags = D(1);
+    int tagged = (flags & 0x10000) != 0, esz = tagged ? 14 : 10;
+    struct { char name[128]; int ysize, style, fl, type; } ent[256];
+    int n = 0;
+    if (flags & 1) {
+        if (gfx_base)
+            for (uint32_t nd = rd32(gfx_base + 140); nd && rd32(nd) && n < 256; nd = rd32(nd)) {
+                char *h = rd32(nd + LN_NAME) ? host_str(rd32(nd + LN_NAME)) : strdup("");
+                snprintf(ent[n].name, sizeof ent[n].name, "%s", h);
+                free(h);
+                ent[n].ysize = rd16(nd + TF_YSIZE); ent[n].style = rd8(nd + TF_STYLE); ent[n].fl = rd8(nd + TF_FLAGS);
+                ent[n].type = 1;
+                n++;
+            }
+    }
+    if (flags & 2) {
+        char *h = dos_to_host("FONTS:");
+        DIR *d = h ? opendir(h) : NULL;
+        struct dirent *de;
+        while (d && (de = readdir(d)) && n < 256) {
+            size_t l = strlen(de->d_name);
+            if (l < 6 || l > 100 || strcasecmp(de->d_name + l - 5, ".font")) continue;
+            char base[128];
+            snprintf(base, sizeof base, "%.*s", (int)(l - 5), de->d_name);
+            int sizes[32], k = font_sizes("FONTS:", base, sizes, 32);
+            for (int i = 0; i < k && n < 256; i++) {
+                snprintf(ent[n].name, sizeof ent[n].name, "%s", de->d_name);
+                ent[n].ysize = sizes[i]; ent[n].style = 0; ent[n].fl = FPF_DISKFONT; ent[n].type = 2;
+                n++;
+            }
+        }
+        if (d) closedir(d);
+        free(h);
+    }
+    uint32_t need = 2 + (uint32_t)(esz * n);
+    for (int i = 0; i < n; i++) need += (uint32_t)strlen(ent[i].name) + 1;
+    if (need > size) { D(0) = need - size; return 0; }
+    wr16(buf, (uint32_t)n);
+    uint32_t str = buf + 2 + (uint32_t)(esz * n);
+    for (int i = 0; i < n; i++) {
+        uint32_t e = buf + 2 + (uint32_t)(esz * i);
+        wr16(e, (uint32_t)(ent[i].type | (tagged ? 0x10000 >> 16 : 0)));
+        wr32(e + 2, str);
+        wr16(e + 6, (uint32_t)ent[i].ysize);
+        wr8(e + 8, (uint32_t)ent[i].style);
+        wr8(e + 9, (uint32_t)ent[i].fl);
+        if (tagged) wr32(e + 10, 0);
+        guest_strncpy(str, ent[i].name, (uint32_t)strlen(ent[i].name) + 1);
+        str += (uint32_t)strlen(ent[i].name) + 1;
+    }
+    D(0) = 0;
+    return 0;
+}
+
+static const native_def_t diskfont_natives[] = {
+    { "OpenDiskFont", df_OpenDiskFont }, { "AvailFonts", df_AvailFonts },
+    { "NewFontContents", g_Zero }, { "DisposeFontContents", g_Nop }, { "NewScaledDiskFont", g_Zero },
+    { 0, 0 }
+};
 
 /* ellipse outline (midpoint algorithm) */
 static void ellipse_points(tgt_t *t, int cx, int cy, int a, int b, int pen, int compl)
@@ -1035,6 +1405,7 @@ static const native_def_t gfx_natives[] = {
     { "EraseRect", g_EraseRect }, { "SetRast", g_SetRast }, { "WritePixel", g_WritePixel }, { "ReadPixel", g_ReadPixel },
     { "Text", g_Text }, { "TextLength", g_TextLength }, { "TextExtent", g_TextExtent }, { "TextFit", g_TextFit },
     { "OpenFont", g_OpenFont }, { "CloseFont", g_CloseFont }, { "SetFont", g_SetFont }, { "AskFont", g_AskFont },
+    { "AddFont", g_AddFont }, { "RemFont", g_RemFont },
     { "SetSoftStyle", g_SetSoftStyle }, { "AskSoftStyle", g_AskSoftStyle },
     { "DrawEllipse", g_DrawEllipse }, { "InitArea", g_InitArea }, { "AreaMove", g_AreaMove },
     { "AreaDraw", g_AreaDraw }, { "AreaEnd", g_AreaEnd }, { "AreaEllipse", g_AreaEllipse },
@@ -1053,18 +1424,22 @@ static const native_def_t gfx_natives[] = {
     { 0, 0 }
 };
 
-/* default font: a real TextFont with a font strike, like topaz/8 */
+/* default font: a real TextFont with a font strike, 8x8 like topaz/8,
+ * characters 32..255 (Latin-1 letters drawn with their accent) */
 static uint32_t make_font(void)
 {
     uint32_t tf = mem_alloc(52, MEMF_PUBLIC | MEMF_CLEAR);
-    const int nch = 95, mod = nch;          /* one byte per glyph per row */
-    uint32_t data = mem_alloc(8 * mod, MEMF_PUBLIC | MEMF_CLEAR);
-    uint32_t loc = mem_alloc(4 * (nch + 1), MEMF_PUBLIC | MEMF_CLEAR);
+    const int lo = 32, hi = 255, nch = hi - lo + 2, mod = (nch + 1) & ~1;   /* one byte per glyph per row */
+    uint32_t data = mem_alloc(8 * (uint32_t)mod, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t loc = mem_alloc(4 * (uint32_t)nch, MEMF_PUBLIC | MEMF_CLEAR);
     for (int c = 0; c < nch; c++) {
-        for (int r = 0; r < 8; r++) wr8(data + (uint32_t)(r * mod + c), font8x8[c][r]);
+        uint8_t rows[8];
+        int ch = c < nch - 1 ? lo + c : '?';
+        if (ch >= 127 && ch < 160) ch = '?';
+        glyph_rows(ch, rows);
+        for (int r = 0; r < 8; r++) wr8(data + (uint32_t)(r * mod + c), rows[r]);
         wr32(loc + 4 * (uint32_t)c, ((uint32_t)c * 8) << 16 | 8);
     }
-    wr32(loc + 4 * nch, ((uint32_t)('?' - 32) * 8) << 16 | 8);   /* glyph for missing chars */
     wr8(tf + LN_TYPE, 12);                    /* NT_FONT */
     wr32(tf + LN_NAME, guest_strdup("topaz.font"));
     wr16(tf + 20, 8);                         /* tf_YSize */
@@ -1073,8 +1448,9 @@ static uint32_t make_font(void)
     wr16(tf + 24, 8);                         /* tf_XSize */
     wr16(tf + 26, 6);                         /* tf_Baseline */
     wr16(tf + 28, 1);                         /* tf_BoldSmear */
-    wr8(tf + 32, 32);                         /* tf_LoChar */
-    wr8(tf + 33, 126);                        /* tf_HiChar */
+    wr16(tf + 30, 1);                         /* tf_Accessors */
+    wr8(tf + 32, (uint32_t)lo);               /* tf_LoChar */
+    wr8(tf + 33, (uint32_t)hi);               /* tf_HiChar */
     wr32(tf + 34, data);
     wr16(tf + 38, (uint32_t)mod);
     wr32(tf + 40, loc);
@@ -1083,6 +1459,7 @@ static uint32_t make_font(void)
 
 void gfx_lib_init(uint32_t gb)
 {
+    gfx_base = gb;
     if (!default_font) default_font = make_font();
     list_init(gb + 140);                      /* TextFonts */
     list_addtail(gb + 140, default_font);
@@ -1097,6 +1474,7 @@ void gfx_lib_init(uint32_t gb)
 void gfx_init(void)
 {
     hle_register("graphics.library", gfx_natives);
+    hle_register("diskfont.library", diskfont_natives);
     if (!default_font) default_font = 0;      /* created when graphics.library opens */
 }
 
