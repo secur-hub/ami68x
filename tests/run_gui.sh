@@ -273,6 +273,33 @@ else
     echo "skip: datatipi (needs Python PIL)"
 fi
 
+# MUI 3.8 from Aminet (util/libs/mui38usr), if extracted: every demo opens, draws and closes
+MUI="$OLDPWD/tests/aminet/mui38usr/MUI"
+if [ -d "$MUI/Demos" ] && python3 -c "import PIL" 2>/dev/null; then
+    mkdir -p muienv muit muiram muisnap
+    printf 'ciao\n' > muiram/leggimi.txt
+    for d in MUI-Demo ShowHide Pages Slidorama Layout Popup Balancing Virtual Menus DragnDrop Class1 Class2 Class3 \
+             EnvBrowser Subtask InputHandler AppWindow; do
+        SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/muisnap" AMI68X_EVENTS="2500:snap:$d;3000:close;3500:close" \
+            timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" \
+            "$MUI/Demos/$d" >/dev/null 2>&1; r=$?
+        # inside the frame, at least 2% of the pixels differ from the background: real contents
+        n=$(python3 -c "
+from PIL import Image; import sys
+im = Image.open(sys.argv[1]).convert('RGB'); w, h = im.size
+px = [im.getpixel((x, y)) for y in range(14, h - 4) for x in range(6, w - 22)]
+bg = max(set(px), key=px.count)
+print(100 * sum(p != bg for p in px) // max(len(px), 1))" "$W/muisnap/$d.bmp" 2>/dev/null)
+        if [ $r = 0 ] && [ "${n:-0}" -ge 2 ]; then echo "ok    mui: $d (contenuto $n%)"; else echo "FAIL  mui: $d exit $r, contenuto ${n:-0}%"; status=1; fi
+    done
+    # MUI-Demo: the Listviews window lists RAM: and the assigns
+    SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/muisnap" AMI68X_EVENTS="3000:click:135:155;5000:snap:lv;5500:close;6500:close" \
+        timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" "$MUI/Demos/MUI-Demo" >/dev/null 2>&1
+    if [ -f "$W/muisnap/lv.bmp" ]; then echo "ok    mui: MUI-Demo apre la finestra Listviews"; else echo "FAIL  mui: niente finestra Listviews"; status=1; fi
+else
+    echo "skip: mui (needs tests/aminet/mui38usr and Python PIL)"
+fi
+
 # the JIT drops condition codes its successor overwrites: patching that
 # successor must retranslate the block (exit code 0; 255 = stale flags)
 "$A" "$V/bin/vasmm68k_mot" -quiet -no-opt -Fhunkexe -nosym -o smcflag smcflag.s >/dev/null

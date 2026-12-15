@@ -302,7 +302,41 @@ Oltre a LhA e vbcc, girano senza modifiche questi binari originali:
 |---|---|
 | ![play16](docs/play16.png) | ![dtview](docs/dtview.png) |
 
-Per farli funzionare sono serviti: i pacchetti DOS, `QueryOverscan`, gli
+### MUI 3.8
+
+La vera `muimaster.library` 3.8 di Aminet (`util/libs/mui38usr`) gira
+senza modifiche, con le sue classi esterne (`MUI:Libs/mui/*.mui`, `.mcc`).
+Tutte e 17 le demo dell'archivio che non chiedono pezzi di AmigaOS assenti
+si aprono, si disegnano e rispondono: MUI-Demo (con la finestra Listviews:
+directory e volumi), ShowHide, Pages, Slidorama, Layout, Popup, Balancing,
+Virtual, Menus, DragnDrop, Class1-3, EnvBrowser, Subtask, InputHandler,
+AppWindow. BoopsiDoor esce perché chiede `colorwheel.gadget` (una classe di
+AmigaOS 3.x) e WbMan perché cerca `SYS:WBStartup`.
+
+```sh
+M=tests/aminet/mui38usr/MUI
+ami68x -A MUI=$M -A LIBS=$M/Libs -A ENV=/tmp/env $M/Demos/MUI-Demo
+```
+
+![mui](docs/mui.png)
+
+Per MUI sono serviti: `keymap.library` (con una vera struct KeyMap USA),
+`commodities.library` (oggetti senza hotkey), le librerie da `LIBS:` con
+sottocartella (`mui/Gauge.mui`), il database dei modi video
+(`GetDisplayInfoData`, `FindDisplayInfo`, `NextDisplayInfo`,
+`BestModeIDA`), `WhichLayer`, il primo `IDCMP_REFRESHWINDOW` dopo
+l'apertura, i tag `WA_SizeBRight`/`WA_SizeBBottom` (con il gadget di
+ridimensionamento nel bordo sbagliato MUI trovava l'area interna più
+stretta del previsto e non disegnava), la `StringExtend` dei gadget
+stringa BOOPSI (MUI ci scrive i colori: senza, scriveva su ExecBase),
+`BltMaskBitMapRastPort`, `AllocRemember`, la DosList (`LockDosList`,
+`NextDosEntry`, `FindDosEntry`) e le AppWindow di workbench.library. Le
+tabelle di salto di commodities, rexxsyslib, lowlevel e amigaguide vengono
+dai file `.sfd` dell'NDK 3.2 (`tools/gen_lvo.py` ora legge anche quelli).
+`AMI68X_WATCH=indirizzo` segnala il blocco che cambia un long in memoria:
+così si è trovata la scrittura su ExecBase.
+
+Per far funzionare Play16, DTview e ShowDT sono serviti: i pacchetti DOS, `QueryOverscan`, gli
 schermi `SA_BitMap`, le finestre `WA_SuperBitMap`, `DTM_FRAMEBOX`, una
 palette per le immagini truecolor (come in modalità V42), i tag stringa di
 AHI (`AHI_TagBaseR`) e lo spazio Zorro II ($200000-$9FFFFF) leggibile come
@@ -522,7 +556,7 @@ tradotta inline.
 ## Prossimi passi
 
 1. Handler AmigaDOS caricati da disco (oggi i pacchetti li serve ami68x), priorità dei task.
-2. MUI e reqtools (servono a provarli i binari di Aminet).
+2. reqtools, e le classi di AmigaOS 3.x che MUI e altri chiedono (colorwheel, gradientslider).
 3. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 

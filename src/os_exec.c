@@ -714,8 +714,8 @@ static uint32_t load_disk_module(cpu_t *c, const char *name, int device)
     if (have) return have;
     char cand[4][300];
     int nc = 0;
-    if (strchr(name, ':') || strchr(name, '/')) snprintf(cand[nc++], sizeof cand[0], "%s", name);
-    else {
+    if (strchr(name, ':')) snprintf(cand[nc++], sizeof cand[0], "%s", name);
+    else {                                   /* "mui/Gauge.mui" is LIBS:mui/Gauge.mui, like exec does */
         snprintf(cand[nc++], sizeof cand[0], "%s:%s", device ? "DEVS" : "LIBS", name);
         snprintf(cand[nc++], sizeof cand[0], "PROGDIR:%s/%s", device ? "devs" : "libs", name);
         snprintf(cand[nc++], sizeof cand[0], "PROGDIR:%s", name);

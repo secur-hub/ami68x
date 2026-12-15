@@ -2961,8 +2961,92 @@ NATIVE(dos_CreateProc)
     return 0;
 }
 NATIVE(dos_GetDeviceProc)  { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = 0; return 0; }
-NATIVE(dos_LockDosList)    { D(0) = 0; return 0; }
-NATIVE(dos_NextDosEntry)   { D(0) = 0; return 0; }
+/* The DosList: SYS: and RAM: as volumes, the other assigns as assign
+ * entries, rebuilt at each LockDosList(); the returned head's dol_Next
+ * leads to the entries, as on the Amiga. */
+#define DOL_SIZE 44
+static uint32_t dl_head;
+static uint32_t dl_mem[64];
+static int ndl_mem;
+
+static void dl_free(void)
+{
+    for (int i = 0; i < ndl_mem; i++) {
+        uint32_t e = dl_mem[i];
+        if (rd32(e + 12)) lk_free(rd32(e + 12));
+        mem_free(e, DOL_SIZE + 36);
+    }
+    ndl_mem = 0;
+    dl_head = 0;
+}
+
+static uint32_t dl_build(void)
+{
+    dl_free();
+    uint32_t head = mem_alloc(DOL_SIZE + 36, MEMF_PUBLIC | MEMF_CLEAR), prev = head;
+    dl_mem[ndl_mem++] = head;
+    const char *name, *host;
+    for (int i = 0; dos_assign_get(i, &name, &host) && ndl_mem < 64; i++) {
+        if (!strcasecmp(name, "PROGDIR")) continue;
+        uint32_t e = mem_alloc(DOL_SIZE + 36, MEMF_PUBLIC | MEMF_CLEAR);
+        dl_mem[ndl_mem++] = e;
+        int vol = !strcasecmp(name, "SYS") || !strcasecmp(name, "RAM");
+        wr32(e + 4, vol ? 2 : 1);                     /* DLT_VOLUME / DLT_DIRECTORY */
+        wr32(e + 8, dummy_port);                      /* dol_Task: the handler */
+        if (!vol) wr32(e + 12, lk_new(host, SHARED_LOCK));
+        else {
+            struct stat st;
+            uint32_t ds = e + 16;
+            if (stat(host, &st) == 0) write_ds(ds, st.st_mtime, 0);
+            wr32(e + 32, 0x444F5301);                 /* dol_DiskType: ID_DOS_DISK... DOS\1 */
+        }
+        uint32_t b = e + DOL_SIZE;                    /* the BSTR name */
+        size_t n = strlen(name) > 30 ? 30 : strlen(name);
+        wr8(b, (uint32_t)n);
+        for (size_t k = 0; k < n; k++) wr8(b + 1 + (uint32_t)k, (unsigned char)name[k]);
+        wr32(e + 40, MKBADDR(b));
+        wr32(prev, MKBADDR(e));
+        prev = e;
+    }
+    dl_head = head;
+    return head;
+}
+
+static int dl_match(uint32_t e, uint32_t flags)
+{
+    int t = (int32_t)rd32(e + 4);
+    return ((flags & 1) && t == 0) || ((flags & 2) && t == 2) || ((flags & 4) && (t == 1 || t == 3 || t == 4));
+}
+
+NATIVE(dos_LockDosList)    { D(0) = dl_build(); return 0; }
+NATIVE(dos_UnLockDosList)  { return 0; }
+NATIVE(dos_NextDosEntry)
+{
+    uint32_t e = D(1) ? BADDR(rd32(D(1))) : 0;
+    while (e && !dl_match(e, D(2))) e = BADDR(rd32(e));
+    D(0) = e;
+    return 0;
+}
+
+NATIVE(dos_FindDosEntry)
+{
+    char *want = D(2) ? host_str(D(2)) : strdup("");
+    size_t wl = strlen(want);
+    if (wl && want[wl - 1] == ':') want[--wl] = 0;
+    uint32_t e = D(1) ? BADDR(rd32(D(1))) : 0;
+    D(0) = 0;
+    for (; e; e = BADDR(rd32(e))) {
+        if (!dl_match(e, D(3))) continue;
+        uint32_t b = BADDR(rd32(e + 40));
+        size_t n = rd8(b);
+        if (n != wl) continue;
+        int same = 1;
+        for (size_t k = 0; k < n && same; k++) if (tolower(rd8(b + 1 + (uint32_t)k)) != tolower((unsigned char)want[k])) same = 0;
+        if (same) { D(0) = e; break; }
+    }
+    free(want);
+    return 0;
+}
 
 NATIVE(dos_AssignLock)
 {
@@ -3013,8 +3097,8 @@ static const native_def_t dos_natives[] = {
     { "SetProgramDir", dos_Zero }, { "GetProgramDir", dos_GetProgramDir },
     { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath },
     { "GetDeviceProc", dos_GetDeviceProc }, { "FreeDeviceProc", dos_Zero },
-    { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_Zero }, { "AttemptLockDosList", dos_LockDosList },
-    { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_Zero },
+    { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_UnLockDosList }, { "AttemptLockDosList", dos_LockDosList },
+    { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_FindDosEntry },
     { "IsFileSystem", dos_IsFileSystem }, { "CompareDates", dos_CompareDates }, { "DateToStr", dos_DateToStr },
     { "CheckSignal", dos_CheckSignal }, { "ReadArgs", dos_ReadArgs }, { "FindArg", dos_FindArg },
     { "ReadItem", dos_ReadItem }, { "StrToLong", dos_StrToLong }, { "MatchFirst", dos_MatchFirst },
