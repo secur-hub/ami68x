@@ -25,7 +25,9 @@ struct gscreen {
     int depth, w, h;
     uint32_t guest;     /* struct Screen */
     uint32_t cmap;      /* struct ColorMap */
-    canvas_t *cv;       /* custom screen framebuffer; NULL for Workbench */
+    canvas_t *cv;       /* custom screen: what is shown (composed); NULL for Workbench */
+    canvas_t *bg;       /* custom screen: the screen's own layer (title bar, Screen RastPort) */
+    int zdirty;         /* custom screen: windows moved or restacked */
     uint32_t drawinfo;
     uint16_t pens[13];
     int is_wb;
@@ -86,6 +88,7 @@ void      gfx_screen_changed(gscreen_t *s);      /* palette changed: redraw */
 extern const uint32_t g_wb_palette[8];
 
 void      gfx_present_all(void);
+extern void (*g_compose_hook)(void);              /* intuition: compose custom screens */
 void      gfx_after_draw(void);                   /* rate-limited present + event poll */
 void      gfx_lib_init(uint32_t base);
 
