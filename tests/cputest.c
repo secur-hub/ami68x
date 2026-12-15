@@ -11,7 +11,6 @@ extern jmp_buf *g_guru_jmp;
 static sigjmp_buf segv_jmp;
 
 int hle_dispatch(cpu_t *c, uint32_t id) { guru(c, "line-A %x", id); }
-void *jit_compile(block_t *b) { (void)b; return NULL; }
 void translate_init(void);
 
 static void on_segv(int sig) { (void)sig; siglongjmp(segv_jmp, 1); }
@@ -25,6 +24,7 @@ int main(void)
 {
     mem_init(1);
     translate_init();
+    g_use_jit = 0;
     struct sigaction sa = { 0 };
     sa.sa_handler = on_segv;
     sa.sa_flags = SA_NODEFER;

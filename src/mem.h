@@ -16,9 +16,10 @@
 #include <string.h>
 
 extern uint8_t *g_mem;          /* host address of guest address 0 */
-extern uint8_t *g_codepage;     /* 1 byte per 4 KB page: holds translated code */
+extern uint8_t *g_codepage;     /* 1 byte per 256-byte chunk: holds translated code */
 
-#define PAGE_SHIFT 12
+#define PAGE_SHIFT 12   /* granularity of the block lists */
+#define SMC_SHIFT  8    /* granularity of the write check */
 
 void mem_init(uint32_t fast_mb);
 void mem_map(uint32_t start, uint32_t size);  /* make a region accessible */
@@ -47,17 +48,17 @@ void smc_write(uint32_t a, uint32_t len);
 static inline void wr8(uint32_t a, uint32_t v)
 {
     wr8_raw(a, v);
-    if (__builtin_expect(g_codepage[a >> PAGE_SHIFT], 0)) smc_write(a, 1);
+    if (__builtin_expect(g_codepage[a >> SMC_SHIFT], 0)) smc_write(a, 1);
 }
 static inline void wr16(uint32_t a, uint32_t v)
 {
     wr16_raw(a, v);
-    if (__builtin_expect(g_codepage[a >> PAGE_SHIFT] | g_codepage[(a + 1) >> PAGE_SHIFT], 0)) smc_write(a, 2);
+    if (__builtin_expect(g_codepage[a >> SMC_SHIFT] | g_codepage[(a + 1) >> SMC_SHIFT], 0)) smc_write(a, 2);
 }
 static inline void wr32(uint32_t a, uint32_t v)
 {
     wr32_raw(a, v);
-    if (__builtin_expect(g_codepage[a >> PAGE_SHIFT] | g_codepage[(a + 3) >> PAGE_SHIFT], 0)) smc_write(a, 4);
+    if (__builtin_expect(g_codepage[a >> SMC_SHIFT] | g_codepage[(a + 3) >> SMC_SHIFT], 0)) smc_write(a, 4);
 }
 
 static inline uint32_t rdsz(uint32_t a, int sz)

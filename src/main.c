@@ -3,12 +3,14 @@
  * Like Rosetta, it translates the program's CPU code and runs the operating
  * system natively: library calls go to C implementations of exec, dos,
  * utility and the math libraries instead of an emulated Amiga. */
+#define _GNU_SOURCE
 #include "os.h"
 #include <signal.h>
 #include <stdlib.h>
 #include <limits.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <ucontext.h>
 
 static int show_stats;
 
@@ -34,18 +36,20 @@ static const char *hw_region(uint32_t a)
     return NULL;
 }
 
-static void on_segv(int sig, siginfo_t *si, void *uc)
+static void on_segv(int sig, siginfo_t *si, void *ucv)
 {
-    (void)uc;
+    ucontext_t *uc = ucv;
     uintptr_t fa = (uintptr_t)si->si_addr, base = (uintptr_t)g_mem;
     cpu_t *c = &g_cpu;
+    uint32_t jpc = jit_guest_pc((uintptr_t)uc->uc_mcontext.gregs[REG_RIP]);
     dos_flush_all();
     fflush(stdout);
     if (fa >= base && fa < base + ((uintptr_t)1 << 32) + 65536) {
         uint32_t ga = (uint32_t)(fa - base);
         const char *hw = hw_region(ga & 0xFFFFFF);
         fprintf(stderr, "\n*** Guru Meditation: access to unmapped address $%08x", ga);
-        if (c->cur) fprintf(stderr, " by instruction at $%08x", c->cur->pc);
+        if (jpc) fprintf(stderr, " by instruction at $%08x", jpc);
+        else if (c->cur) fprintf(stderr, " by instruction at $%08x", c->cur->pc);
         fprintf(stderr, "\n");
         if (hw)
             fprintf(stderr, "    $%06x is the Amiga's %s: this program talks to the hardware\n"

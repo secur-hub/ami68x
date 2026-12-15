@@ -604,7 +604,7 @@ NATIVE(dos_Read)
     if (!mem_valid(D(2), D(3))) guru(c, "Read() into invalid buffer $%08x (%u bytes)", D(2), D(3));
     int32_t r = hf_read(h, H(D(2)), D(3));
     if (r > 0) {
-        for (uint32_t pg = D(2) >> PAGE_SHIFT; pg <= (D(2) + (uint32_t)r - 1) >> PAGE_SHIFT; pg++)
+        for (uint32_t pg = D(2) >> SMC_SHIFT; pg <= (D(2) + (uint32_t)r - 1) >> SMC_SHIFT; pg++)
             if (g_codepage[pg]) { smc_write(D(2), (uint32_t)r); break; }
     }
     if (r < 0) dos_ioerr_set(errno_to_dos(errno));

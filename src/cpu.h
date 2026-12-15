@@ -28,6 +28,7 @@ struct cpu {
     /* 68881/68882: kept as host doubles (not 80-bit extended) */
     double   fp[8];
     uint32_t fpcr, fpsr, fpiar;
+    void   **last_slot;     /* JIT: exit slot to patch for block chaining */
 };
 
 extern cpu_t g_cpu;
@@ -74,6 +75,9 @@ typedef struct block {
     struct block *hnext;     /* hash chain */
     struct block *dnext;     /* dead list */
     void   (*native)(cpu_t *); /* translated x86-64 code, or NULL */
+    void    *body;           /* entry point for chained jumps (after the prologue) */
+    void  ***in_slots;       /* exit slots of other blocks that jump here */
+    uint32_t n_in, cap_in;
     uint32_t ninsn;
     uint8_t  valid;
     uint32_t runs;
@@ -112,9 +116,24 @@ static inline uint32_t pop16(cpu_t *c) { uint32_t v = rd16(c->a[7]); c->a[7] += 
 #define HLE_EXIT     0x0FFE   /* program returned from its entry point */
 int hle_dispatch(cpu_t *c, uint32_t id);  /* os.c: 0 = do RTS, 1 = pc set */
 
+/* Instruction kinds the JIT knows how to inline (cpu.c: insn_kind) */
+enum {
+    K_OTHER, K_MOVE, K_MOVEA, K_MOVEQ, K_LEA, K_PEA, K_ALU_DN, K_ALU_EA, K_ADDA, K_SUBA,
+    K_CMPA, K_TST, K_CLR, K_NOT, K_NEG, K_EXT, K_SWAP, K_EXG, K_MULU_W, K_MULS_W, K_MULL,
+    K_SHIFT, K_BRA, K_BSR, K_BCC, K_DBCC, K_SCC, K_JMP, K_JSR, K_RTS, K_NOP, K_XREAD, K_SETCCR
+};
+int insn_kind(const insn_t *in);
+enum { ALU_OR, ALU_AND, ALU_SUB, ALU_ADD, ALU_EOR, ALU_CMP };
+
 /* jit_x64.c */
 void *jit_compile(block_t *b);
 void  jit_init(void);
 void  jit_stats(void);
+void  jit_unlink(block_t *b);               /* undo chained jumps into b */
+void  jit_link(void **slot, block_t *target);
+void  jit_ibtc_set(block_t *b);
+int   jit_needs_reset(void);
+void  jit_reset(void);
+uint32_t jit_guest_pc(uintptr_t host_pc);  /* for fault reports, 0 = not JIT code */
 
 #endif

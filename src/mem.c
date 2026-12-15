@@ -27,7 +27,7 @@ void mem_init(uint32_t fast_mb)
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) fatal("cannot reserve the 4 GB guest address space");
     g_mem = p;
-    g_codepage = calloc(1u << (32 - PAGE_SHIFT), 1);
+    g_codepage = calloc(1u << (32 - SMC_SHIFT), 1);
     if (!g_codepage) fatal("out of memory");
 
     mem_map(CHIP_BASE, CHIP_SIZE);
