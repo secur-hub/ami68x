@@ -473,14 +473,13 @@ Con `-A C=DF0:C` un assign può puntare a una cartella di un disco montato.
 La `workbench.library` di AmigaOS 3.1 sta nella ROM, ma Cloanto, che ne ha i
 diritti, offre gratis la 40.5 da tenere su disco
 ([amigaforever.com/classic/download](https://www.amigaforever.com/classic/download/)).
-ami68x non la include: `tools/get-wblib.sh` la scarica dal sito di Cloanto e la
-mette in `~/.ami68x/libs`. Con `-L workbench.library` ami68x usa quella da
-disco invece della sua, e `LoadWB` dal dischetto Workbench apre il Workbench
-vero:
+Una copia è in `libs/` (vedi `libs/LEGGIMI.txt`: i diritti restano di Cloanto),
+e `tools/get-wblib.sh` la riscarica dal loro sito in `~/.ami68x/libs`. Con
+`-L workbench.library` ami68x usa quella da disco invece della sua, e `LoadWB`
+dal dischetto Workbench apre il Workbench vero:
 
 ```
-$ tools/get-wblib.sh
-$ ami68x -L workbench.library -A LIBS=~/.ami68x/libs -M DF0=wb.adf DF0:C/LoadWB
+$ ami68x -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
 ```
 
 Ogni finestra del Workbench è una finestra nativa: la finestra di sfondo con le
@@ -771,6 +770,7 @@ src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
+libs/                workbench.library 40.5 di Cloanto (download gratuito, non di ami68x)
 tools/               gen_lvo.py, elf2hunk.py, mkadf.py (crea ADF/HDF), get-wblib.sh
                      (scarica la workbench.library di Cloanto); tools/fd: .fd assenti da amitools
 tests/               difftest.py, jittest.c, cputest.c, programmi Amiga di prova
