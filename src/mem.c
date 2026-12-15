@@ -1,0 +1,53 @@
+#include "mem.h"
+#include "util.h"
+#include <sys/mman.h>
+#include <stdlib.h>
+
+uint8_t *g_mem;
+uint8_t *g_codepage;
+uint32_t g_fast_size;
+
+static struct { uint32_t start, size; } regions[8];
+static int nregions;
+
+void mem_map(uint32_t start, uint32_t size)
+{
+    if (mprotect(g_mem + start, size, PROT_READ | PROT_WRITE) != 0)
+        fatal("mprotect failed for guest region $%08x+$%x", start, size);
+    regions[nregions].start = start;
+    regions[nregions].size = size;
+    nregions++;
+}
+
+void mem_init(uint32_t fast_mb)
+{
+    /* 4 GB + slack so that a 4-byte access at $FFFFFFFF stays inside. */
+    size_t total = (size_t)1 << 32;
+    void *p = mmap(NULL, total + 65536, PROT_NONE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) fatal("cannot reserve the 4 GB guest address space");
+    g_mem = p;
+    g_codepage = calloc(1u << (32 - PAGE_SHIFT), 1);
+    if (!g_codepage) fatal("out of memory");
+
+    mem_map(CHIP_BASE, CHIP_SIZE);
+    g_fast_size = fast_mb << 20;
+    mem_map(FAST_BASE, g_fast_size);
+}
+
+int mem_valid(uint32_t a, uint32_t len)
+{
+    for (int i = 0; i < nregions; i++) {
+        uint64_t s = regions[i].start, e = s + regions[i].size;
+        if (a >= s && (uint64_t)a + len <= e) return 1;
+    }
+    return 0;
+}
+
+uint32_t mem_type(uint32_t a)
+{
+    /* MEMF_PUBLIC=1, MEMF_CHIP=2, MEMF_FAST=4 */
+    if (a < CHIP_BASE + CHIP_SIZE) return 1 | 2;
+    if (a >= FAST_BASE && a < FAST_BASE + g_fast_size) return 1 | 4;
+    return 0;
+}

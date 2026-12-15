@@ -1,0 +1,6 @@
+build/
+ami68x
+tests/cputest
+tests/bin/
+tests/aminet/
+__pycache__/

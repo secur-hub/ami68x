@@ -1,0 +1,2394 @@
+/* dos.library, implemented natively on top of the host file system.
+ *
+ * Amiga paths ("Work:src/main.c", "/parent", ":root") are mapped onto host
+ * directories through assigns (SYS:, RAM:, T:, ENV:, PROGDIR:, HOST: ...).
+ * Lookups are case-insensitive, like the Amiga file systems. */
+#include "os.h"
+#include <stdlib.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <limits.h>
+#include <regex.h>
+#include <time.h>
+#include <unistd.h>
+#include <utime.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/select.h>
+
+uint32_t g_dosbase;
+
+/* error codes */
+#define ERROR_NO_FREE_STORE        103
+#define ERROR_BAD_TEMPLATE         114
+#define ERROR_BAD_NUMBER           115
+#define ERROR_REQUIRED_ARG_MISSING 116
+#define ERROR_KEY_NEEDS_ARG        117
+#define ERROR_TOO_MANY_ARGS        118
+#define ERROR_UNMATCHED_QUOTES     119
+#define ERROR_LINE_TOO_LONG        120
+#define ERROR_OBJECT_IN_USE        202
+#define ERROR_OBJECT_EXISTS        203
+#define ERROR_DIR_NOT_FOUND        204
+#define ERROR_OBJECT_NOT_FOUND     205
+#define ERROR_ACTION_NOT_KNOWN     209
+#define ERROR_INVALID_LOCK         211
+#define ERROR_OBJECT_WRONG_TYPE    212
+#define ERROR_DISK_WRITE_PROTECTED 214
+#define ERROR_RENAME_ACROSS_DEVICES 215
+#define ERROR_DIRECTORY_NOT_EMPTY  216
+#define ERROR_DEVICE_NOT_MOUNTED   218
+#define ERROR_SEEK_ERROR           219
+#define ERROR_DISK_FULL            221
+#define ERROR_DELETE_PROTECTED     222
+#define ERROR_WRITE_PROTECTED      223
+#define ERROR_READ_PROTECTED       224
+#define ERROR_NO_MORE_ENTRIES      232
+#define ERROR_NOT_IMPLEMENTED      236
+#define ERROR_BREAK                304
+
+#define MODE_READWRITE 1004
+#define MODE_OLDFILE   1005
+#define MODE_NEWFILE   1006
+#define SHARED_LOCK    (-2)
+#define EXCLUSIVE_LOCK (-1)
+
+static uint32_t cur_proc(void) { return g_this_task; }
+
+uint32_t dos_ioerr_set(uint32_t err)
+{
+    if (g_this_task) wr32(g_this_task + PR_RESULT2, err);
+    return err;
+}
+
+static uint32_t errno_to_dos(int e)
+{
+    switch (e) {
+    case ENOENT:    return ERROR_OBJECT_NOT_FOUND;
+    case EEXIST:    return ERROR_OBJECT_EXISTS;
+    case ENOTDIR:   return ERROR_OBJECT_WRONG_TYPE;
+    case EISDIR:    return ERROR_OBJECT_WRONG_TYPE;
+    case EACCES:    case EPERM: return ERROR_WRITE_PROTECTED;
+    case EROFS:     return ERROR_DISK_WRITE_PROTECTED;
+    case ENOSPC:    return ERROR_DISK_FULL;
+    case ENOTEMPTY: return ERROR_DIRECTORY_NOT_EMPTY;
+    case EBUSY:     return ERROR_OBJECT_IN_USE;
+    case EXDEV:     return ERROR_RENAME_ACROSS_DEVICES;
+    case ENOMEM:    return ERROR_NO_FREE_STORE;
+    default:        return ERROR_OBJECT_NOT_FOUND;
+    }
+}
+
+static uint32_t fail(cpu_t *c, uint32_t err) { dos_ioerr_set(err); D(0) = DOSFALSE; return 0; }
+
+/* ------------------------------------------------------------------ */
+/* Assigns and path mapping                                            */
+
+typedef struct { char name[32]; char *host; } assign_t;
+static assign_t assigns[64];
+static int nassigns;
+
+void dos_add_assign(const char *name, const char *hostpath)
+{
+    char buf[PATH_MAX];
+    const char *p = realpath(hostpath, buf) ? buf : hostpath;
+    for (int i = 0; i < nassigns; i++) {
+        if (!strcasecmp(assigns[i].name, name)) {
+            free(assigns[i].host);
+            assigns[i].host = strdup(p);
+            return;
+        }
+    }
+    if (nassigns == 64) return;
+    snprintf(assigns[nassigns].name, sizeof assigns[nassigns].name, "%s", name);
+    assigns[nassigns].host = strdup(p);
+    nassigns++;
+}
+
+static const char *assign_lookup(const char *name)
+{
+    for (int i = 0; i < nassigns; i++)
+        if (!strcasecmp(assigns[i].name, name)) return assigns[i].host;
+    return NULL;
+}
+
+/* Append one component to a host path, matching case-insensitively when
+ * the exact name does not exist. */
+static void path_push(char *path, const char *comp)
+{
+    size_t n = strlen(path);
+    if (n == 0 || path[n - 1] != '/') strcat(path, "/");
+    n = strlen(path);
+    strcat(path, comp);
+    struct stat st;
+    if (lstat(path, &st) == 0) return;
+    path[n] = 0;
+    DIR *d = opendir(n > 1 ? path : "/");
+    int found = 0;
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (!strcasecmp(e->d_name, comp)) { strcat(path, e->d_name); found = 1; break; }
+        }
+        closedir(d);
+    }
+    if (!found) strcat(path, comp);
+}
+
+static void path_pop(char *path)
+{
+    char *s = strrchr(path, '/');
+    if (!s) return;
+    if (s == path) path[1] = 0;
+    else *s = 0;
+}
+
+static const char *sys_root(void) { const char *s = assign_lookup("SYS"); return s ? s : "/"; }
+
+/* Map an Amiga path, relative to the host directory 'base', to a host path.
+ * Returns malloc'd string or NULL (IoErr set). */
+static char *amiga_to_host(const char *apath, const char *base)
+{
+    char out[PATH_MAX * 2];
+    const char *rest = apath;
+    const char *colon = strchr(apath, ':');
+    if (colon) {
+        char vol[64];
+        size_t vl = (size_t)(colon - apath);
+        if (vl >= sizeof vol) { dos_ioerr_set(ERROR_DEVICE_NOT_MOUNTED); return NULL; }
+        memcpy(vol, apath, vl);
+        vol[vl] = 0;
+        const char *h;
+        if (vl == 0) {
+            /* ":" = root of the current volume: the assign that holds base */
+            h = NULL;
+            size_t best = 0;
+            for (int i = 0; i < nassigns; i++) {
+                size_t l = strlen(assigns[i].host);
+                if (l > best && !strncmp(base, assigns[i].host, l) && (base[l] == '/' || !base[l])) {
+                    best = l;
+                    h = assigns[i].host;
+                }
+            }
+            if (!h) h = sys_root();
+        } else {
+            h = assign_lookup(vol);
+            if (!h) { dos_ioerr_set(ERROR_DEVICE_NOT_MOUNTED); return NULL; }
+        }
+        snprintf(out, sizeof out, "%s", h);
+        rest = colon + 1;
+    } else {
+        snprintf(out, sizeof out, "%s", base);
+    }
+    /* components: an empty component means "parent" */
+    while (*rest) {
+        const char *sl = strchr(rest, '/');
+        size_t n = sl ? (size_t)(sl - rest) : strlen(rest);
+        if (n == 0) path_pop(out);
+        else {
+            char comp[NAME_MAX + 1];
+            if (n > NAME_MAX) n = NAME_MAX;
+            memcpy(comp, rest, n);
+            comp[n] = 0;
+            if (strlen(out) + n + 2 >= PATH_MAX) { dos_ioerr_set(ERROR_LINE_TOO_LONG); return NULL; }
+            path_push(out, comp);
+        }
+        if (!sl) break;
+        rest = sl + 1;
+    }
+    return strdup(out);
+}
+
+/* Host path back to an Amiga path, using the most specific assign. */
+static void host_to_amiga(const char *host, char *out, size_t max)
+{
+    const assign_t *best = NULL;
+    size_t bl = 0;
+    for (int i = 0; i < nassigns; i++) {
+        if (!strcasecmp(assigns[i].name, "PROGDIR") || !strcasecmp(assigns[i].name, "HOST")) continue;
+        size_t l = strlen(assigns[i].host);
+        if (l >= bl && !strncmp(host, assigns[i].host, l) && (host[l] == '/' || !host[l] || l == 1)) {
+            if (l == bl && best && strcasecmp(best->name, "SYS") == 0) continue;
+            best = &assigns[i];
+            bl = l;
+        }
+    }
+    if (!best) {
+        snprintf(out, max, "HOST:%s", host + 1);
+        return;
+    }
+    const char *rest = host + bl;
+    if (*rest == '/') rest++;
+    snprintf(out, max, "%s:%s", best->name, rest);
+}
+
+/* ------------------------------------------------------------------ */
+/* File handles                                                        */
+
+#define MAXF 256
+#define BUFSZ 4096
+
+typedef struct {
+    int used;
+    int rfd, wfd;
+    int tty_out, interactive, own, nil;
+    uint32_t fh;               /* guest FileHandle */
+    uint8_t rbuf[BUFSZ];
+    uint32_t rpos, rlen;
+    uint8_t wbuf[BUFSZ];
+    uint32_t wlen;
+    char *path;
+    int last_ch;               /* for UnGetC(-1) */
+} hfile_t;
+
+static hfile_t *files[MAXF];
+static uint32_t dummy_port;
+static uint32_t fh_stdin, fh_stdout, fh_stderr;
+
+static hfile_t *hf_get(uint32_t bptr)
+{
+    uint32_t a = BADDR(bptr);
+    if (!a || !mem_valid(a, 44)) return NULL;
+    uint32_t idx = rd32(a + 36) - 1;
+    if (idx >= MAXF || !files[idx] || files[idx]->fh != a) return NULL;
+    return files[idx];
+}
+
+static uint32_t hf_new(int rfd, int wfd, int own, const char *path)
+{
+    int i;
+    for (i = 0; i < MAXF; i++) if (!files[i]) break;
+    if (i == MAXF) return 0;
+    hfile_t *h = calloc(1, sizeof *h);
+    h->used = 1;
+    h->rfd = rfd;
+    h->wfd = wfd;
+    h->own = own;
+    h->last_ch = -1;
+    h->path = path ? strdup(path) : NULL;
+    h->interactive = (rfd >= 0 && isatty(rfd)) || (wfd >= 0 && isatty(wfd));
+    h->tty_out = wfd >= 0 && isatty(wfd);
+    uint32_t fh = mem_alloc(44, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(fh + 4, h->interactive ? DOSTRUE : 0);    /* fh_Port: interactive flag */
+    wr32(fh + 8, dummy_port);                      /* fh_Type: handler port */
+    wr32(fh + 36, (uint32_t)i + 1);                /* fh_Args: our handle */
+    h->fh = fh;
+    files[i] = h;
+    return MKBADDR(fh);
+}
+
+/* Write raw bytes to the host, converting Amiga console output (ISO-8859-1,
+ * CSI = $9B) for a UTF-8 ANSI terminal. */
+static void host_write(hfile_t *h, const uint8_t *p, size_t n)
+{
+    if (h->wfd < 0) return;
+    if (!h->tty_out) {
+        while (n) {
+            ssize_t w = write(h->wfd, p, n);
+            if (w <= 0) return;
+            p += w; n -= (size_t)w;
+        }
+        return;
+    }
+    uint8_t out[BUFSZ * 3];
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t ch = p[i];
+        if (o > sizeof out - 4) {
+            if (write(h->wfd, out, o) < 0) return;
+            o = 0;
+        }
+        if (ch == 0x9B) { out[o++] = 0x1B; out[o++] = '['; }
+        else if (ch < 0x80) out[o++] = ch;
+        else if (ch < 0xA0) { /* C1 controls: drop */ }
+        else { out[o++] = 0xC0 | (ch >> 6); out[o++] = 0x80 | (ch & 0x3F); }
+    }
+    if (o && write(h->wfd, out, o) < 0) return;
+}
+
+static void hf_flush(hfile_t *h)
+{
+    if (h->wlen) {
+        host_write(h, h->wbuf, h->wlen);
+        h->wlen = 0;
+    }
+}
+
+void dos_flush_all(void)
+{
+    for (int i = 0; i < MAXF; i++) if (files[i]) hf_flush(files[i]);
+}
+
+static void hf_putc(hfile_t *h, int ch)
+{
+    h->wbuf[h->wlen++] = (uint8_t)ch;
+    if (h->wlen == BUFSZ || (h->interactive && ch == '\n')) hf_flush(h);
+}
+
+/* Unbuffered read: whatever is buffered first, then one host read for an
+ * interactive handle (a line), or until 'n' bytes / EOF for a file. */
+static int32_t hf_read(hfile_t *h, uint8_t *dst, uint32_t n)
+{
+    if (h->rfd < 0) return h->nil ? 0 : -1;
+    if (h->interactive) dos_flush_all();
+    uint32_t got = 0;
+    if (h->rpos < h->rlen) {
+        uint32_t k = h->rlen - h->rpos;
+        if (k > n) k = n;
+        memcpy(dst, h->rbuf + h->rpos, k);
+        h->rpos += k;
+        got = k;
+        if (h->interactive) return (int32_t)got;
+    }
+    while (got < n) {
+        ssize_t r = read(h->rfd, dst + got, n - got);
+        if (r < 0) { if (errno == EINTR) { if (got) break; continue; } return got ? (int32_t)got : -1; }
+        if (r == 0) break;
+        got += (uint32_t)r;
+        if (h->interactive) break;
+    }
+    return (int32_t)got;
+}
+
+static int hf_getc(hfile_t *h)
+{
+    if (h->rpos >= h->rlen) {
+        if (h->rfd < 0) return -1;
+        if (h->interactive) dos_flush_all();
+        ssize_t r;
+        do r = read(h->rfd, h->rbuf, BUFSZ); while (r < 0 && errno == EINTR);
+        if (r <= 0) return -1;
+        h->rpos = 0;
+        h->rlen = (uint32_t)r;
+    }
+    return h->last_ch = h->rbuf[h->rpos++];
+}
+
+static void hf_close(hfile_t *h)
+{
+    hf_flush(h);
+    if (h->own) {
+        if (h->rfd >= 0) close(h->rfd);
+        if (h->wfd >= 0 && h->wfd != h->rfd) close(h->wfd);
+    }
+    uint32_t idx = rd32(h->fh + 36) - 1;
+    mem_free(h->fh, 44);
+    files[idx] = NULL;
+    free(h->path);
+    free(h);
+}
+
+/* ------------------------------------------------------------------ */
+/* Locks                                                               */
+
+#define MAXL 1024
+
+typedef struct {
+    char *path;
+    int access;
+    uint32_t fl;
+    DIR *dir;              /* Examine/ExNext state */
+    char **ents;           /* ExAll snapshot */
+    int nents;
+} hlock_t;
+
+static hlock_t *locks[MAXL];
+
+static hlock_t *lk_get(uint32_t bptr)
+{
+    uint32_t a = BADDR(bptr);
+    if (!a || !mem_valid(a, 20)) return NULL;
+    uint32_t idx = rd32(a + 4) - 1;
+    if (idx >= MAXL || !locks[idx] || locks[idx]->fl != a) return NULL;
+    return locks[idx];
+}
+
+/* Host directory a lock BPTR stands for (0 = SYS:) */
+static const char *lk_path(uint32_t bptr)
+{
+    if (!bptr) return sys_root();
+    hlock_t *l = lk_get(bptr);
+    return l ? l->path : sys_root();
+}
+
+static uint32_t lk_new(const char *path, int access)
+{
+    int i;
+    for (i = 0; i < MAXL; i++) if (!locks[i]) break;
+    if (i == MAXL) { dos_ioerr_set(ERROR_NO_FREE_STORE); return 0; }
+    hlock_t *l = calloc(1, sizeof *l);
+    l->path = strdup(path);
+    l->access = access;
+    uint32_t fl = mem_alloc(20, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(fl + 4, (uint32_t)i + 1);
+    wr32(fl + 8, (uint32_t)access);
+    wr32(fl + 12, dummy_port);
+    l->fl = fl;
+    locks[i] = l;
+    return MKBADDR(fl);
+}
+
+static void lk_free_snapshot(hlock_t *l)
+{
+    for (int i = 0; i < l->nents; i++) free(l->ents[i]);
+    free(l->ents);
+    l->ents = NULL;
+    l->nents = 0;
+}
+
+static void lk_free(uint32_t bptr)
+{
+    hlock_t *l = lk_get(bptr);
+    if (!l) return;
+    uint32_t idx = rd32(l->fl + 4) - 1;
+    if (l->dir) closedir(l->dir);
+    lk_free_snapshot(l);
+    mem_free(l->fl, 20);
+    free(l->path);
+    free(l);
+    locks[idx] = NULL;
+}
+
+static const char *cur_dir_host(void)
+{
+    return lk_path(rd32(cur_proc() + PR_CURRENTDIR));
+}
+
+/* Resolve a guest C-string path relative to the current directory. */
+static char *resolve(uint32_t name)
+{
+    char *a = host_str(name);
+    char *h = amiga_to_host(a, cur_dir_host());
+    free(a);
+    return h;
+}
+
+/* ------------------------------------------------------------------ */
+/* Date conversion                                                     */
+
+#define AMIGA_EPOCH 252460800L    /* 1978-01-01 00:00:00 UTC */
+
+static void unix_to_ds(time_t t, uint32_t *days, uint32_t *mins, uint32_t *ticks, long usec)
+{
+    struct tm tm;
+    localtime_r(&t, &tm);
+    long local = (long)t + tm.tm_gmtoff - AMIGA_EPOCH;
+    if (local < 0) local = 0;
+    *days = (uint32_t)(local / 86400);
+    *mins = (uint32_t)((local % 86400) / 60);
+    *ticks = (uint32_t)((local % 60) * 50 + usec / 20000);
+}
+
+static time_t ds_to_unix(uint32_t days, uint32_t mins, uint32_t ticks)
+{
+    time_t local = AMIGA_EPOCH + (time_t)days * 86400 + (time_t)mins * 60 + ticks / 50;
+    struct tm tm;
+    localtime_r(&local, &tm);
+    return local - tm.tm_gmtoff;
+}
+
+static void write_ds(uint32_t ds, time_t t, long usec)
+{
+    uint32_t d, m, k;
+    unix_to_ds(t, &d, &m, &k, usec);
+    wr32(ds, d); wr32(ds + 4, m); wr32(ds + 8, k);
+}
+
+/* ------------------------------------------------------------------ */
+/* FileInfoBlock                                                       */
+
+static uint32_t prot_bits(mode_t m)
+{
+    uint32_t p = 0;   /* Amiga RWED bits are "set = forbidden" */
+    if (!(m & S_IRUSR)) p |= 1u << 3;
+    if (!(m & S_IWUSR)) p |= (1u << 2) | (1u << 0);
+    return p;
+}
+
+static int is_volume_root(const char *path)
+{
+    for (int i = 0; i < nassigns; i++) if (!strcmp(assigns[i].host, path)) return 1;
+    return 0;
+}
+
+static void fill_fib(uint32_t fib, const char *path, const char *name, const struct stat *st)
+{
+    memset(H(fib), 0, 260);
+    int dir = S_ISDIR(st->st_mode);
+    int32_t type = dir ? (is_volume_root(path) ? 1 : 2) : -3;
+    wr32(fib + 0, (uint32_t)st->st_ino);
+    wr32(fib + 4, (uint32_t)type);
+    char nm[108];
+    if (type == 1) {
+        /* a volume root reports the volume name */
+        const char *v = "SYS";
+        for (int i = 0; i < nassigns; i++) if (!strcmp(assigns[i].host, path)) { v = assigns[i].name; break; }
+        snprintf(nm, sizeof nm, "%s", v);
+    } else {
+        snprintf(nm, sizeof nm, "%s", name);
+    }
+    guest_strncpy(fib + 8, nm, 108);
+    wr32(fib + 116, prot_bits(st->st_mode));
+    wr32(fib + 120, (uint32_t)type);
+    wr32(fib + 124, dir ? 0 : (uint32_t)st->st_size);
+    wr32(fib + 128, dir ? 0 : (uint32_t)((st->st_size + 511) / 512));
+    write_ds(fib + 132, st->st_mtime, 0);
+}
+
+static const char *base_name(const char *p)
+{
+    const char *s = strrchr(p, '/');
+    return s && s[1] ? s + 1 : p;
+}
+
+/* ------------------------------------------------------------------ */
+/* Open / Close / Read / Write / Seek                                  */
+
+static uint32_t open_special(const char *name, int mode)
+{
+    if (!strcasecmp(name, "NIL:")) {
+        int fd = open("/dev/null", O_RDWR);
+        uint32_t b = hf_new(fd, fd, 1, NULL);
+        hfile_t *h = hf_get(b);
+        if (h) { h->nil = 1; wr32(h->fh + 8, 0); }
+        return b;
+    }
+    if (!strcmp(name, "*") || !strcasecmp(name, "CONSOLE:") ||
+        !strncasecmp(name, "CON:", 4) || !strncasecmp(name, "RAW:", 4)) {
+        (void)mode;
+        int in = dup(0), out = dup(isatty(1) ? 1 : 2);
+        return hf_new(in, out, 1, NULL);
+    }
+    return 0;
+}
+
+NATIVE(dos_Open)
+{
+    char *aname = host_str(D(1));
+    int mode = (int)D(2);
+    uint32_t sp = open_special(aname, mode);
+    if (sp) { free(aname); D(0) = sp; return 0; }
+    char *path = amiga_to_host(aname, cur_dir_host());
+    free(aname);
+    if (!path) { D(0) = 0; return 0; }
+    int fl = mode == MODE_NEWFILE ? O_RDWR | O_CREAT | O_TRUNC :
+             mode == MODE_READWRITE ? O_RDWR | O_CREAT : O_RDWR;
+    int fd = open(path, fl, 0644);
+    if (fd < 0 && mode == MODE_OLDFILE && (errno == EACCES || errno == EROFS || errno == EISDIR))
+        fd = open(path, O_RDONLY);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { close(fd); fd = -1; errno = EISDIR; }
+    if (fd < 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
+    D(0) = hf_new(fd, fd, 1, path);
+    free(path);
+    return 0;
+}
+
+NATIVE(dos_Close)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h) { D(0) = DOSTRUE; return 0; }
+    if (D(1) == fh_stdin || D(1) == fh_stdout || D(1) == fh_stderr) { hf_flush(h); D(0) = DOSTRUE; return 0; }
+    hf_close(h);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_Read)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h) { dos_ioerr_set(ERROR_OBJECT_WRONG_TYPE); D(0) = (uint32_t)-1; return 0; }
+    if (!D(3)) { D(0) = 0; return 0; }
+    if (!mem_valid(D(2), D(3))) guru(c, "Read() into invalid buffer $%08x (%u bytes)", D(2), D(3));
+    int32_t r = hf_read(h, H(D(2)), D(3));
+    if (r > 0) {
+        for (uint32_t pg = D(2) >> PAGE_SHIFT; pg <= (D(2) + (uint32_t)r - 1) >> PAGE_SHIFT; pg++)
+            if (g_codepage[pg]) { smc_write(D(2), (uint32_t)r); break; }
+    }
+    if (r < 0) dos_ioerr_set(errno_to_dos(errno));
+    D(0) = (uint32_t)r;
+    return 0;
+}
+
+NATIVE(dos_Write)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h) { dos_ioerr_set(ERROR_OBJECT_WRONG_TYPE); D(0) = (uint32_t)-1; return 0; }
+    if (h->rpos < h->rlen && h->rfd == h->wfd && !h->interactive) {
+        lseek(h->rfd, -(off_t)(h->rlen - h->rpos), SEEK_CUR);
+        h->rpos = h->rlen = 0;
+    }
+    hf_flush(h);
+    host_write(h, H(D(2)), D(3));
+    D(0) = D(3);
+    return 0;
+}
+
+NATIVE(dos_Seek)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h || h->interactive || h->rfd < 0) { dos_ioerr_set(ERROR_SEEK_ERROR); D(0) = (uint32_t)-1; return 0; }
+    hf_flush(h);
+    off_t cur = lseek(h->rfd, 0, SEEK_CUR) - (off_t)(h->rlen - h->rpos);
+    int whence = (int32_t)D(3) == -1 ? SEEK_SET : (int32_t)D(3) == 1 ? SEEK_END : SEEK_CUR;
+    off_t target = (int32_t)D(2);
+    if (whence == SEEK_CUR) target += cur;
+    else if (whence == SEEK_END) target += lseek(h->rfd, 0, SEEK_END);
+    h->rpos = h->rlen = 0;
+    if (target < 0 || lseek(h->rfd, target, SEEK_SET) < 0) {
+        lseek(h->rfd, cur, SEEK_SET);
+        dos_ioerr_set(ERROR_SEEK_ERROR);
+        D(0) = (uint32_t)-1;
+        return 0;
+    }
+    D(0) = (uint32_t)cur;
+    return 0;
+}
+
+NATIVE(dos_Input)  { D(0) = rd32(cur_proc() + PR_CIS); return 0; }
+NATIVE(dos_Output) { D(0) = rd32(cur_proc() + PR_COS); return 0; }
+NATIVE(dos_SelectInput)  { uint32_t o = rd32(cur_proc() + PR_CIS); wr32(cur_proc() + PR_CIS, D(1)); D(0) = o; return 0; }
+NATIVE(dos_SelectOutput) { uint32_t o = rd32(cur_proc() + PR_COS); wr32(cur_proc() + PR_COS, D(1)); D(0) = o; return 0; }
+NATIVE(dos_SelectError)  { uint32_t o = rd32(cur_proc() + PR_CES); wr32(cur_proc() + PR_CES, D(1)); D(0) = o; return 0; }
+NATIVE(dos_IsInteractive) { hfile_t *h = hf_get(D(1)); D(0) = h && h->interactive ? DOSTRUE : 0; return 0; }
+
+NATIVE(dos_FGetC)
+{
+    hfile_t *h = hf_get(D(1));
+    D(0) = h ? (uint32_t)hf_getc(h) : (uint32_t)-1;
+    return 0;
+}
+
+NATIVE(dos_UnGetC)
+{
+    hfile_t *h = hf_get(D(1));
+    int32_t ch = (int32_t)D(2);
+    if (!h) { D(0) = 0; return 0; }
+    if (ch == -1) ch = h->last_ch;
+    if (ch < 0) { D(0) = 0; return 0; }
+    if (h->rpos > 0) h->rbuf[--h->rpos] = (uint8_t)ch;
+    else {
+        memmove(h->rbuf + 1, h->rbuf, h->rlen < BUFSZ ? h->rlen : BUFSZ - 1);
+        h->rbuf[0] = (uint8_t)ch;
+        if (h->rlen < BUFSZ) h->rlen++;
+    }
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_FPutC)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h) { D(0) = (uint32_t)-1; return 0; }
+    hf_putc(h, (int)(D(2) & 0xFF));
+    D(0) = D(2) & 0xFF;
+    return 0;
+}
+
+NATIVE(dos_FRead)
+{
+    hfile_t *h = hf_get(D(1));
+    uint32_t bs = D(3), n = D(4), buf = D(2), done = 0;
+    if (!h || !bs) { D(0) = 0; return 0; }
+    for (; done < n; done++) {
+        uint32_t k;
+        for (k = 0; k < bs; k++) {
+            int ch = hf_getc(h);
+            if (ch < 0) break;
+            wr8(buf + done * bs + k, ch);
+        }
+        if (k < bs) break;
+    }
+    D(0) = done;
+    return 0;
+}
+
+NATIVE(dos_FWrite)
+{
+    hfile_t *h = hf_get(D(1));
+    uint32_t bs = D(3), n = D(4), buf = D(2);
+    if (!h) { D(0) = 0; return 0; }
+    for (uint32_t i = 0; i < bs * n; i++) hf_putc(h, rd8(buf + i));
+    D(0) = n;
+    return 0;
+}
+
+NATIVE(dos_FGets)
+{
+    hfile_t *h = hf_get(D(1));
+    uint32_t buf = D(2), len = D(3), i = 0;
+    if (!h || len == 0) { D(0) = 0; return 0; }
+    while (i + 1 < len) {
+        int ch = hf_getc(h);
+        if (ch < 0) break;
+        wr8(buf + i++, ch);
+        if (ch == '\n') break;
+    }
+    wr8(buf + i, 0);
+    D(0) = i ? buf : 0;
+    return 0;
+}
+
+NATIVE(dos_FPuts)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h) { D(0) = (uint32_t)-1; return 0; }
+    for (uint32_t p = D(2); rd8(p); p++) hf_putc(h, rd8(p));
+    D(0) = 0;
+    return 0;
+}
+
+NATIVE(dos_Flush) { hfile_t *h = hf_get(D(1)); if (h) hf_flush(h); D(0) = DOSTRUE; return 0; }
+NATIVE(dos_SetVBuf) { D(0) = 0; return 0; }
+
+NATIVE(dos_PutStr)
+{
+    hfile_t *h = hf_get(rd32(cur_proc() + PR_COS));
+    if (!h) { D(0) = (uint32_t)-1; return 0; }
+    for (uint32_t p = D(1); rd8(p); p++) hf_putc(h, rd8(p));
+    D(0) = 0;
+    return 0;
+}
+
+NATIVE(dos_WriteChars)
+{
+    hfile_t *h = hf_get(rd32(cur_proc() + PR_COS));
+    if (!h) { D(0) = (uint32_t)-1; return 0; }
+    for (uint32_t i = 0; i < D(2); i++) hf_putc(h, rd8(D(1) + i));
+    D(0) = D(2);
+    return 0;
+}
+
+/* --- formatted output --- */
+
+typedef struct { hfile_t *h; uint32_t count; } pctx_t;
+static void put_hf(void *ctx, int ch) { pctx_t *p = ctx; if (p->h) hf_putc(p->h, ch); p->count++; }
+
+static void put_pad(putch_fn put, void *ctx, int n, int ch) { while (n-- > 0) put(ctx, ch); }
+
+uint32_t raw_do_fmt(uint32_t fmt, uint32_t data, putch_fn put, void *ctx)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    for (uint32_t p = fmt; rd8(p); p++) {
+        int ch = (int)rd8(p);
+        if (ch != '%') { put(ctx, ch); continue; }
+        uint32_t start = p;
+        p++;
+        int left = 0, zero = 0, width = 0, limit = -1, islong = 0;
+        if (rd8(p) == '-') { left = 1; p++; }
+        if (rd8(p) == '0') { zero = 1; p++; }
+        while (isdigit((int)rd8(p))) width = width * 10 + (int)(rd8(p++) - '0');
+        if (rd8(p) == '.') {
+            p++;
+            limit = 0;
+            while (isdigit((int)rd8(p))) limit = limit * 10 + (int)(rd8(p++) - '0');
+        }
+        if (rd8(p) == 'l' || rd8(p) == 'L') { islong = 1; p++; }
+        int type = (int)rd8(p);
+        char num[40];
+        const char *s = num;
+        char *str = NULL;
+        size_t len;
+        int isnum = 1;
+        switch (type) {
+        case 'd': case 'D': case 'u': case 'U': case 'x': case 'X': {
+            uint32_t v;
+            if (islong) { v = rd32(data); data += 4; }
+            else { v = rd16(data); data += 2; if (type == 'd' || type == 'D' || type == 'u' || type == 'U') v = (uint32_t)(int32_t)(int16_t)v; }
+            if (type == 'x' || type == 'X') {
+                char tmp[16]; int k = 0;
+                do { tmp[k++] = hex[v & 15]; v >>= 4; } while (v);
+                for (int j = 0; j < k; j++) num[j] = tmp[k - 1 - j];
+                num[k] = 0;
+            } else if (type == 'd' || type == 'D') snprintf(num, sizeof num, "%d", (int32_t)v);
+            else snprintf(num, sizeof num, "%u", v);
+            break;
+        }
+        case 's': {
+            uint32_t a = rd32(data); data += 4;
+            str = host_str(a);
+            s = str;
+            isnum = 0;
+            break;
+        }
+        case 'b': {
+            uint32_t b = rd32(data); data += 4;
+            str = host_bstr(b);
+            s = str;
+            isnum = 0;
+            break;
+        }
+        case 'c': {
+            uint32_t v;
+            if (islong) { v = rd32(data); data += 4; } else { v = rd16(data); data += 2; }
+            num[0] = (char)v; num[1] = 0;
+            isnum = 0;
+            break;
+        }
+        case '%': put(ctx, '%'); continue;
+        case 0: p--; continue;
+        default:
+            for (uint32_t q = start; q <= p; q++) put(ctx, (int)rd8(q));
+            continue;
+        }
+        len = (type == 'c') ? 1 : strlen(s);
+        if (!isnum && limit >= 0 && len > (size_t)limit) len = (size_t)limit;
+        int pad = width > (int)len ? width - (int)len : 0;
+        if (!left) {
+            if (zero && isnum && s[0] == '-') { put(ctx, '-'); s++; len--; put_pad(put, ctx, pad, '0'); }
+            else put_pad(put, ctx, pad, zero && isnum ? '0' : ' ');
+        }
+        for (size_t i = 0; i < len; i++) put(ctx, (unsigned char)s[i]);
+        if (left) put_pad(put, ctx, pad, ' ');
+        free(str);
+    }
+    return data;
+}
+
+NATIVE(dos_VFPrintf)
+{
+    pctx_t p = { hf_get(D(1)), 0 };
+    if (!p.h) { D(0) = (uint32_t)-1; return 0; }
+    raw_do_fmt(D(2), D(3), put_hf, &p);
+    D(0) = p.count;
+    return 0;
+}
+
+NATIVE(dos_VPrintf)
+{
+    pctx_t p = { hf_get(rd32(cur_proc() + PR_COS)), 0 };
+    if (!p.h) { D(0) = (uint32_t)-1; return 0; }
+    raw_do_fmt(D(1), D(2), put_hf, &p);
+    D(0) = p.count;
+    return 0;
+}
+
+/* BCPL-style VFWritef: %S string, %N decimal, %C char, %X/%O hex/octal, %U unsigned */
+NATIVE(dos_VFWritef)
+{
+    hfile_t *h = hf_get(D(1));
+    uint32_t data = D(3);
+    if (!h) { D(0) = (uint32_t)-1; return 0; }
+    for (uint32_t p = D(2); rd8(p); p++) {
+        int ch = (int)rd8(p);
+        if (ch != '%') { hf_putc(h, ch); continue; }
+        int t = toupper((int)rd8(++p));
+        if (!t) break;
+        int width = 0;
+        if (t == 'T' || t == 'I' || t == 'X' || t == 'O' || t == 'U') {
+            int nx = (int)rd8(p + 1);
+            if (isdigit(nx)) { width = nx - '0'; p++; }
+            else if (isalpha(nx)) { width = toupper(nx) - 'A' + 10; p++; }
+        }
+        char buf[64];
+        switch (t) {
+        case 'S': { char *s = host_str(rd32(data)); data += 4; for (char *q = s; *q; q++) hf_putc(h, *q); free(s); continue; }
+        case 'C': hf_putc(h, (int)(rd32(data) & 0xFF)); data += 4; continue;
+        case 'N': case 'I': snprintf(buf, sizeof buf, "%*d", width, (int32_t)rd32(data)); data += 4; break;
+        case 'U': snprintf(buf, sizeof buf, "%*u", width, rd32(data)); data += 4; break;
+        case 'X': snprintf(buf, sizeof buf, "%0*X", width, rd32(data)); data += 4; break;
+        case 'O': snprintf(buf, sizeof buf, "%0*o", width, rd32(data)); data += 4; break;
+        case '$': data += 4; continue;
+        default: hf_putc(h, t); continue;
+        }
+        for (char *q = buf; *q; q++) hf_putc(h, *q);
+    }
+    D(0) = 0;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Locks and directories                                               */
+
+NATIVE(dos_Lock)
+{
+    char *path = resolve(D(1));
+    if (!path) { D(0) = 0; return 0; }
+    struct stat st;
+    if (stat(path, &st) != 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
+    D(0) = lk_new(path, (int32_t)D(2) == EXCLUSIVE_LOCK ? EXCLUSIVE_LOCK : SHARED_LOCK);
+    free(path);
+    return 0;
+}
+
+NATIVE(dos_UnLock) { lk_free(D(1)); return 0; }
+
+NATIVE(dos_DupLock)
+{
+    if (!D(1)) { D(0) = lk_new(sys_root(), SHARED_LOCK); return 0; }
+    hlock_t *l = lk_get(D(1));
+    D(0) = l ? lk_new(l->path, SHARED_LOCK) : 0;
+    return 0;
+}
+
+NATIVE(dos_CurrentDir)
+{
+    uint32_t old = rd32(cur_proc() + PR_CURRENTDIR);
+    wr32(cur_proc() + PR_CURRENTDIR, D(1));
+    D(0) = old;
+    return 0;
+}
+
+NATIVE(dos_ParentDir)
+{
+    const char *p = lk_path(D(1));
+    if (is_volume_root(p) || !strcmp(p, "/")) { dos_ioerr_set(0); D(0) = 0; return 0; }
+    char buf[PATH_MAX];
+    snprintf(buf, sizeof buf, "%s", p);
+    path_pop(buf);
+    D(0) = lk_new(buf, SHARED_LOCK);
+    return 0;
+}
+
+NATIVE(dos_SameLock)
+{
+    const char *a = lk_path(D(1)), *b = lk_path(D(2));
+    D(0) = !strcmp(a, b) ? 0 : (uint32_t)-1;   /* LOCK_SAME / LOCK_DIFFERENT */
+    return 0;
+}
+
+NATIVE(dos_Examine)
+{
+    hlock_t *l = lk_get(D(1));
+    const char *path = l ? l->path : sys_root();
+    struct stat st;
+    if (stat(path, &st) != 0) return fail(c, errno_to_dos(errno));
+    fill_fib(D(2), path, base_name(path), &st);
+    if (l) {
+        if (l->dir) closedir(l->dir);
+        l->dir = S_ISDIR(st.st_mode) ? opendir(path) : NULL;
+    }
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_ExNext)
+{
+    hlock_t *l = lk_get(D(1));
+    if (!l || !l->dir) return fail(c, ERROR_NO_MORE_ENTRIES);
+    struct dirent *e;
+    while ((e = readdir(l->dir))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char full[PATH_MAX];
+        snprintf(full, sizeof full, "%s/%s", l->path, e->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 && lstat(full, &st) != 0) continue;
+        fill_fib(D(2), full, e->d_name, &st);
+        D(0) = DOSTRUE;
+        return 0;
+    }
+    closedir(l->dir);
+    l->dir = NULL;
+    return fail(c, ERROR_NO_MORE_ENTRIES);
+}
+
+NATIVE(dos_ExamineFH)
+{
+    hfile_t *h = hf_get(D(1));
+    struct stat st;
+    if (!h || h->rfd < 0 || fstat(h->rfd, &st) != 0) return fail(c, ERROR_OBJECT_WRONG_TYPE);
+    fill_fib(D(2), h->path ? h->path : "", h->path ? base_name(h->path) : "*", &st);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+static int cmpstr(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+/* ExAll(lock, buffer, size, type, control) */
+NATIVE(dos_ExAll)
+{
+    hlock_t *l = lk_get(D(1));
+    uint32_t buf = D(2), size = D(3), type = D(4), eac = D(5);
+    if (!l) return fail(c, ERROR_INVALID_LOCK);
+    if (type < 1 || type > 7) return fail(c, ERROR_BAD_NUMBER);
+    uint32_t key = rd32(eac + 4);
+    if (key == 0) {
+        lk_free_snapshot(l);
+        DIR *d = opendir(l->path);
+        if (!d) return fail(c, ERROR_OBJECT_WRONG_TYPE);
+        struct dirent *e;
+        int cap = 0;
+        while ((e = readdir(d))) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            if (l->nents == cap) { cap = cap ? cap * 2 : 64; l->ents = realloc(l->ents, cap * sizeof(char *)); }
+            l->ents[l->nents++] = strdup(e->d_name);
+        }
+        closedir(d);
+        qsort(l->ents, l->nents, sizeof(char *), cmpstr);
+    }
+    static const uint32_t esize[8] = { 0, 8, 12, 16, 20, 32, 36, 40 };
+    uint32_t matchstr = rd32(eac + 8);
+    char *pat = matchstr ? host_str(matchstr) : NULL;
+    uint32_t pos = buf, prev = 0, count = 0;
+    uint32_t i = key;
+    for (; i < (uint32_t)l->nents; i++) {
+        const char *nm = l->ents[i];
+        if (pat) {
+            extern int amiga_match(const char *pat, const char *s, int nocase);
+            if (!amiga_match(pat, nm, 1)) continue;
+        }
+        uint32_t need = esize[type] + (uint32_t)strlen(nm) + 2;
+        need = (need + 3) & ~3u;
+        if (pos + need > buf + size) break;
+        char full[PATH_MAX];
+        snprintf(full, sizeof full, "%s/%s", l->path, nm);
+        struct stat st;
+        if (stat(full, &st) != 0 && lstat(full, &st) != 0) continue;
+        memset(H(pos), 0, need);
+        uint32_t name = pos + esize[type];
+        guest_strncpy(name, nm, (uint32_t)strlen(nm) + 1);
+        wr32(pos + 4, name);
+        if (type >= 2) wr32(pos + 8, S_ISDIR(st.st_mode) ? 2 : (uint32_t)-3);
+        if (type >= 3) wr32(pos + 12, S_ISDIR(st.st_mode) ? 0 : (uint32_t)st.st_size);
+        if (type >= 4) wr32(pos + 16, prot_bits(st.st_mode));
+        if (type >= 5) write_ds(pos + 20, st.st_mtime, 0);
+        if (type >= 6) wr32(pos + 32, name + (uint32_t)strlen(nm));   /* empty comment */
+        if (prev) wr32(prev, pos);
+        prev = pos;
+        pos += need;
+        count++;
+    }
+    free(pat);
+    wr32(eac, count);
+    wr32(eac + 4, i);
+    if (i >= (uint32_t)l->nents) {
+        lk_free_snapshot(l);
+        dos_ioerr_set(ERROR_NO_MORE_ENTRIES);
+        D(0) = DOSFALSE;
+    } else {
+        D(0) = DOSTRUE;
+    }
+    return 0;
+}
+
+NATIVE(dos_ExAllEnd) { hlock_t *l = lk_get(D(1)); if (l) lk_free_snapshot(l); return 0; }
+
+NATIVE(dos_Info)
+{
+    struct statvfs sv;
+    const char *p = lk_path(D(1));
+    uint32_t id = D(2);
+    memset(H(id), 0, 36);
+    if (statvfs(p, &sv) == 0) {
+        uint64_t total = (uint64_t)sv.f_blocks * sv.f_frsize / 512, freeb = (uint64_t)sv.f_bavail * sv.f_frsize / 512;
+        if (total > 0x7FFFFFFF) { freeb = freeb * 0x7FFFFFFF / total; total = 0x7FFFFFFF; }
+        wr32(id + 12, (uint32_t)total);
+        wr32(id + 16, (uint32_t)(total - freeb));
+    }
+    wr32(id + 8, 82);            /* ID_VALIDATED */
+    wr32(id + 20, 512);
+    wr32(id + 24, 0x444F5300);   /* ID_DOS_DISK */
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_NameFromLock)
+{
+    char out[PATH_MAX];
+    host_to_amiga(lk_path(D(1)), out, sizeof out);
+    if (strlen(out) + 1 > D(3)) return fail(c, 303);   /* ERROR_LINE_TOO_LONG-ish: buffer overflow */
+    guest_strncpy(D(2), out, D(3));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_NameFromFH)
+{
+    hfile_t *h = hf_get(D(1));
+    char out[PATH_MAX];
+    if (!h || !h->path) { snprintf(out, sizeof out, "CONSOLE:"); }
+    else host_to_amiga(h->path, out, sizeof out);
+    guest_strncpy(D(2), out, D(3));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_DupLockFromFH)
+{
+    hfile_t *h = hf_get(D(1));
+    D(0) = h && h->path ? lk_new(h->path, SHARED_LOCK) : 0;
+    return 0;
+}
+
+NATIVE(dos_ParentOfFH)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h || !h->path) { D(0) = 0; return 0; }
+    char buf[PATH_MAX];
+    snprintf(buf, sizeof buf, "%s", h->path);
+    path_pop(buf);
+    D(0) = lk_new(buf, SHARED_LOCK);
+    return 0;
+}
+
+NATIVE(dos_OpenFromLock)
+{
+    hlock_t *l = lk_get(D(1));
+    if (!l) { D(0) = 0; return 0; }
+    int fd = open(l->path, O_RDWR);
+    if (fd < 0) fd = open(l->path, O_RDONLY);
+    if (fd < 0) { dos_ioerr_set(errno_to_dos(errno)); D(0) = 0; return 0; }
+    D(0) = hf_new(fd, fd, 1, l->path);
+    if (D(0)) lk_free(D(1));
+    return 0;
+}
+
+NATIVE(dos_CreateDir)
+{
+    char *path = resolve(D(1));
+    if (!path) { D(0) = 0; return 0; }
+    if (mkdir(path, 0755) != 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
+    D(0) = lk_new(path, EXCLUSIVE_LOCK);
+    free(path);
+    return 0;
+}
+
+NATIVE(dos_DeleteFile)
+{
+    char *path = resolve(D(1));
+    if (!path) { D(0) = 0; return 0; }
+    struct stat st;
+    int r = lstat(path, &st) == 0 && S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
+    if (r != 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
+    free(path);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_Rename)
+{
+    char *from = resolve(D(1)), *to = resolve(D(2));
+    int ok = from && to && rename(from, to) == 0;
+    if (!ok && from && to) dos_ioerr_set(errno_to_dos(errno));
+    free(from); free(to);
+    D(0) = ok ? DOSTRUE : 0;
+    return 0;
+}
+
+NATIVE(dos_SetProtection)
+{
+    char *path = resolve(D(1));
+    struct stat st;
+    if (!path || stat(path, &st) != 0) { free(path); return fail(c, ERROR_OBJECT_NOT_FOUND); }
+    mode_t m = st.st_mode & 07777;
+    if (D(2) & (1u << 3)) m &= ~(mode_t)S_IRUSR; else m |= S_IRUSR;
+    if (D(2) & (1u << 2)) m &= ~(mode_t)S_IWUSR; else m |= S_IWUSR;
+    chmod(path, m);
+    free(path);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_SetComment) { D(0) = DOSTRUE; return 0; }
+
+NATIVE(dos_SetFileDate)
+{
+    char *path = resolve(D(1));
+    uint32_t ds = D(2);
+    if (!path) { D(0) = 0; return 0; }
+    struct utimbuf ut;
+    ut.actime = ut.modtime = ds_to_unix(rd32(ds), rd32(ds + 4), rd32(ds + 8));
+    int ok = utime(path, &ut) == 0;
+    free(path);
+    D(0) = ok ? DOSTRUE : 0;
+    return 0;
+}
+
+NATIVE(dos_SetFileSize)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h || h->rfd < 0) { D(0) = (uint32_t)-1; return 0; }
+    hf_flush(h);
+    off_t cur = lseek(h->rfd, 0, SEEK_CUR);
+    off_t target = (int32_t)D(2);
+    if ((int32_t)D(3) == 0) target += cur;
+    else if ((int32_t)D(3) == 1) target += lseek(h->rfd, 0, SEEK_END);
+    if (ftruncate(h->rfd, target) != 0) { D(0) = (uint32_t)-1; return 0; }
+    lseek(h->rfd, cur, SEEK_SET);
+    D(0) = (uint32_t)target;
+    return 0;
+}
+
+NATIVE(dos_IsFileSystem) { D(0) = DOSTRUE; return 0; }
+
+/* ------------------------------------------------------------------ */
+/* Misc                                                                */
+
+NATIVE(dos_IoErr)    { D(0) = rd32(cur_proc() + PR_RESULT2); return 0; }
+NATIVE(dos_SetIoErr) { uint32_t o = rd32(cur_proc() + PR_RESULT2); wr32(cur_proc() + PR_RESULT2, D(1)); D(0) = o; return 0; }
+
+NATIVE(dos_DateStamp)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    write_ds(D(1), ts.tv_sec, ts.tv_nsec / 1000);
+    D(0) = D(1);
+    return 0;
+}
+
+NATIVE(dos_Delay)
+{
+    dos_flush_all();
+    usleep(D(1) * 20000u);
+    return 0;
+}
+
+NATIVE(dos_WaitForChar)
+{
+    hfile_t *h = hf_get(D(1));
+    if (!h || h->rfd < 0) { D(0) = 0; return 0; }
+    if (h->rpos < h->rlen) { D(0) = DOSTRUE; return 0; }
+    dos_flush_all();
+    fd_set fs;
+    FD_ZERO(&fs);
+    FD_SET(h->rfd, &fs);
+    struct timeval tv = { (time_t)(D(2) / 1000000), (suseconds_t)(D(2) % 1000000) };
+    D(0) = select(h->rfd + 1, &fs, NULL, NULL, &tv) > 0 ? DOSTRUE : 0;
+    return 0;
+}
+
+NATIVE(dos_CheckSignal)
+{
+    os_check_break();
+    uint32_t t = g_this_task, r = rd32(t + TC_SIGRECVD);
+    wr32(t + TC_SIGRECVD, r & ~D(1));
+    D(0) = r & D(1);
+    return 0;
+}
+
+NATIVE(dos_Exit) { os_exit((int)D(1)); }
+
+static const struct { uint32_t code; const char *msg; } errmsgs[] = {
+    { 103, "not enough memory available" }, { 114, "bad template" }, { 115, "bad number" },
+    { 116, "required argument missing" }, { 117, "value after keyword missing" },
+    { 118, "wrong number of arguments" }, { 119, "unmatched quotes" }, { 120, "argument line invalid or too long" },
+    { 121, "file is not executable" }, { 122, "invalid resident library" }, { 202, "object is in use" },
+    { 203, "object already exists" }, { 204, "directory not found" }, { 205, "object not found" },
+    { 206, "invalid window description" }, { 209, "packet request type unknown" }, { 210, "object name invalid" },
+    { 211, "invalid object lock" }, { 212, "object is not of required type" }, { 213, "disk not validated" },
+    { 214, "disk is write-protected" }, { 215, "rename across devices attempted" },
+    { 216, "directory not empty" }, { 217, "too many levels" }, { 218, "device (or volume) is not mounted" },
+    { 219, "seek error" }, { 220, "comment is too long" }, { 221, "disk is full" },
+    { 222, "object is protected from deletion" }, { 223, "file is write protected" },
+    { 224, "file is read protected" }, { 225, "not a valid DOS disk" }, { 226, "no disk in drive" },
+    { 232, "no more entries in directory" }, { 233, "object is soft linked" }, { 236, "not implemented" },
+    { 303, "buffer overflow" }, { 304, "***Break" }, { 305, "file not executable" }, { 0, 0 }
+};
+
+static void fault_text(uint32_t code, char *out, size_t n)
+{
+    for (int i = 0; errmsgs[i].msg; i++)
+        if (errmsgs[i].code == code) { snprintf(out, n, "%s", errmsgs[i].msg); return; }
+    snprintf(out, n, "Error %u", code);
+}
+
+NATIVE(dos_Fault)
+{
+    char msg[160], txt[96];
+    char *hdr = D(2) ? host_str(D(2)) : NULL;
+    fault_text(D(1), txt, sizeof txt);
+    if (hdr && *hdr) snprintf(msg, sizeof msg, "%s: %s", hdr, txt); else snprintf(msg, sizeof msg, "%s", txt);
+    free(hdr);
+    guest_strncpy(D(3), msg, D(4));
+    D(0) = (uint32_t)strlen(msg) < D(4) ? (uint32_t)strlen(msg) : D(4) - 1;
+    return 0;
+}
+
+NATIVE(dos_PrintFault)
+{
+    char txt[96];
+    hfile_t *h = hf_get(rd32(cur_proc() + PR_CES));
+    if (!h) h = hf_get(rd32(cur_proc() + PR_COS));
+    fault_text(D(1), txt, sizeof txt);
+    if (h && D(1)) {
+        char *hdr = D(2) ? host_str(D(2)) : NULL;
+        char msg[256];
+        if (hdr && *hdr) snprintf(msg, sizeof msg, "%s: %s\n", hdr, txt); else snprintf(msg, sizeof msg, "%s\n", txt);
+        for (char *p = msg; *p; p++) hf_putc(h, *p);
+        free(hdr);
+    }
+    D(0) = D(1) ? DOSTRUE : 0;
+    return 0;
+}
+
+NATIVE(dos_FilePart)
+{
+    uint32_t p = D(1), last = p;
+    for (uint32_t q = p; rd8(q); q++) if (rd8(q) == '/' || rd8(q) == ':') last = q + 1;
+    D(0) = last;
+    return 0;
+}
+
+NATIVE(dos_PathPart)
+{
+    uint32_t p = D(1), last = p;
+    for (uint32_t q = p; rd8(q); q++) {
+        if (rd8(q) == '/') last = q;
+        else if (rd8(q) == ':') last = q + 1;
+    }
+    D(0) = last;
+    return 0;
+}
+
+NATIVE(dos_AddPart)
+{
+    char *dir = host_str(D(1)), *file = host_str(D(2));
+    char out[PATH_MAX * 2];
+    if (strchr(file, ':')) snprintf(out, sizeof out, "%s", file);
+    else {
+        size_t n = strlen(dir);
+        const char *f = file;
+        /* leading slashes in 'file' climb up */
+        char d2[PATH_MAX];
+        snprintf(d2, sizeof d2, "%s", dir);
+        while (*f == '/') {
+            n = strlen(d2);
+            if (n && d2[n - 1] != ':' ) {
+                char *s = strrchr(d2, '/');
+                char *col = strrchr(d2, ':');
+                if (s && (!col || s > col)) *s = 0; else if (col) col[1] = 0; else d2[0] = 0;
+            }
+            f++;
+        }
+        n = strlen(d2);
+        if (n == 0 || d2[n - 1] == ':' || d2[n - 1] == '/') snprintf(out, sizeof out, "%s%s", d2, f);
+        else snprintf(out, sizeof out, "%s/%s", d2, f);
+    }
+    free(dir); free(file);
+    if (strlen(out) + 1 > D(3)) { D(0) = 0; return 0; }
+    guest_strncpy(D(1), out, D(3));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_StrToLong)
+{
+    uint32_t p = D(1);
+    uint32_t start = p;
+    while (rd8(p) == ' ' || rd8(p) == '\t') p++;
+    int neg = 0;
+    if (rd8(p) == '-') { neg = 1; p++; } else if (rd8(p) == '+') p++;
+    if (!isdigit((int)rd8(p))) { D(0) = (uint32_t)-1; return 0; }
+    int64_t v = 0;
+    while (isdigit((int)rd8(p))) v = v * 10 + (rd8(p++) - '0');
+    wr32(D(2), (uint32_t)(neg ? -v : v));
+    D(0) = p - start;
+    return 0;
+}
+
+/* Environment variables: a host-side table, also visible in ENV: files. */
+typedef struct { char *name, *value; } var_t;
+static var_t vars[128];
+static int nvars;
+
+static var_t *var_find(const char *name)
+{
+    for (int i = 0; i < nvars; i++) if (!strcasecmp(vars[i].name, name)) return &vars[i];
+    return NULL;
+}
+
+#define GVF_GLOBAL_ONLY 0x100
+#define GVF_LOCAL_ONLY  0x200
+#define GVF_BINARY_VAR  0x400
+#define GVF_SAVE_VAR    0x1000
+
+static char *env_file_read(const char *dirname, const char *name)
+{
+    const char *env = assign_lookup(dirname);
+    if (!env) return NULL;
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/%s", env, name);
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    char tmp[4096];
+    size_t n = fread(tmp, 1, sizeof tmp - 1, f);
+    fclose(f);
+    tmp[n] = 0;
+    return strdup(tmp);
+}
+
+static void env_file_write(const char *dirname, const char *name, const char *val, size_t len)
+{
+    const char *env = assign_lookup(dirname);
+    if (!env) return;
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/%s", env, name);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fwrite(val, 1, len, f);
+    fclose(f);
+}
+
+NATIVE(dos_GetVar)
+{
+    char *name = host_str(D(1));
+    uint32_t buf = D(2), size = D(3), flags = D(4);
+    char *val = NULL;
+    if (!(flags & GVF_GLOBAL_ONLY)) {
+        var_t *v = var_find(name);
+        if (v) val = strdup(v->value);
+    }
+    if (!val && !(flags & GVF_LOCAL_ONLY)) val = env_file_read("ENV", name);
+    free(name);
+    if (!val) { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = (uint32_t)-1; return 0; }
+    if (!(flags & GVF_BINARY_VAR)) { char *nl = strchr(val, '\n'); if (nl) *nl = 0; }
+    size_t len = strlen(val);
+    if (size) guest_strncpy(buf, val, size);
+    D(0) = size ? (len < size ? (uint32_t)len : size - 1) : 0;
+    dos_ioerr_set((uint32_t)len);
+    free(val);
+    return 0;
+}
+
+NATIVE(dos_SetVar)
+{
+    char *name = host_str(D(1));
+    uint32_t len = D(3), flags = D(4);
+    char *val;
+    if (len == 0xFFFFFFFFu) val = host_str(D(2));
+    else { val = malloc(len + 1); memcpy(val, H(D(2)), len); val[len] = 0; }
+    if (flags & GVF_GLOBAL_ONLY) {
+        env_file_write("ENV", name, val, strlen(val));
+        if (flags & GVF_SAVE_VAR) env_file_write("ENVARC", name, val, strlen(val));
+        free(name); free(val);
+        D(0) = DOSTRUE;
+        return 0;
+    }
+    var_t *v = var_find(name);
+    if (v) { free(v->value); v->value = val; free(name); }
+    else if (nvars < 128) { vars[nvars].name = name; vars[nvars].value = val; nvars++; }
+    else { free(name); free(val); }
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_DeleteVar)
+{
+    char *name = host_str(D(1));
+    var_t *v = var_find(name);
+    free(name);
+    if (!v) { D(0) = 0; return 0; }
+    free(v->name); free(v->value);
+    *v = vars[--nvars];
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_FindVar) { D(0) = 0; return 0; }
+
+static char *prog_name;
+static char *arg_line;   /* "args\n" as passed to the program */
+
+NATIVE(dos_GetProgramName)
+{
+    guest_strncpy(D(1), prog_name ? prog_name : "", D(2));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_SetProgramName) { free(prog_name); prog_name = host_str(D(1)); D(0) = DOSTRUE; return 0; }
+
+NATIVE(dos_GetCurrentDirName)
+{
+    char out[PATH_MAX];
+    host_to_amiga(cur_dir_host(), out, sizeof out);
+    guest_strncpy(D(1), out, D(2));
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_SetCurrentDirName) { D(0) = DOSTRUE; return 0; }
+NATIVE(dos_GetProgramDir) { D(0) = rd32(cur_proc() + PR_HOMEDIR); return 0; }
+NATIVE(dos_GetArgStr) { D(0) = rd32(cur_proc() + PR_ARGUMENTS); return 0; }
+NATIVE(dos_SetArgStr) { uint32_t o = rd32(cur_proc() + PR_ARGUMENTS); wr32(cur_proc() + PR_ARGUMENTS, D(1)); D(0) = o; return 0; }
+NATIVE(dos_Cli) { D(0) = BADDR(rd32(cur_proc() + PR_CLI)); return 0; }
+NATIVE(dos_GetPrompt) { guest_strncpy(D(1), "1> ", D(2)); D(0) = DOSTRUE; return 0; }
+NATIVE(dos_True) { D(0) = DOSTRUE; return 0; }
+NATIVE(dos_Zero) { D(0) = 0; return 0; }
+NATIVE(dos_MaxCli) { D(0) = 1; return 0; }
+NATIVE(dos_FindCliProc) { D(0) = D(1) == 1 ? cur_proc() : 0; return 0; }
+NATIVE(dos_GetConsoleTask) { D(0) = dummy_port; return 0; }
+NATIVE(dos_GetFileSysTask) { D(0) = dummy_port; return 0; }
+
+NATIVE(dos_CompareDates)
+{
+    uint32_t a = D(1), b = D(2);
+    for (int i = 0; i < 3; i++) {
+        uint32_t x = rd32(a + 4 * i), y = rd32(b + 4 * i);
+        if (x != y) { D(0) = x < y ? 1 : (uint32_t)-1; return 0; }
+    }
+    D(0) = 0;
+    return 0;
+}
+
+/* DateToStr(struct DateTime *) */
+NATIVE(dos_DateToStr)
+{
+    uint32_t dt = D(1);
+    time_t t = AMIGA_EPOCH + (time_t)rd32(dt) * 86400 + (time_t)rd32(dt + 4) * 60 + rd32(dt + 8) / 50;
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    int fmt = rd8(dt + 12);
+    char date[32], time_s[32], day[16];
+    static const char *mon[] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
+    static const char *wd[] = { "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday" };
+    switch (fmt) {
+    case 1: snprintf(date, sizeof date, "%02d-%02d-%02d", tm.tm_year % 100, tm.tm_mon + 1, tm.tm_mday); break; /* FORMAT_INT */
+    case 2: snprintf(date, sizeof date, "%02d-%02d-%02d", tm.tm_mon + 1, tm.tm_mday, tm.tm_year % 100); break; /* USA */
+    case 3: snprintf(date, sizeof date, "%02d-%02d-%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year % 100); break; /* CDN */
+    default: snprintf(date, sizeof date, "%02d-%s-%02d", tm.tm_mday, mon[tm.tm_mon], tm.tm_year % 100); break; /* DOS */
+    }
+    snprintf(time_s, sizeof time_s, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+    snprintf(day, sizeof day, "%s", wd[tm.tm_wday]);
+    if ((rd8(dt + 13) & 1)) {   /* DTF_SUBST: Today/Yesterday */
+        time_t now = time(NULL);
+        long dnow = (long)((now - AMIGA_EPOCH) / 86400);
+        long dd = dnow - (long)rd32(dt);
+        if (dd == 0) snprintf(date, sizeof date, "Today");
+        else if (dd == 1) snprintf(date, sizeof date, "Yesterday");
+        else if (dd == -1) snprintf(date, sizeof date, "Tomorrow");
+        else if (dd > 1 && dd < 7) snprintf(date, sizeof date, "%s", day);
+    }
+    if (rd32(dt + 14)) guest_strncpy(rd32(dt + 14), day, 16);
+    if (rd32(dt + 18)) guest_strncpy(rd32(dt + 18), date, 16);
+    if (rd32(dt + 22)) guest_strncpy(rd32(dt + 22), time_s, 16);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Patterns: AmigaDOS wildcards translated to POSIX regular expressions */
+
+static int pat_to_regex(const char *p, char *out, size_t max)
+{
+    size_t o = 0;
+#define EMIT(ch) do { if (o + 2 >= max) return -1; out[o++] = (ch); } while (0)
+    EMIT('^');
+    for (; *p; p++) {
+        switch (*p) {
+        case '?': EMIT('.'); break;
+        case '*': EMIT('.'); EMIT('*'); break;
+        case '#': {
+            /* repeat the next item */
+            p++;
+            if (!*p) return -1;
+            if (*p == '(' || *p == '[') {
+                char close = *p == '(' ? ')' : ']';
+                int depth = 0;
+                const char *q = p;
+                for (; *q; q++) { if (*q == *p) depth++; else if (*q == close && --depth == 0) break; }
+                if (!*q) return -1;
+                char sub[512];
+                size_t n = (size_t)(q - p + 1);
+                if (n >= sizeof sub) return -1;
+                memcpy(sub, p, n); sub[n] = 0;
+                char rs[1024];
+                if (pat_to_regex(sub, rs, sizeof rs) < 0) return -1;
+                /* strip ^ and $ */
+                size_t rl = strlen(rs);
+                rs[rl - 1] = 0;
+                EMIT('(');
+                for (char *r = rs + 1; *r; r++) EMIT(*r);
+                EMIT(')'); EMIT('*');
+                p = q;
+            } else if (*p == '?') { EMIT('.'); EMIT('*'); }
+            else {
+                if (*p == '\'') { p++; if (!*p) return -1; }
+                EMIT('('); if (strchr(".^$|()[]*+?{}\\", *p)) EMIT('\\'); EMIT(*p); EMIT(')'); EMIT('*');
+            }
+            break;
+        }
+        case '(': EMIT('('); break;
+        case ')': EMIT(')'); break;
+        case '|': EMIT('|'); break;
+        case '%': EMIT('('); EMIT(')'); break;
+        case '[':
+            EMIT('[');
+            p++;
+            if (*p == '~') { EMIT('^'); p++; }
+            for (; *p && *p != ']'; p++) { if (*p == '\\') EMIT('\\'); EMIT(*p); }
+            if (!*p) return -1;
+            EMIT(']');
+            break;
+        case '\'':
+            p++;
+            if (!*p) return -1;
+            /* fall through */
+        default:
+            if (strchr(".^$+{}\\", *p)) EMIT('\\');
+            EMIT(*p);
+        }
+    }
+    EMIT('$');
+    out[o] = 0;
+    return 0;
+#undef EMIT
+}
+
+int amiga_match(const char *pat, const char *s, int nocase)
+{
+    int neg = 0;
+    if (*pat == '~') { neg = 1; pat++; }
+    char re[2048];
+    if (pat_to_regex(pat, re, sizeof re) < 0) return 0;
+    regex_t rx;
+    if (regcomp(&rx, re, REG_EXTENDED | REG_NOSUB | (nocase ? REG_ICASE : 0)) != 0) return 0;
+    int m = regexec(&rx, s, 0, NULL, 0) == 0;
+    regfree(&rx);
+    return neg ? !m : m;
+}
+
+static int has_wild(const char *p)
+{
+    for (; *p; p++) {
+        if (*p == '\'') { if (p[1]) p++; continue; }
+        if (strchr("?#*()|%[~", *p)) return 1;
+    }
+    return 0;
+}
+
+/* ParsePattern stores the source pattern verbatim (plus a marker byte) in
+ * the destination buffer; MatchPattern reads it back. */
+static int do_parse_pattern(uint32_t src, uint32_t dst, uint32_t len)
+{
+    char *p = host_str(src);
+    int wild = has_wild(p);
+    if (strlen(p) + 2 > len) { free(p); return -1; }
+    wr8(dst, wild ? 0x80 : 0x81);
+    guest_strncpy(dst + 1, p, len - 1);
+    free(p);
+    return wild;
+}
+
+NATIVE(dos_ParsePattern)       { D(0) = (uint32_t)do_parse_pattern(D(1), D(2), D(3)); return 0; }
+NATIVE(dos_ParsePatternNoCase) { D(0) = (uint32_t)do_parse_pattern(D(1), D(2), D(3)); return 0; }
+
+static int match_tok(uint32_t tok, uint32_t str, int nocase)
+{
+    uint32_t pt = (rd8(tok) == 0x80 || rd8(tok) == 0x81) ? tok + 1 : tok;
+    char *p = host_str(pt), *s = host_str(str);
+    int r = amiga_match(p, s, nocase);
+    free(p); free(s);
+    return r;
+}
+
+NATIVE(dos_MatchPattern)       { D(0) = match_tok(D(1), D(2), 0) ? DOSTRUE : 0; return 0; }
+NATIVE(dos_MatchPatternNoCase) { D(0) = match_tok(D(1), D(2), 1) ? DOSTRUE : 0; return 0; }
+
+/* MatchFirst/MatchNext: wildcards in the last path component. */
+#define AP_FLAGS 16
+#define AP_STRLEN 18
+#define AP_INFO 20
+#define AP_BUF 280
+
+typedef struct {
+    uint32_t anchor, achain, dirlock;
+    char *dir_amiga;         /* directory part as given, e.g. "Work:src/" */
+    char **names;
+    int n, pos;
+} match_t;
+
+static match_t *matches[32];
+
+static match_t *match_find(uint32_t anchor)
+{
+    for (int i = 0; i < 32; i++) if (matches[i] && matches[i]->anchor == anchor) return matches[i];
+    return NULL;
+}
+
+static void match_free(match_t *m)
+{
+    for (int i = 0; i < 32; i++) if (matches[i] == m) matches[i] = NULL;
+    for (int i = 0; i < m->n; i++) free(m->names[i]);
+    free(m->names);
+    free(m->dir_amiga);
+    if (m->dirlock) lk_free(m->dirlock);
+    if (m->achain) mem_free(m->achain, 280);
+    free(m);
+}
+
+static uint32_t match_emit(match_t *m)
+{
+    uint32_t ap = m->anchor;
+    while (m->pos < m->n) {
+        const char *nm = m->names[m->pos++];
+        hlock_t *dl = lk_get(m->dirlock);
+        char full[PATH_MAX];
+        snprintf(full, sizeof full, "%s/%s", dl ? dl->path : sys_root(), nm);
+        struct stat st;
+        if (stat(full, &st) != 0 && lstat(full, &st) != 0) continue;
+        fill_fib(ap + AP_INFO, full, nm, &st);
+        fill_fib(m->achain + 12, full, nm, &st);
+        uint32_t slen = rd16(ap + AP_STRLEN);
+        if (slen) {
+            char out[PATH_MAX];
+            snprintf(out, sizeof out, "%s%s", m->dir_amiga, nm);
+            guest_strncpy(ap + AP_BUF, out, slen);
+        }
+        return 0;
+    }
+    return dos_ioerr_set(ERROR_NO_MORE_ENTRIES);
+}
+
+NATIVE(dos_MatchFirst)
+{
+    uint32_t ap = D(2);
+    char *pat = host_str(D(1));
+    match_t *m = calloc(1, sizeof *m);
+    m->anchor = ap;
+    /* split directory part / file pattern */
+    char *slash = strrchr(pat, '/'), *colon = strrchr(pat, ':');
+    char *split = slash && (!colon || slash > colon) ? slash + 1 : colon ? colon + 1 : pat;
+    m->dir_amiga = strndup(pat, (size_t)(split - pat));
+    const char *fpat = split;
+    char dirpart[PATH_MAX];
+    snprintf(dirpart, sizeof dirpart, "%s", m->dir_amiga);
+    size_t dl = strlen(dirpart);
+    if (dl && dirpart[dl - 1] == '/') dirpart[dl - 1] = 0;
+    char *dirhost = amiga_to_host(dirpart, cur_dir_host());
+    if (!dirhost) { free(pat); match_free(m); D(0) = rd32(cur_proc() + PR_RESULT2); return 0; }
+    m->dirlock = lk_new(dirhost, SHARED_LOCK);
+    m->achain = mem_alloc(280, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(m->achain + 8, m->dirlock);
+    wr32(ap + 0, m->achain);   /* ap_Base */
+    wr32(ap + 4, m->achain);   /* ap_Last (ap_Current) */
+
+    if (!has_wild(fpat)) {
+        m->names = malloc(sizeof(char *));
+        char tmp[PATH_MAX];
+        snprintf(tmp, sizeof tmp, "%s", dirhost);
+        path_push(tmp, fpat);
+        struct stat st;
+        if (*fpat && stat(tmp, &st) == 0) { m->names[0] = strdup(base_name(tmp)); m->n = 1; }
+    } else {
+        DIR *d = opendir(dirhost);
+        int cap = 0;
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+                if (!amiga_match(fpat, e->d_name, 1)) continue;
+                if (m->n == cap) { cap = cap ? cap * 2 : 32; m->names = realloc(m->names, cap * sizeof(char *)); }
+                m->names[m->n++] = strdup(e->d_name);
+            }
+            closedir(d);
+        }
+        if (m->n) qsort(m->names, m->n, sizeof(char *), cmpstr);
+    }
+    free(dirhost);
+    free(pat);
+    for (int i = 0; i < 32; i++) if (!matches[i]) { matches[i] = m; break; }
+    uint32_t r = match_emit(m);
+    if (r == ERROR_NO_MORE_ENTRIES) r = dos_ioerr_set(ERROR_OBJECT_NOT_FOUND);
+    D(0) = r;
+    return 0;
+}
+
+NATIVE(dos_MatchNext)
+{
+    match_t *m = match_find(D(1));
+    D(0) = m ? match_emit(m) : dos_ioerr_set(ERROR_NO_MORE_ENTRIES);
+    return 0;
+}
+
+NATIVE(dos_MatchEnd)
+{
+    match_t *m = match_find(D(1));
+    if (m) match_free(m);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* ReadArgs                                                            */
+
+#define MAXITEMS 64
+typedef struct {
+    char names[8][48];
+    int nnames;
+    int A, K, S, N, M, T, F;
+} titem_t;
+
+typedef struct { char *s; int quoted, eq; size_t start; } tok_t;
+
+static int parse_template(const char *t, titem_t *items)
+{
+    int n = 0;
+    while (*t && n < MAXITEMS) {
+        titem_t *it = &items[n];
+        memset(it, 0, sizeof *it);
+        const char *end = strchr(t, ',');
+        size_t len = end ? (size_t)(end - t) : strlen(t);
+        char buf[256];
+        if (len >= sizeof buf) return -1;
+        memcpy(buf, t, len); buf[len] = 0;
+        char *mods = strchr(buf, '/');
+        if (mods) {
+            for (char *m = mods; *m; m++) {
+                if (*m != '/') continue;
+                switch (toupper((unsigned char)m[1])) {
+                case 'A': it->A = 1; break;
+                case 'K': it->K = 1; break;
+                case 'S': it->S = 1; break;
+                case 'N': it->N = 1; break;
+                case 'M': it->M = 1; break;
+                case 'T': it->T = 1; break;
+                case 'F': it->F = 1; break;
+                }
+            }
+            *mods = 0;
+        }
+        char *save = NULL;
+        for (char *nm = strtok_r(buf, "=", &save); nm && it->nnames < 8; nm = strtok_r(NULL, "=", &save))
+            snprintf(it->names[it->nnames++], 48, "%s", nm);
+        n++;
+        if (!end) break;
+        t = end + 1;
+    }
+    return n;
+}
+
+static int tokenize(const char *line, tok_t *toks, int max, uint32_t *err)
+{
+    int n = 0;
+    const char *p = line;
+    for (;;) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '\n' || *p == '\r') break;
+        if (n == max) { *err = ERROR_LINE_TOO_LONG; return -1; }
+        tok_t *t = &toks[n];
+        t->start = (size_t)(p - line);
+        t->eq = 0;
+        char buf[1024];
+        size_t o = 0;
+        if (*p == '"') {
+            p++;
+            t->quoted = 1;
+            for (;;) {
+                if (!*p || *p == '\n') { *err = ERROR_UNMATCHED_QUOTES; return -1; }
+                if (*p == '"') { p++; break; }
+                if (*p == '*' && p[1]) {
+                    p++;
+                    char e = *p == 'n' || *p == 'N' ? '\n' : *p == 'e' || *p == 'E' ? 0x1B : *p;
+                    if (o < sizeof buf - 1) buf[o++] = e;
+                    p++;
+                    continue;
+                }
+                if (o < sizeof buf - 1) buf[o++] = *p;
+                p++;
+            }
+        } else {
+            t->quoted = 0;
+            while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r' && *p != '=') {
+                if (o < sizeof buf - 1) buf[o++] = *p;
+                p++;
+            }
+            if (*p == '=') { t->eq = 1; p++; }
+        }
+        buf[o] = 0;
+        t->s = strdup(buf);
+        n++;
+    }
+    return n;
+}
+
+static int find_item(titem_t *items, int n, const char *key)
+{
+    for (int i = 0; i < n; i++)
+        for (int k = 0; k < items[i].nnames; k++)
+            if (!strcasecmp(items[i].names[k], key)) return i;
+    return -1;
+}
+
+/* host-side bookkeeping for FreeArgs */
+typedef struct { uint32_t rda; uint32_t block, blocksize; int ours; } rdinfo_t;
+static rdinfo_t rdinfos[32];
+
+static uint32_t rd_alloc_block;   /* bump allocator inside the current block */
+static uint32_t rd_alloc_left;
+static uint32_t rd_alloc(uint32_t n)
+{
+    n = (n + 3) & ~3u;
+    if (n > rd_alloc_left) return 0;
+    uint32_t a = rd_alloc_block;
+    rd_alloc_block += n;
+    rd_alloc_left -= n;
+    return a;
+}
+
+static uint32_t rd_strdup(const char *s)
+{
+    uint32_t a = rd_alloc((uint32_t)strlen(s) + 1);
+    if (a) memcpy(H(a), s, strlen(s) + 1);
+    return a;
+}
+
+static int parse_long(const char *s, int32_t *out)
+{
+    char *end;
+    if (!*s) return 0;
+    long v = strtol(s, &end, 10);
+    if (*end) return 0;
+    *out = (int32_t)v;
+    return 1;
+}
+
+static char *read_line_from_input(void)
+{
+    hfile_t *h = hf_get(rd32(cur_proc() + PR_CIS));
+    char buf[1024];
+    size_t n = 0;
+    if (!h) return strdup("\n");
+    for (;;) {
+        int ch = hf_getc(h);
+        if (ch < 0 || ch == '\n') break;
+        if (n < sizeof buf - 2) buf[n++] = (char)ch;
+    }
+    buf[n++] = '\n';
+    buf[n] = 0;
+    return strdup(buf);
+}
+
+/* ReadArgs(template, array, rdargs) */
+NATIVE(dos_ReadArgs)
+{
+    char *tmpl = host_str(D(1));
+    uint32_t array = D(2), rda = D(3);
+    titem_t items[MAXITEMS];
+    int ni = parse_template(tmpl, items);
+    char *line;
+    uint32_t err = 0;
+    if (ni < 0) { free(tmpl); return fail(c, ERROR_BAD_TEMPLATE); }
+
+    if (rda && rd32(rda + 0)) {   /* RDA_Source.CS_Buffer */
+        uint32_t b = rd32(rda), len = rd32(rda + 4), cur = rd32(rda + 8);
+        line = malloc(len - (cur < len ? cur : len) + 2);
+        size_t k = 0;
+        for (uint32_t i = cur; i < len; i++) line[k++] = (char)rd8(b + i);
+        line[k] = 0;
+    } else {
+        line = strdup(arg_line ? arg_line : "\n");
+    }
+
+    /* "?" asks for the template interactively */
+    {
+        char *q = line;
+        while (*q == ' ' || *q == '\t') q++;
+        if (q[0] == '?' && (q[1] == '\n' || q[1] == 0 || q[1] == '\r')) {
+            hfile_t *out = hf_get(rd32(cur_proc() + PR_COS));
+            if (out) {
+                for (const char *t = tmpl; *t; t++) hf_putc(out, *t);
+                hf_putc(out, ':'); hf_putc(out, ' ');
+                hf_flush(out);
+            }
+            free(line);
+            line = read_line_from_input();
+        }
+    }
+
+    tok_t toks[256];
+    int nt = tokenize(line, toks, 256, &err);
+    if (nt < 0) { free(line); free(tmpl); return fail(c, err); }
+    int used[256] = { 0 };
+    char *sval[MAXITEMS] = { 0 };     /* string values */
+    int set[MAXITEMS] = { 0 };
+    int32_t flag[MAXITEMS] = { 0 };
+    char **mval[MAXITEMS] = { 0 };
+    int mcount[MAXITEMS] = { 0 };
+
+    /* pass 1: keywords */
+    for (int i = 0; i < nt && !err; i++) {
+        if (used[i] || toks[i].quoted) continue;
+        int k = find_item(items, ni, toks[i].s);
+        if (k < 0) continue;
+        titem_t *it = &items[k];
+        used[i] = 1;
+        if (it->S) { set[k] = 1; flag[k] = -1; continue; }
+        if (it->F) {
+            size_t st = i + 1 < nt ? toks[i + 1].start : strlen(line);
+            char *rest = strdup(line + st);
+            char *nl = strchr(rest, '\n'); if (nl) *nl = 0;
+            size_t rl = strlen(rest);
+            while (rl && (rest[rl - 1] == ' ' || rest[rl - 1] == '\r')) rest[--rl] = 0;
+            sval[k] = rest; set[k] = 1;
+            for (int j = i + 1; j < nt; j++) used[j] = 1;
+            break;
+        }
+        if (i + 1 >= nt) { err = ERROR_KEY_NEEDS_ARG; break; }
+        used[i + 1] = 1;
+        if (it->T) {
+            const char *v = toks[i + 1].s;
+            set[k] = 1;
+            flag[k] = (!strcasecmp(v, "YES") || !strcasecmp(v, "ON")) ? -1 : 0;
+            continue;
+        }
+        if (it->M) {
+            mval[k] = realloc(mval[k], (mcount[k] + 1) * sizeof(char *));
+            mval[k][mcount[k]++] = toks[i + 1].s;
+            set[k] = 1;
+            i++;
+            continue;
+        }
+        sval[k] = toks[i + 1].s;
+        set[k] = 1;
+        i++;
+    }
+
+    /* pass 2: positional arguments */
+    int ti = 0;
+    for (int k = 0; k < ni && !err; k++) {
+        titem_t *it = &items[k];
+        if (it->S || it->K || it->T) continue;
+        if (set[k] && !it->M) continue;
+        while (ti < nt && used[ti]) ti++;
+        if (ti >= nt) break;
+        if (it->F) {
+            char *rest = strdup(line + toks[ti].start);
+            char *nl = strchr(rest, '\n'); if (nl) *nl = 0;
+            size_t rl = strlen(rest);
+            while (rl && (rest[rl - 1] == ' ' || rest[rl - 1] == '\r')) rest[--rl] = 0;
+            sval[k] = rest; set[k] = 1;
+            for (int j = ti; j < nt; j++) used[j] = 1;
+            break;
+        }
+        if (it->M) {
+            /* leave enough tokens for later required items */
+            int need = 0;
+            for (int j = k + 1; j < ni; j++) if (items[j].A && !set[j] && !items[j].K && !items[j].S) need++;
+            int avail = 0;
+            for (int j = ti; j < nt; j++) if (!used[j]) avail++;
+            int take = avail - need;
+            for (int j = ti; j < nt && take > 0; j++) {
+                if (used[j]) continue;
+                mval[k] = realloc(mval[k], (mcount[k] + 1) * sizeof(char *));
+                mval[k][mcount[k]++] = toks[j].s;
+                used[j] = 1;
+                take--;
+            }
+            if (mcount[k]) set[k] = 1;
+            continue;
+        }
+        sval[k] = toks[ti].s;
+        used[ti] = 1;
+        set[k] = 1;
+    }
+    for (int i = 0; i < nt && !err; i++) if (!used[i]) err = ERROR_TOO_MANY_ARGS;
+    for (int k = 0; k < ni && !err; k++) if (items[k].A && !set[k]) err = ERROR_REQUIRED_ARG_MISSING;
+    int32_t nums[MAXITEMS];
+    for (int k = 0; k < ni && !err; k++) {
+        if (!set[k] || !items[k].N) continue;
+        if (items[k].M) {
+            for (int j = 0; j < mcount[k]; j++) { int32_t dummy; if (!parse_long(mval[k][j], &dummy)) err = ERROR_BAD_NUMBER; }
+        } else if (!parse_long(sval[k], &nums[k])) err = ERROR_BAD_NUMBER;
+    }
+
+    uint32_t result = 0;
+    if (!err) {
+        /* everything the program gets lives in one guest block */
+        uint32_t size = 64;
+        for (int k = 0; k < ni; k++) {
+            if (sval[k]) size += (uint32_t)strlen(sval[k]) + 8;
+            for (int j = 0; j < mcount[k]; j++) size += (uint32_t)strlen(mval[k][j]) + 16;
+            size += 16;
+        }
+        uint32_t block = mem_alloc(size, MEMF_PUBLIC | MEMF_CLEAR);
+        rd_alloc_block = block;
+        rd_alloc_left = size;
+        int ours = 0;
+        if (!rda) { rda = mem_alloc(32, MEMF_PUBLIC | MEMF_CLEAR); ours = 1; }
+        wr32(rda + 12, block);   /* RDA_DAList */
+        for (int k = 0; k < ni; k++) {
+            if (!set[k]) continue;
+            uint32_t slot = array + 4 * (uint32_t)k;
+            if (items[k].S || items[k].T) { wr32(slot, (uint32_t)flag[k]); continue; }
+            if (items[k].M) {
+                uint32_t arr = rd_alloc(4 * (uint32_t)(mcount[k] + 1));
+                for (int j = 0; j < mcount[k]; j++) {
+                    uint32_t v;
+                    if (items[k].N) { int32_t x = 0; parse_long(mval[k][j], &x); v = rd_alloc(4); wr32(v, (uint32_t)x); }
+                    else v = rd_strdup(mval[k][j]);
+                    wr32(arr + 4 * (uint32_t)j, v);
+                }
+                wr32(arr + 4 * (uint32_t)mcount[k], 0);
+                wr32(slot, arr);
+                continue;
+            }
+            if (items[k].N) { uint32_t v = rd_alloc(4); wr32(v, (uint32_t)nums[k]); wr32(slot, v); continue; }
+            wr32(slot, rd_strdup(sval[k]));
+        }
+        for (int i = 0; i < 32; i++) {
+            if (!rdinfos[i].rda) { rdinfos[i].rda = rda; rdinfos[i].block = block; rdinfos[i].blocksize = size; rdinfos[i].ours = ours; break; }
+        }
+        result = rda;
+    }
+
+    for (int k = 0; k < ni; k++) {
+        if (items[k].F) free(sval[k]);
+        free(mval[k]);
+    }
+    for (int i = 0; i < nt; i++) free(toks[i].s);
+    free(line);
+    free(tmpl);
+    if (err) return fail(c, err);
+    D(0) = result;
+    return 0;
+}
+
+NATIVE(dos_FreeArgs)
+{
+    for (int i = 0; i < 32; i++) {
+        if (rdinfos[i].rda && rdinfos[i].rda == D(1)) {
+            mem_free(rdinfos[i].block, rdinfos[i].blocksize);
+            if (rdinfos[i].ours) mem_free(rdinfos[i].rda, 32);
+            else wr32(rdinfos[i].rda + 12, 0);
+            rdinfos[i].rda = 0;
+        }
+    }
+    return 0;
+}
+
+NATIVE(dos_FindArg)
+{
+    char *t = host_str(D(1)), *k = host_str(D(2));
+    titem_t items[MAXITEMS];
+    int n = parse_template(t, items);
+    D(0) = n < 0 ? (uint32_t)-1 : (uint32_t)find_item(items, n, k);
+    free(t); free(k);
+    return 0;
+}
+
+/* ReadItem(buffer, maxchars, CSource) */
+NATIVE(dos_ReadItem)
+{
+    uint32_t buf = D(1), max = D(2), cs = D(3);
+    if (!cs) { D(0) = (uint32_t)-1; return 0; }
+    uint32_t b = rd32(cs), len = rd32(cs + 4), cur = rd32(cs + 8);
+#define PEEK() (cur < len ? (int)rd8(b + cur) : -1)
+    while (PEEK() == ' ' || PEEK() == '\t') cur++;
+    int ch = PEEK();
+    uint32_t o = 0;
+    int32_t ret;
+    if (ch < 0 || ch == '\n' || ch == ';') { ret = 0; }
+    else if (ch == '=') { cur++; ret = -2; }
+    else if (ch == '"') {
+        cur++;
+        ret = 2;
+        for (;;) {
+            ch = PEEK();
+            if (ch < 0 || ch == '\n') { ret = -1; break; }
+            cur++;
+            if (ch == '"') break;
+            if (ch == '*') { int e = PEEK(); cur++; ch = e == 'n' || e == 'N' ? '\n' : e == 'e' || e == 'E' ? 0x1B : e; }
+            if (o + 1 < max) wr8(buf + o++, ch);
+        }
+    } else {
+        ret = 1;
+        while ((ch = PEEK()) >= 0 && ch != ' ' && ch != '\t' && ch != '\n' && ch != '=' && ch != ';') {
+            if (o + 1 < max) wr8(buf + o++, ch);
+            cur++;
+        }
+    }
+    if (max) wr8(buf + o, 0);
+    wr32(cs + 8, cur);
+#undef PEEK
+    D(0) = (uint32_t)ret;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* DOS objects                                                         */
+
+NATIVE(dos_AllocDosObject)
+{
+    uint32_t a = 0;
+    switch (D(1)) {
+    case 0: a = mem_alloc(44, MEMF_PUBLIC | MEMF_CLEAR); break;     /* DOS_FILEHANDLE */
+    case 1: a = mem_alloc(68, MEMF_PUBLIC | MEMF_CLEAR); break;     /* DOS_STDPKT */
+    case 2: a = mem_alloc(260, MEMF_PUBLIC | MEMF_CLEAR); break;    /* DOS_FIB */
+    case 3: a = mem_alloc(16, MEMF_PUBLIC | MEMF_CLEAR); break;     /* DOS_EXALLCONTROL */
+    case 4: a = mem_alloc(1024, MEMF_PUBLIC | MEMF_CLEAR); break;   /* DOS_ANCHORPATH */
+    case 5: a = mem_alloc(32, MEMF_PUBLIC | MEMF_CLEAR); break;     /* DOS_RDARGS */
+    case 6: a = mem_alloc(64, MEMF_PUBLIC | MEMF_CLEAR); break;     /* DOS_CLI */
+    }
+    D(0) = a;
+    return 0;
+}
+
+NATIVE(dos_FreeDosObject)
+{
+    static const uint32_t sz[] = { 44, 68, 260, 16, 1024, 32, 64 };
+    if (D(1) < 7 && D(2)) mem_free(D(2), sz[D(1)]);
+    return 0;
+}
+
+NATIVE(dos_LoadSeg)
+{
+    char *path = resolve(D(1));
+    int err = 0;
+    uint32_t sl = path ? load_seg(path, &err) : 0;
+    if (!sl && err) dos_ioerr_set((uint32_t)err);
+    free(path);
+    D(0) = sl;
+    return 0;
+}
+
+NATIVE(dos_UnLoadSeg) { unload_seg(D(1)); D(0) = DOSTRUE; return 0; }
+
+/* RunCommand(seglist, stacksize, argptr, argsize): run another loaded
+ * program in-process, as the shell would. */
+NATIVE(dos_RunCommand)
+{
+    uint32_t seg = D(1), args = D(3), arglen = D(4);
+    uint32_t entry = BADDR(seg) + 4;
+    uint32_t save[16];
+    memcpy(save, c->d, sizeof save);   /* d0-d7, a0-a7 */
+    uint32_t oldargs = rd32(cur_proc() + PR_ARGUMENTS);
+    char *oldline = arg_line;
+    arg_line = malloc(arglen + 1);
+    memcpy(arg_line, H(args), arglen);
+    arg_line[arglen] = 0;
+    wr32(cur_proc() + PR_ARGUMENTS, args);
+    c->d[0] = arglen;
+    c->a[0] = args;
+    cpu_call(c, entry);
+    uint32_t rc = c->d[0];
+    memcpy(c->d, save, sizeof save);
+    free(arg_line);
+    arg_line = oldline;
+    wr32(cur_proc() + PR_ARGUMENTS, oldargs);
+    D(0) = rc;
+    return 0;
+}
+
+NATIVE(dos_Execute)        { warn("Execute(): running shell commands is not supported"); D(0) = 0; return 0; }
+NATIVE(dos_SystemTagList)  { warn("SystemTagList(): running shell commands is not supported"); D(0) = (uint32_t)-1; return 0; }
+NATIVE(dos_CreateNewProc)  { warn("CreateNewProc(): multitasking is not supported in this prototype"); D(0) = 0; return 0; }
+NATIVE(dos_GetDeviceProc)  { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = 0; return 0; }
+NATIVE(dos_LockDosList)    { D(0) = 0; return 0; }
+NATIVE(dos_NextDosEntry)   { D(0) = 0; return 0; }
+
+NATIVE(dos_AssignLock)
+{
+    char *name = host_str(D(1));
+    if (D(2)) { hlock_t *l = lk_get(D(2)); if (l) dos_add_assign(name, l->path); lk_free(D(2)); }
+    free(name);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_AssignPath)
+{
+    char *name = host_str(D(1)), *path = resolve(D(2));
+    if (path) dos_add_assign(name, path);
+    free(name); free(path);
+    D(0) = path ? DOSTRUE : 0;
+    return 0;
+}
+
+static const native_def_t dos_natives[] = {
+    { "Open", dos_Open }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
+    { "Input", dos_Input }, { "Output", dos_Output }, { "Seek", dos_Seek },
+    { "DeleteFile", dos_DeleteFile }, { "Rename", dos_Rename }, { "Lock", dos_Lock }, { "UnLock", dos_UnLock },
+    { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info },
+    { "CreateDir", dos_CreateDir }, { "CurrentDir", dos_CurrentDir }, { "IoErr", dos_IoErr },
+    { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg }, { "UnLoadSeg", dos_UnLoadSeg },
+    { "DeviceProc", dos_Zero }, { "SetComment", dos_SetComment }, { "SetProtection", dos_SetProtection },
+    { "DateStamp", dos_DateStamp }, { "Delay", dos_Delay }, { "WaitForChar", dos_WaitForChar },
+    { "ParentDir", dos_ParentDir }, { "IsInteractive", dos_IsInteractive }, { "Execute", dos_Execute },
+    { "AllocDosObject", dos_AllocDosObject }, { "FreeDosObject", dos_FreeDosObject },
+    { "SelectInput", dos_SelectInput }, { "SelectOutput", dos_SelectOutput },
+    { "FGetC", dos_FGetC }, { "FPutC", dos_FPutC }, { "UnGetC", dos_UnGetC }, { "FRead", dos_FRead },
+    { "FWrite", dos_FWrite }, { "FGets", dos_FGets }, { "FPuts", dos_FPuts }, { "VFWritef", dos_VFWritef },
+    { "VFPrintf", dos_VFPrintf }, { "Flush", dos_Flush }, { "SetVBuf", dos_SetVBuf },
+    { "DupLockFromFH", dos_DupLockFromFH }, { "OpenFromLock", dos_OpenFromLock }, { "ParentOfFH", dos_ParentOfFH },
+    { "ExamineFH", dos_ExamineFH }, { "SetFileDate", dos_SetFileDate }, { "NameFromLock", dos_NameFromLock },
+    { "NameFromFH", dos_NameFromFH }, { "SameLock", dos_SameLock }, { "SetMode", dos_True },
+    { "ExAll", dos_ExAll }, { "ExAllEnd", dos_ExAllEnd }, { "SetFileSize", dos_SetFileSize },
+    { "SetIoErr", dos_SetIoErr }, { "Fault", dos_Fault }, { "PrintFault", dos_PrintFault },
+    { "Cli", dos_Cli }, { "CreateNewProc", dos_CreateNewProc }, { "RunCommand", dos_RunCommand },
+    { "GetConsoleTask", dos_GetConsoleTask }, { "SetConsoleTask", dos_Zero },
+    { "GetFileSysTask", dos_GetFileSysTask }, { "SetFileSysTask", dos_Zero },
+    { "GetArgStr", dos_GetArgStr }, { "SetArgStr", dos_SetArgStr }, { "FindCliProc", dos_FindCliProc },
+    { "MaxCli", dos_MaxCli }, { "SetCurrentDirName", dos_SetCurrentDirName },
+    { "GetCurrentDirName", dos_GetCurrentDirName }, { "SetProgramName", dos_SetProgramName },
+    { "GetProgramName", dos_GetProgramName }, { "SetPrompt", dos_True }, { "GetPrompt", dos_GetPrompt },
+    { "SetProgramDir", dos_Zero }, { "GetProgramDir", dos_GetProgramDir },
+    { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath },
+    { "GetDeviceProc", dos_GetDeviceProc }, { "FreeDeviceProc", dos_Zero },
+    { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_Zero }, { "AttemptLockDosList", dos_LockDosList },
+    { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_Zero },
+    { "IsFileSystem", dos_IsFileSystem }, { "CompareDates", dos_CompareDates }, { "DateToStr", dos_DateToStr },
+    { "CheckSignal", dos_CheckSignal }, { "ReadArgs", dos_ReadArgs }, { "FindArg", dos_FindArg },
+    { "ReadItem", dos_ReadItem }, { "StrToLong", dos_StrToLong }, { "MatchFirst", dos_MatchFirst },
+    { "MatchNext", dos_MatchNext }, { "MatchEnd", dos_MatchEnd }, { "ParsePattern", dos_ParsePattern },
+    { "MatchPattern", dos_MatchPattern }, { "FreeArgs", dos_FreeArgs }, { "FilePart", dos_FilePart },
+    { "PathPart", dos_PathPart }, { "AddPart", dos_AddPart }, { "SetVar", dos_SetVar },
+    { "GetVar", dos_GetVar }, { "DeleteVar", dos_DeleteVar }, { "FindVar", dos_FindVar },
+    { "WriteChars", dos_WriteChars }, { "PutStr", dos_PutStr }, { "VPrintf", dos_VPrintf },
+    { "ParsePatternNoCase", dos_ParsePatternNoCase }, { "MatchPatternNoCase", dos_MatchPatternNoCase },
+    { "SelectError", dos_SelectError },
+    { 0, 0 }
+};
+
+void dos_init(void)
+{
+    hle_register("dos.library", dos_natives);
+    dummy_port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
+    wr8(dummy_port + LN_TYPE, NT_MSGPORT);
+    list_init(dummy_port + MP_MSGLIST);
+}
+
+/* ------------------------------------------------------------------ */
+/* The CLI process our program runs in                                 */
+
+void dos_setup_process(const char *progname, const char *args, uint32_t seglist,
+                       uint32_t stacksize, const char *progdir)
+{
+    uint32_t pr = mem_alloc(228, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t cli = mem_alloc(64, MEMF_PUBLIC | MEMF_CLEAR);
+    g_this_task = pr;
+    wr32(g_execbase + 276, pr);              /* ThisTask */
+
+    wr8(pr + LN_TYPE, NT_PROCESS);
+    wr32(pr + LN_NAME, guest_strdup(progname));
+    wr32(pr + TC_SIGALLOC, 0x0000FFFF);
+    list_init(pr + 74);                      /* tc_MemEntry */
+    wr8(pr + PR_MSGPORT + LN_TYPE, NT_MSGPORT);
+    wr8(pr + PR_MSGPORT + MP_SIGBIT, 8);     /* SIGB_DOS */
+    wr32(pr + PR_MSGPORT + MP_SIGTASK, pr);
+    list_init(pr + PR_MSGPORT + MP_MSGLIST);
+    list_init(pr + 208);                     /* pr_LocalVars */
+    wr32(pr + PR_SEGLIST, 0);
+    wr32(pr + PR_STACKSIZE, stacksize);
+    wr32(pr + PR_CLI, MKBADDR(cli));
+    wr32(pr + PR_CONSOLETASK, dummy_port);
+    wr32(pr + 140, 1);                       /* pr_TaskNum */
+
+    fh_stdin = hf_new(0, isatty(1) ? 1 : -1, 0, NULL);
+    fh_stdout = hf_new(0, 1, 0, NULL);
+    fh_stderr = hf_new(0, 2, 0, NULL);
+    wr32(pr + PR_CIS, fh_stdin);
+    wr32(pr + PR_COS, fh_stdout);
+    wr32(pr + PR_CES, fh_stderr);
+
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, "/");
+    wr32(pr + PR_CURRENTDIR, lk_new(cwd, SHARED_LOCK));
+    if (progdir) wr32(pr + PR_HOMEDIR, lk_new(progdir, SHARED_LOCK));
+
+    wr32(cli + CLI_COMMANDNAME, guest_bstr(progname));
+    wr32(cli + CLI_SETNAME, guest_bstr("SYS:"));
+    wr32(cli + CLI_PROMPT, guest_bstr("%N> "));
+    wr32(cli + CLI_DEFAULTSTACK, stacksize / 4);
+    wr32(cli + CLI_STANDARDINPUT, fh_stdin);
+    wr32(cli + CLI_CURRENTINPUT, fh_stdin);
+    wr32(cli + CLI_STANDARDOUTPUT, fh_stdout);
+    wr32(cli + CLI_CURRENTOUTPUT, fh_stdout);
+    wr32(cli + CLI_INTERACTIVE, 0);
+    wr32(cli + CLI_MODULE, seglist);
+
+    prog_name = strdup(progname);
+    arg_line = strdup(args);
+    wr32(pr + PR_ARGUMENTS, guest_strdup(args));
+}
