@@ -539,7 +539,10 @@ tradotta inline.
   (niente `CreateUpfrontLayer` per layer creati a mano).
 * **Multitasking cooperativo:** i task cambiano solo dentro le chiamate al
   sistema, quindi un ciclo di puro calcolo che non chiama mai il sistema non
-  cede il processore. Le priorità dei task sono ignorate (round-robin). Se
+  cede il processore. Le priorità valgono come su exec: va avanti il task
+  pronto di priorità più alta (a turno tra pari), e un `Signal()` o un
+  messaggio che sveglia un task più importante lo fa partire alla chiamata
+  di sistema successiva. Se
   tutti i task aspettano segnali che nessuno può inviare, ami68x lo segnala
   come errore.
 * **Suono:** niente accesso diretto a Paula (registri `$DFF0A0`...) né
