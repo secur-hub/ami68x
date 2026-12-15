@@ -197,6 +197,8 @@ static void audio_start(void)
 {
     if (started) return;
     started = 1;
+    static int registered;
+    if (!registered) { registered = 1; atexit(audio_shutdown); }   /* guru exits too */
     const char *wav = getenv("AMI68X_AUDIO_WAV"), *mode = getenv("AMI68X_AUDIO");
     if (wav && *wav) {
         wavf = fopen(wav, "wb");
