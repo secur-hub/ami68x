@@ -179,7 +179,8 @@ enum { BC_ROOT = 1, BC_IMAGE, BC_FRAMEI, BC_SYSI, BC_FILLRECT, BC_ITEXTI, BC_GAD
 #define ST_OWNBUF (GAD_SIZE + 36)       /* buffers we allocated */
 #define ST_OWNUNDO (GAD_SIZE + 40)
 #define ST_BUFSZ (GAD_SIZE + 44)
-#define ST_SIZE 48
+#define ST_EXT (GAD_SIZE + 48)          /* struct StringExtend (36): strgclass always has one */
+#define ST_SIZE 84
 #define GR_LIST (GAD_SIZE + 0)          /* groupgclass: members (MinList) */
 #define GR_ACTIVE (GAD_SIZE + 12)       /* the member that is active */
 #define GR_SIZE 16
@@ -1222,6 +1223,11 @@ static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
             if (!undo) { undo = mem_alloc((uint32_t)maxc + 2, MEMF_PUBLIC | MEMF_CLEAR); wr32(ob + ST_OWNUNDO, undo); }
             wr32(ob + ST_BUFSZ, (uint32_t)maxc + 2);
             wr32(si, buf); wr32(si + 4, undo); wr16(si + 10, (uint32_t)maxc);
+            uint32_t sx = ob + ST_EXT;                     /* StringInfo->Extension */
+            wr32(si + 24, sx);
+            wr32(sx, gfx_default_font());                  /* sx_Font */
+            wr8(sx + 4, 1); wr8(sx + 5, 0);                /* sx_Pens */
+            wr8(sx + 6, 1); wr8(sx + 7, 0);                /* sx_ActivePens */
             if (has_long) {
                 char n[16];
                 snprintf(n, sizeof n, "%d", (int32_t)lng);

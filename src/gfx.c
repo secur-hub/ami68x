@@ -1889,6 +1889,29 @@ NATIVE(g_BltBitMap)
     return 0;
 }
 
+/* BltMaskBitMapRastPort: the source only where the mask plane has a 1 (the usual minterm $E0) */
+NATIVE(g_BltMaskBitMapRastPort)
+{
+    tgt_t s, d;
+    uint32_t mask = A(2), bpr = rd16(A(0));
+    int xs = (int16_t)D(0), ys = (int16_t)D(1), xd = (int16_t)D(2), yd = (int16_t)D(3), w = (int16_t)D(4), h = (int16_t)D(5);
+    bm_tgt(A(0), &s);
+    if (tgt_get(A(1), &d) && w > 0 && h > 0) {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int mx = xs + x, my = ys + y;
+                if (mask) {
+                    uint32_t a = mask + (uint32_t)my * bpr + (uint32_t)(mx >> 3);
+                    if (!mem_valid(a, 1) || !(rd8(a) & (0x80 >> (mx & 7)))) continue;
+                }
+                if (s.tc || d.tc) tput_rgb(&d, xd + x, yd + y, tget_rgb(&s, mx, my));
+                else tput(&d, xd + x, yd + y, tread(&s, mx, my), 0);
+            }
+    }
+    gfx_after_draw();
+    return 0;
+}
+
 NATIVE(g_ClipBlit)
 {
     tgt_t s, d;
@@ -1977,11 +2000,11 @@ static const native_def_t gfx_natives[] = {
     { "SetRGB4", g_SetRGB4 }, { "SetRGB4CM", g_SetRGB4CM }, { "LoadRGB4", g_LoadRGB4 }, { "SetRGB32", g_SetRGB32 },
     { "LoadRGB32", g_LoadRGB32 }, { "GetRGB4", g_GetRGB4 }, { "GetRGB32", g_GetRGB32 },
     { "ObtainBestPenA", g_ObtainBestPenA }, { "ObtainPen", g_ObtainPen }, { "ReleasePen", g_Nop }, { "FindColor", g_FindColor },
-    { "GetVPModeID", g_GetVPModeID }, { "ModeNotAvailable", g_Zero },
+    { "GetVPModeID", g_GetVPModeID },
     { "InitBitMap", g_InitBitMap }, { "AllocBitMap", g_AllocBitMap }, { "FreeBitMap", g_FreeBitMap },
     { "GetBitMapAttr", g_GetBitMapAttr }, { "AllocRaster", g_AllocRaster }, { "FreeRaster", g_FreeRaster },
     { "BltClear", g_BltClear }, { "BltBitMapRastPort", g_BltBitMapRastPort }, { "BltBitMap", g_BltBitMap },
-    { "ClipBlit", g_ClipBlit }, { "WritePixelArray8", g_WritePixelArray8 }, { "WritePixelLine8", g_WritePixelLine8 },
+    { "ClipBlit", g_ClipBlit }, { "BltMaskBitMapRastPort", g_BltMaskBitMapRastPort }, { "WritePixelArray8", g_WritePixelArray8 }, { "WritePixelLine8", g_WritePixelLine8 },
     { "ReadPixelArray8", g_ReadPixelArray8 },
     { "WaitTOF", g_WaitTOF }, { "WaitBlit", g_Nop }, { "OwnBlitter", g_Nop }, { "DisownBlitter", g_Nop },
     { "VBeamPos", g_VBeamPos }, { "LoadView", g_Nop }, { "MakeVPort", g_Zero }, { "MrgCop", g_Zero },

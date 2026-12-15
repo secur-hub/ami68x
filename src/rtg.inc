@@ -588,4 +588,131 @@ static const native_def_t cgx_natives[] = {
     { 0, 0 }
 };
 
-void rtg_init(void) { hle_register("cybergraphics.library", cgx_natives); }
+
+
+/* ------------------------------------------------------------------ */
+/* graphics.library display database: the native PAL modes and the RTG */
+/* modes, for FindDisplayInfo/NextDisplayInfo/GetDisplayInfoData and   */
+/* BestModeIDA.                                                        */
+
+static const uint32_t native_modes[] = { 0x00021000, 0x00029000, 0x00029020, 0x00021004, 0x00029004, 0x00029024 };
+#define NNATIVE (int)(sizeof native_modes / sizeof native_modes[0])
+
+static int mode_info(uint32_t id, int *w, int *h, int *depth)
+{
+    if (rtg_mode_index(id) >= 0) { rtg_mode_size(id, w, h); *depth = rtg_mode_depth(id); return 1; }
+    for (int i = 0; i < NNATIVE; i++)
+        if (native_modes[i] == id) {
+            *w = (id & 0x8020) == 0x8020 ? 1280 : (id & 0x8000) ? 640 : 320;
+            *h = (id & 4) ? 512 : 256;
+            *depth = 8;                                       /* AGA */
+            return 1;
+        }
+    return 0;
+}
+
+static uint32_t mode_list(int i) { return i < NNATIVE ? native_modes[i] : i < NNATIVE + NRTGMODES ? RTG_ID(i - NNATIVE) : INVALID_ID; }
+
+NATIVE(g_FindDisplayInfo)
+{
+    int w, h, d;
+    if (!mode_info(D(0), &w, &h, &d)) { D(0) = 0; return 0; }
+    uint32_t hd = mem_alloc(8, MEMF_PUBLIC | MEMF_CLEAR);       /* a handle: the mode ID inside */
+    wr32(hd, 0x44484E44); wr32(hd + 4, D(0));
+    D(0) = hd;
+    return 0;
+}
+
+NATIVE(g_NextDisplayInfo)
+{
+    uint32_t last = D(0);
+    int n = NNATIVE + NRTGMODES, i = 0;
+    if (last != INVALID_ID) { for (i = 0; i < n && mode_list(i) != last; i++) ; i++; }
+    D(0) = i < n ? mode_list(i) : INVALID_ID;
+    return 0;
+}
+
+NATIVE(g_ModeNotAvailable) { int w, h, d; D(0) = mode_info(D(0), &w, &h, &d) ? 0 : 1; return 0; }
+
+static void wr_rect(uint32_t r, int w, int h) { wr16(r, 0); wr16(r + 2, 0); wr16(r + 4, (uint32_t)(w - 1)); wr16(r + 6, (uint32_t)(h - 1)); }
+
+NATIVE(g_GetDisplayInfoData)
+{
+    uint32_t hd = A(0), buf = A(1), size = D(0), tag = D(1), id = D(2);
+    if (hd && mem_valid(hd, 8) && rd32(hd) == 0x44484E44) id = rd32(hd + 4);
+    int w, h, depth;
+    D(0) = 0;
+    if (!buf || !mode_info(id, &w, &h, &depth)) return 0;
+    uint8_t tmp[128];
+    memset(tmp, 0, sizeof tmp);
+    uint32_t t = mem_alloc(128, MEMF_PUBLIC | MEMF_CLEAR), len = 0;
+    wr32(t, tag); wr32(t + 4, id); wr32(t + 8, 0);
+    int rtg = rtg_mode_index(id) >= 0;
+    switch (tag) {
+    case 0x80000000:                                             /* DTAG_DISP: struct DisplayInfo */
+        len = 56;
+        wr32(t + 18, rtg ? 0x00080000u : 0x00002000u);           /* DIPF_IS_FOREIGN / DIPF_IS_WB */
+        wr16(t + 22, rtg ? 22 : (id & 0x8000) ? 22 : 44); wr16(t + 24, rtg ? 22 : (id & 4) ? 22 : 44);   /* Resolution */
+        wr16(t + 26, 35); wr16(t + 28, rtg ? 0 : 8); wr16(t + 30, rtg ? 256 : 4096);
+        wr8(t + 40, 8); wr8(t + 41, 8); wr8(t + 42, 8);
+        break;
+    case 0x80001000:                                             /* DTAG_DIMS: struct DimensionInfo */
+        len = 88;
+        wr16(t + 16, (uint32_t)(depth > 8 ? 24 : depth));
+        wr16(t + 18, 16); wr16(t + 20, 1); wr16(t + 22, 16368); wr16(t + 24, 16384);
+        for (uint32_t r = 26; r <= 58; r += 8) wr_rect(t + r, w, h);
+        break;
+    case 0x80002000:                                             /* DTAG_MNTR: struct MonitorInfo */
+        len = 96;
+        wr16(t + 24, 22); wr16(t + 26, 22);
+        wr16(t + 36, 312); wr16(t + 38, 227);
+        wr16(t + 42, 1);                                         /* MCOMPAT_SELF */
+        wr32(t + 84, id);
+        break;
+    case 0x80003000: {                                           /* DTAG_NAME: struct NameInfo */
+        len = 56;
+        char name[32];
+        if (rtg) snprintf(name, sizeof name, "RTG:%dx%dx%d", w, h, depth);
+        else snprintf(name, sizeof name, "PAL:%s%s", (id & 0x8020) == 0x8020 ? "SuperHighRes" : (id & 0x8000) ? "HighRes" : "LowRes", (id & 4) ? " Laced" : "");
+        guest_strncpy(t + 16, name, 32);
+        break;
+    }
+    default: mem_free(t, 128); return 0;
+    }
+    uint32_t n = size < len ? size : len;
+    for (uint32_t i = 0; i < n; i++) wr8(buf + i, rd8(t + i));
+    mem_free(t, 128);
+    D(0) = n;
+    return 0;
+}
+
+/* BestModeIDA: a mode at least as big and deep as asked; RTG beyond 8 bits */
+NATIVE(g_BestModeIDA)
+{
+    uint32_t tags = A(0);
+    int depth = (int)rtg_tag(tags, 0x80000008u, 1);              /* BIDTAG_Depth */
+    int w = (int)rtg_tag(tags, 0x80000004u, 640), h = (int)rtg_tag(tags, 0x80000005u, 256);   /* BIDTAG_NominalWidth/Height */
+    int best = -1;
+    long bscore = 1L << 30;
+    for (int i = 0; i < NNATIVE + NRTGMODES; i++) {
+        int mw, mh, md;
+        mode_info(mode_list(i), &mw, &mh, &md);
+        if (mw < w || mh < h || md < depth) continue;
+        long score = (long)(mw - w) + (mh - h) + (md - depth) * 1000L;
+        if (score < bscore) { bscore = score; best = i; }
+    }
+    D(0) = best < 0 ? INVALID_ID : mode_list(best);
+    return 0;
+}
+
+static const native_def_t gfx_dispdb_natives[] = {
+    { "FindDisplayInfo", g_FindDisplayInfo }, { "NextDisplayInfo", g_NextDisplayInfo },
+    { "GetDisplayInfoData", g_GetDisplayInfoData }, { "ModeNotAvailable", g_ModeNotAvailable },
+    { "BestModeIDA", g_BestModeIDA }, { 0, 0 }
+};
+
+void rtg_init(void)
+{
+    hle_register("cybergraphics.library", cgx_natives);
+    hle_register("graphics.library", gfx_dispdb_natives);
+}

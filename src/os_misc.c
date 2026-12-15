@@ -459,7 +459,7 @@ NATIVE(ly_True) { D(0) = DOSTRUE; return 0; }
 static const native_def_t layers_natives[] = {
     { "LockLayer", lo_Nop }, { "UnlockLayer", lo_Nop }, { "LockLayers", lo_Nop }, { "UnlockLayers", lo_Nop },
     { "LockLayerInfo", lo_Nop }, { "UnlockLayerInfo", lo_Nop }, 
-    { "BeginUpdate", ly_True }, { "EndUpdate", lo_Nop }, { "WhichLayer", lo_Zero },
+    { "BeginUpdate", ly_True }, { "EndUpdate", lo_Nop },
     { "NewLayerInfo", ly_NewLayerInfo }, { "DisposeLayerInfo", ly_DisposeLayerInfo },
     { "FattenLayerInfo", lo_Zero }, { "ThinLayerInfo", lo_Nop }, { "InitLayers", lo_Nop },
     { "SortLayerCR", lo_Nop }, { "LayerOccluded", lo_Zero }, { "InstallLayerHook", lo_Zero },
@@ -543,6 +543,184 @@ NATIVE(con_RawKeyConvert)
 }
 
 NATIVE(con_CDInputHandler) { D(0) = A(0); return 0; }
+
+/* ------------------------------------------------------------------ */
+/* keymap.library: the same US keymap, also as a struct KeyMap         */
+
+static uint32_t keymap_default;
+
+static uint32_t make_keymap(void)
+{
+    /* struct KeyMap: LoKeyMapTypes, LoKeyMap, LoCapsable, LoRepeatable, then the Hi ones */
+    uint32_t km = mem_alloc(32 + 0x40 + 4 * 0x40 + 8 + 8 + 0x38 + 4 * 0x38 + 7 + 7, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t lot = km + 32, lom = lot + 0x40, loc = lom + 4 * 0x40, lor = loc + 8;
+    uint32_t hit = lor + 8, him = hit + 0x38, hic = him + 4 * 0x38, hir = hic + 7;
+    wr32(km, lot); wr32(km + 4, lom); wr32(km + 8, loc); wr32(km + 12, lor);
+    wr32(km + 16, hit); wr32(km + 20, him); wr32(km + 24, hic); wr32(km + 28, hir);
+    for (int k = 0; k < 0x40; k++) {
+        int lo = (unsigned char)key_lo[k], hi = (unsigned char)key_hi[k];
+        if (!lo) { wr8(lot + (uint32_t)k, 0x80); continue; }          /* KCF_NOP */
+        wr8(lot + (uint32_t)k, 1);                                    /* KCF_SHIFT: (-, -, shifted, normal) */
+        wr32(lom + 4 * (uint32_t)k, (uint32_t)hi << 8 | (uint32_t)lo);
+        if (lo >= 'a' && lo <= 'z') wr8(loc + (uint32_t)(k >> 3), rd8(loc + (uint32_t)(k >> 3)) | (1u << (k & 7)));
+        wr8(lor + (uint32_t)(k >> 3), rd8(lor + (uint32_t)(k >> 3)) | (1u << (k & 7)));
+    }
+    static const struct { int code, ch; } hk[] = { { 0x40, ' ' }, { 0x41, 8 }, { 0x42, 9 }, { 0x43, 13 }, { 0x44, 13 },
+        { 0x45, 27 }, { 0x46, 127 }, { 0x4A, '-' }, { 0x5A, '(' }, { 0x5B, ')' }, { 0x5C, '/' }, { 0x5D, '*' }, { 0x5E, '+' } };
+    for (int k = 0; k < 0x38; k++) wr8(hit + (uint32_t)k, 0x80);
+    for (unsigned i = 0; i < sizeof hk / sizeof *hk; i++) {
+        uint32_t k = (uint32_t)(hk[i].code - 0x40);
+        wr8(hit + k, 0);                                              /* KC_NOQUAL */
+        wr32(him + 4 * k, (uint32_t)hk[i].ch);
+    }
+    return km;
+}
+
+static uint32_t keymap_get(void) { if (!keymap_default) keymap_default = make_keymap(); return keymap_default; }
+
+NATIVE(km_AskKeyMapDefault) { D(0) = keymap_get(); return 0; }
+NATIVE(km_SetKeyMapDefault) { if (A(0)) keymap_default = A(0); return 0; }
+
+/* MapRawKey(event, buffer, length, keymap): one InputEvent */
+NATIVE(km_MapRawKey)
+{
+    uint32_t ie = A(0), buf = A(1);
+    int32_t len = (int32_t)D(1);
+    D(0) = 0;
+    if (!ie || rd8(ie + 4) != 1) return 0;                            /* IECLASS_RAWKEY */
+    int code = rd16(ie + 6);
+    if (code & 0x80) return 0;                                        /* key up: nothing */
+    uint8_t tmp[8];
+    int k = rawkey_to_ascii(code, rd16(ie + 8), tmp);
+    if (k > len) { D(0) = (uint32_t)-1; return 0; }
+    for (int i = 0; i < k; i++) wr8(buf + (uint32_t)i, tmp[i]);
+    D(0) = (uint32_t)k;
+    return 0;
+}
+
+/* MapANSI(string, count, buffer, length, keymap): code/qualifier pairs that type the string */
+NATIVE(km_MapANSI)
+{
+    uint32_t str = A(0), buf = A(1);
+    int32_t count = (int32_t)D(0), len = (int32_t)D(1), n = 0;
+    for (int32_t i = 0; i < count; i++) {
+        int ch = rd8(str + (uint32_t)i), code = -1, qual = 0;
+        for (int k = 0; k < 0x40 && code < 0; k++) {
+            if ((unsigned char)key_lo[k] == ch) code = k;
+            else if ((unsigned char)key_hi[k] == ch) { code = k; qual = 1; }   /* IEQUALIFIER_LSHIFT */
+        }
+        if (code < 0) {
+            static const int hc[][2] = { { ' ', 0x40 }, { 8, 0x41 }, { 9, 0x42 }, { 13, 0x44 }, { 10, 0x44 }, { 27, 0x45 }, { 127, 0x46 } };
+            for (unsigned j = 0; j < sizeof hc / sizeof *hc; j++) if (hc[j][0] == ch) code = hc[j][1];
+        }
+        if (code < 0 && ch >= 1 && ch <= 26) { code = (int)(strchr(key_lo, ch + 96) - key_lo); qual = 8; }  /* Ctrl */
+        if (code < 0) { D(0) = 0; return 0; }
+        if ((n + 1) * 2 > len) { D(0) = (uint32_t)-1; return 0; }
+        wr8(buf + (uint32_t)(2 * n), (uint32_t)code);
+        wr8(buf + (uint32_t)(2 * n + 1), (uint32_t)qual);
+        n++;
+    }
+    D(0) = (uint32_t)n;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* commodities.library: objects exist and can be linked, but no input  */
+/* reaches them (no hotkeys); InvertKeyMap and ParseIX work.           */
+
+#define CXO_SIZE 32                    /* Node, type, error, pri, the head of a child list */
+
+NATIVE(cx_CreateCxObj)
+{
+    uint32_t o = mem_alloc(CXO_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    if (o) { wr32(o + 14, D(0)); list_init(o + 18); }
+    D(0) = o;
+    return 0;
+}
+
+NATIVE(cx_CxBroker)
+{
+    uint32_t o = mem_alloc(CXO_SIZE, MEMF_PUBLIC | MEMF_CLEAR), err = D(0);
+    if (o) { wr32(o + 14, 1); list_init(o + 18); }     /* CX_BROKER */
+    if (err) wr32(err, o ? 0 : 3);                    /* CBERR_OK / CBERR_SYSERR */
+    D(0) = o;
+    return 0;
+}
+
+static void cx_free_all(uint32_t o)
+{
+    if (!o) return;
+    for (uint32_t c; (c = list_remhead(o + 18));) cx_free_all(c);
+    mem_free(o, CXO_SIZE);
+}
+
+NATIVE(cx_DeleteCxObj) { if (A(0)) { if (rd32(A(0)) && rd32(A(0) + 4)) list_remove(A(0)); mem_free(A(0), CXO_SIZE); } return 0; }
+NATIVE(cx_DeleteCxObjAll) { if (A(0)) { if (rd32(A(0)) && rd32(A(0) + 4)) list_remove(A(0)); cx_free_all(A(0)); } return 0; }
+NATIVE(cx_AttachCxObj) { if (A(0) && A(1)) list_addtail(A(0) + 18, A(1)); return 0; }
+NATIVE(cx_RemoveCxObj) { if (A(0) && rd32(A(0)) && rd32(A(0) + 4)) { list_remove(A(0)); wr32(A(0), 0); wr32(A(0) + 4, 0); } return 0; }
+NATIVE(cx_CxObjType) { D(0) = A(0) ? rd32(A(0) + 14) : 0; return 0; }
+NATIVE(cx_Zero) { D(0) = 0; return 0; }
+NATIVE(cx_ActivateCxObj) { D(0) = 0; return 0; }    /* "was inactive" */
+
+/* InvertKeyMap(ansi, event, keymap): the raw key that types a character */
+NATIVE(cx_InvertKeyMap)
+{
+    uint32_t ie = A(0);
+    int ch = (int)(D(0) & 0xFF), code = -1, qual = 0;
+    for (int k = 0; k < 0x40 && code < 0; k++) {
+        if ((unsigned char)key_lo[k] == ch) code = k;
+        else if ((unsigned char)key_hi[k] == ch) { code = k; qual = 1; }
+    }
+    if (ch == ' ') code = 0x40;
+    if (ch == 13 || ch == 10) code = 0x44;
+    if (ch == 9) code = 0x42;
+    if (ch == 27) code = 0x45;
+    D(0) = 0;
+    if (code < 0 || !ie) return 0;
+    wr8(ie + 4, 1);                                   /* IECLASS_RAWKEY */
+    wr16(ie + 6, (uint32_t)code);
+    wr16(ie + 8, (uint32_t)qual);
+    D(0) = 1;
+    return 0;
+}
+
+/* ParseIX(description, ix): accept any description; an IX that matches raw keys */
+NATIVE(cx_ParseIX)
+{
+    uint32_t ix = A(1);
+    if (ix) { for (uint32_t i = 0; i < 16; i += 2) wr16(ix + i, 0); wr8(ix + 1, 1); }  /* ix_Class = RAWKEY */
+    D(0) = 0;
+    return 0;
+}
+
+static const native_def_t cx_natives[] = {
+    { "CreateCxObj", cx_CreateCxObj }, { "CxBroker", cx_CxBroker }, { "ActivateCxObj", cx_ActivateCxObj },
+    { "DeleteCxObj", cx_DeleteCxObj }, { "DeleteCxObjAll", cx_DeleteCxObjAll }, { "CxObjType", cx_CxObjType },
+    { "CxObjError", cx_Zero }, { "ClearCxObjError", cx_Zero }, { "SetCxObjPri", cx_Zero },
+    { "AttachCxObj", cx_AttachCxObj }, { "EnqueueCxObj", cx_AttachCxObj }, { "InsertCxObj", cx_AttachCxObj },
+    { "RemoveCxObj", cx_RemoveCxObj }, { "SetTranslate", cx_Zero }, { "SetFilter", cx_Zero }, { "SetFilterIX", cx_Zero },
+    { "ParseIX", cx_ParseIX }, { "CxMsgType", cx_Zero }, { "CxMsgData", cx_Zero }, { "CxMsgID", cx_Zero },
+    { "DivertCxMsg", cx_Zero }, { "RouteCxMsg", cx_Zero }, { "DisposeCxMsg", cx_Zero },
+    { "InvertKeyMap", cx_InvertKeyMap }, { "AddIEvents", cx_Zero }, { "MatchIX", cx_Zero },
+    { 0, 0 }
+};
+
+/* workbench.library: AppWindows, AppIcons and AppMenuItems are accepted (a
+ * handle the program can remove later); with no Workbench, no message comes. */
+NATIVE(wb_AddApp) { uint32_t h = mem_alloc(16, MEMF_PUBLIC | MEMF_CLEAR); if (h) { wr32(h, D(0)); wr32(h + 4, D(1)); } D(0) = h; return 0; }
+NATIVE(wb_RemoveApp) { if (A(0)) mem_free(A(0), 16); D(0) = DOSTRUE; return 0; }
+NATIVE(wb_True) { D(0) = DOSTRUE; return 0; }
+static const native_def_t wb_natives[] = {
+    { "AddAppWindowA", wb_AddApp }, { "RemoveAppWindow", wb_RemoveApp }, { "AddAppIconA", wb_AddApp },
+    { "RemoveAppIcon", wb_RemoveApp }, { "AddAppMenuItemA", wb_AddApp }, { "RemoveAppMenuItem", wb_RemoveApp },
+    { "AddAppWindowDropZoneA", wb_AddApp }, { "RemoveAppWindowDropZone", wb_True },
+    { 0, 0 }
+};
+
+static const native_def_t keymap_natives[] = {
+    { "AskKeyMapDefault", km_AskKeyMapDefault }, { "SetKeyMapDefault", km_SetKeyMapDefault },
+    { "MapRawKey", km_MapRawKey }, { "MapANSI", km_MapANSI }, { 0, 0 }
+};
 static const native_def_t console_natives[] = {
     { "RawKeyConvert", con_RawKeyConvert }, { "CDInputHandler", con_CDInputHandler },
     { 0, 0 }
@@ -699,6 +877,8 @@ static const libspec_t known[] = {
     { "cybergraphics.library", 64, 41, NULL },
     { "iffparse.library", 64, 40, NULL },
     { "datatypes.library", 64, 44, NULL },
+    { "keymap.library", 64, 40, NULL },
+    { "commodities.library", 64, 40, NULL },
     { 0, 0, 0, NULL }
 };
 
@@ -738,5 +918,8 @@ void misc_init(void)
     hle_register("locale.library", locale_natives);
     hle_register("timer.device", timer_natives);
     hle_register("console.device", console_natives);
+    hle_register("keymap.library", keymap_natives);
+    hle_register("workbench.library", wb_natives);
+    hle_register("commodities.library", cx_natives);
     hle_register("layers.library", layers_natives);
 }

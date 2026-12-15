@@ -43,6 +43,68 @@ LIBS = [
 
 LOCAL_FD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fd")
 
+# libraries whose jump tables come from the NDK 3.2 .sfd files (tests/aminet/NDK3.2)
+SFD_LIBS = [
+    ("commodities.library", "commodities_lib.sfd"),
+    ("rexxsyslib.library", "rexxsyslib_lib.sfd"),
+    ("lowlevel.library", "lowlevel_lib.sfd"),
+    ("amigaguide.library", "amigaguide_lib.sfd"),
+]
+SFD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "aminet", "NDK3.2", "SFD")
+
+
+def split_args(text):
+    out, depth, cur = [], 0, ""
+    for ch in text:
+        if ch == "(": depth += 1
+        elif ch == ")": depth -= 1
+        if ch == "," and depth == 0: out.append(cur); cur = ""
+        else: cur += ch
+    if cur.strip(): out.append(cur)
+    return [a.strip() for a in out if a.strip() and a.strip() != "VOID"]
+
+
+def parse_sfd(path):
+    """the same (bias, [(name, "arg/REG,...")]) as parse() gives for a .fd file"""
+    bias, funcs, private, skip = 30, [], False, False
+    for line in open(path, encoding="latin-1"):
+        line = line.strip()
+        if not line or line.startswith("*"):
+            continue
+        if line.startswith("=="):
+            kw = line[2:].split()
+            if kw[0] == "bias":
+                newbias = int(kw[1])
+                if funcs:
+                    cur = bias + 6 * len(funcs)
+                    while cur < newbias:
+                        funcs.append(("", "")); cur += 6
+                else:
+                    bias = newbias
+            elif kw[0] == "reserve":
+                funcs += [("", "")] * int(kw[1])
+            elif kw[0] == "private":
+                private = True
+            elif kw[0] == "public":
+                private = False
+            elif kw[0] in ("varargs", "alias"):
+                skip = True
+            elif kw[0] == "end":
+                break
+            continue
+        if skip:                       # a varargs/alias form shares the previous slot
+            skip = False
+            continue
+        m = re.match(r"(.*?)(\w+)\s*\((.*)\)\s*\(([^)]*)\)\s*$", line)
+        if not m:
+            continue
+        name, args, regs = m.group(2), m.group(3), m.group(4)
+        names = [re.findall(r"\w+", a)[-1] if re.findall(r"\w+", a) else "arg" for a in split_args(args)]
+        regs = [r.strip() for r in re.split(r"[,/]", regs) if r.strip()]
+        spec = ",".join("%s/%s" % (a, r.upper()) for a, r in zip(names, regs))
+        funcs.append(("" if private else name, spec))
+    return bias, funcs
+
 
 def default_fd_dir():
     try:
@@ -100,6 +162,17 @@ def main():
         if not os.path.exists(path):
             continue
         bias, funcs = parse(path)
+        sym = re.sub(r"\W", "_", lib)
+        out.append("static const lvo_fn_t fn_%s[] = {" % sym)
+        for name, spec in funcs:
+            out.append("    { \"%s\", \"%s\" }," % (name, spec))
+        out.append("};")
+        table.append('    { "%s", %d, %d, fn_%s },' % (lib, bias, len(funcs), sym))
+    for lib, sfd in SFD_LIBS:
+        path = os.path.join(SFD_DIR, sfd)
+        if not os.path.exists(path):
+            continue
+        bias, funcs = parse_sfd(path)
         sym = re.sub(r"\W", "_", lib)
         out.append("static const lvo_fn_t fn_%s[] = {" % sym)
         for name, spec in funcs:

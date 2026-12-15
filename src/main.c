@@ -196,6 +196,11 @@ int main(int argc, char **argv)
     icon_init();
     gfx_init();
     audio_init();
+    {
+        extern uint32_t g_watch_addr, g_watch_val;
+        const char *wa = getenv("AMI68X_WATCH");
+        if (wa) { g_watch_addr = (uint32_t)strtoul(wa, NULL, 16); g_watch_val = rd32(g_watch_addr); }
+    }
     iffparse_init();
     intui_init();
     g_dosbase = os_open_library("dos.library", 0);

@@ -233,6 +233,7 @@ void translate_stats(void)
  * AMI68X_PCTRACE: cpu_dump() prints them */
 uint32_t g_pc_ring[64];
 unsigned g_pc_ring_pos;
+uint32_t g_watch_addr, g_watch_val;
 
 void cpu_run(cpu_t *c)
 {
@@ -249,8 +250,16 @@ void cpu_run(cpu_t *c)
             c->last_slot = NULL;
         }
         g_pc_ring[g_pc_ring_pos++ & 63] = c->pc;
+        uint32_t blk_pc = c->pc;
         if (b->native) { jit_ibtc_set(b); b->native(c); }
         else exec_block_interp(c, b);
+        if (g_watch_addr) {                     /* AMI68X_WATCH: who changes this longword? */
+            uint32_t v = rd32(g_watch_addr);
+            if (v != g_watch_val) {
+                fprintf(stderr, "[watch] $%08x: $%08x -> $%08x in the block at $%08x\n", g_watch_addr, g_watch_val, v, blk_pc);
+                g_watch_val = v;
+            }
+        }
         c->blocks_run++;
         if (c->exit_req) {
             c->exit_req = 0;

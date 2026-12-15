@@ -152,6 +152,7 @@ typedef struct {
     int layered;                 /* on a custom screen: own canvas, composed onto the screen */
     int dragx, dragy;            /* title bar drag / size gadget: grab point */
     uint32_t superbm;            /* WA_SuperBitMap: the window shows this BitMap */
+    int fresh;                   /* just opened: its layer is damaged, IDCMP_REFRESHWINDOW is due */
     uint64_t sbm_last;
 } iwin_t;
 
@@ -451,6 +452,34 @@ NATIVE(i_OpenScreenTagList)
 }
 
 NATIVE(i_OpenScreen) { A(1) = 0; return i_OpenScreenTagList(c); }
+
+/* AllocRemember(&key, size, flags): struct Remember { NextRemember, RememberSize, Memory } */
+NATIVE(i_AllocRemember)
+{
+    uint32_t key = A(0), size = D(0);
+    uint32_t r = mem_alloc(12, MEMF_PUBLIC | MEMF_CLEAR), m = r ? mem_alloc(size ? size : 1, D(1)) : 0;
+    D(0) = 0;
+    if (!m) { if (r) mem_free(r, 12); return 0; }
+    wr32(r, key ? rd32(key) : 0);
+    wr32(r + 4, size);
+    wr32(r + 8, m);
+    if (key) wr32(key, r);
+    D(0) = m;
+    return 0;
+}
+
+NATIVE(i_FreeRemember)
+{
+    uint32_t key = A(0), really = D(0);
+    if (!key) return 0;
+    for (uint32_t r = rd32(key), n; r; r = n) {
+        n = rd32(r);
+        if (really && rd32(r + 8)) mem_free(rd32(r + 8), rd32(r + 4) ? rd32(r + 4) : 1);
+        mem_free(r, 12);
+    }
+    wr32(key, 0);
+    return 0;
+}
 
 /* QueryOverscan(displayID, rect, type): the visible size of a display mode */
 NATIVE(i_QueryOverscan)
@@ -937,6 +966,11 @@ NATIVE(i_OpenWindowTagList)
         case 0x80000088: bit = WFLG_BORDERLESS; break;
         case 0x80000089: bit = WFLG_ACTIVATE; break;
         case 0x8000008A: bit = WFLG_RMBTRAP; break;
+        case 0x80000087: bit = 0x00020000u; break;           /* WA_NoCareRefresh */
+        case 0x8000008C: if (v) flags = (flags & ~0xC0u) | 0x40u; break;   /* WA_SimpleRefresh */
+        case 0x8000008D: if (v) flags &= ~0xC0u; break;      /* WA_SmartRefresh */
+        case 0x8000008E: bit = WFLG_SIZEBRIGHT; break;       /* WA_SizeBRight */
+        case 0x8000008F: bit = WFLG_SIZEBBOTTOM; break;      /* WA_SizeBBottom */
         case 0x80000091: bit = WFLG_GIMMEZEROZERO; break;
         }
         if (bit) flags = v ? flags | bit : flags & ~bit;
@@ -1050,6 +1084,7 @@ NATIVE(i_OpenWindowTagList)
         super_refresh(iw);
     }
     iw->serial = ++win_serial;
+    iw->fresh = !(flags & 0x20000);                  /* not WFLG_NOCAREREFRESH */
     wins[si] = iw;
     /* link into the screen's window list */
     wr32(win + W_NEXTWINDOW, rd32(s->guest + S_FIRSTWINDOW));
@@ -1124,6 +1159,18 @@ NATIVE(i_ModifyIDCMP)
     wr32(win + W_IDCMPFLAGS, D(0));
     D(0) = DOSTRUE;
     return 0;
+}
+
+/* a newly opened window gets one IDCMP_REFRESHWINDOW, like a damaged layer on the
+ * Amiga: from the input loop, so a ModifyIDCMP() right after OpenWindow() counts */
+static void fresh_refresh(void)
+{
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *iw = wins[i];
+        if (!iw || !iw->fresh) continue;
+        iw->fresh = 0;
+        post(iw, IDCMP_REFRESHWINDOW, 0, 0, 0);
+    }
 }
 
 NATIVE(i_SetWindowTitles)
@@ -2005,6 +2052,28 @@ static int screen_windows(gscreen_t *s, iwin_t **list)
     return n;
 }
 
+/* layers.library WhichLayer(li, x, y): the layer of the topmost window there */
+NATIVE(ly_WhichLayer)
+{
+    uint32_t li = A(0);
+    int x = (int16_t)D(0), y = (int16_t)D(1);
+    gscreen_t *s = NULL;
+    for (int i = 0; i < 8 && !s; i++) if (cscreens[i] && cscreens[i]->guest + 224 == li) s = cscreens[i];
+    if (!s && wb.guest && wb.guest + 224 == li) s = &wb;
+    D(0) = 0;
+    if (!s) return 0;
+    iwin_t *top = NULL;
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *w = wins[i];
+        if (!w || w->scr != s) continue;
+        int wx = (int16_t)rd16(w->win + W_LEFTEDGE), wy = (int16_t)rd16(w->win + W_TOPEDGE);
+        if (x < wx || y < wy || x >= wx + w->w || y >= wy + w->h) continue;
+        if (!top || z_cmp(&w, &top) > 0) top = w;
+    }
+    D(0) = top ? top->layer : 0;
+    return 0;
+}
+
 static void compose_screen(gscreen_t *s)
 {
     for (int i = 0; i < MAXWIN; i++)                    /* SuperBitMap windows: the program draws into the BitMap */
@@ -2434,6 +2503,7 @@ static void scripted(void)
 
 static void intui_pump(int timeout_ms)
 {
+    fresh_refresh();
     reclaim();
     scripted();
     gfx_present_all();
@@ -2487,7 +2557,7 @@ void intui_shutdown(void)
 static const native_def_t intuition_natives[] = {
     { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
-    { "QueryOverscan", i_QueryOverscan },
+    { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "FreeRemember", i_FreeRemember },
     { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench },
     { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },
@@ -2522,6 +2592,8 @@ void intui_init(void)
     hle_register("asl.library", asl_natives);
     hle_register("intuition.library", boopsi_natives);
     hle_register("datatypes.library", dt_natives);
+    static const native_def_t ly_natives[] = { { "WhichLayer", ly_WhichLayer }, { 0, 0 } };
+    hle_register("layers.library", ly_natives);
     g_compose_hook = compose_all;
     g_screen_writeback = screen_writeback;
 }

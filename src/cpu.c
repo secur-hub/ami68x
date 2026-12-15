@@ -107,6 +107,10 @@ void cpu_dump(cpu_t *c)
             fprintf(stderr, "\n");
         }
         uint32_t at = (c->cur ? c->cur->pc : c->pc) & ~1u;
+        if (mem_valid(at, 2) && (rd16(at) & 0xF000) == 0xA000) {
+            extern const char *hle_name(uint32_t id);
+            fprintf(stderr, "  native at $%08x: %s\n", at, hle_name(rd16(at) & 0x0FFF));
+        }
         if (mem_valid(at - 32, 64)) {
             fprintf(stderr, "  code at $%08x:", at - 32);
             for (uint32_t i = 0; i < 64; i += 2) fprintf(stderr, "%s%04x", i % 32 ? " " : "\n    ", rd16(at - 32 + i));
