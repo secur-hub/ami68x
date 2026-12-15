@@ -32,12 +32,12 @@ typedef struct { uint8_t *start, *end; uint32_t n; uint32_t *offs, *pcs; } jmap_
 static jmap_t *jmaps;
 static uint32_t njmaps, capjmaps;
 
-static struct { uint64_t blocks, insns, inlined, bytes, links, resets; } js;
+static struct { uint64_t blocks, insns, inlined, bytes, links, resets, reglinks, adapters, repins; } js;
 
 /* Indirect branch target cache: RTS, JMP (An), library returns jump
  * straight to the next block when its address is in here. */
 #define IBTC_BITS 12
-typedef struct { uint32_t pc, pad; void *body; } ibtc_t;
+typedef struct { uint32_t pc, regmap; void *body, *body_reg, *pad; } ibtc_t;   /* 32 bytes */
 static ibtc_t ibtc[1u << IBTC_BITS];
 static inline uint32_t ibtc_idx(uint32_t pc) { return (pc >> 1) & ((1u << IBTC_BITS) - 1); }
 
@@ -206,6 +206,14 @@ typedef struct { uint8_t *jcc_at; uint32_t len, resume; } stub_t;
 #define PC_ALREADY_SET 0xFFFFFFFFu   /* stub must not overwrite c->pc */
 
 static exit_t exits[MAX_EXITS];
+static const int cache_hosts[4] = { R10, R11, R14, R15 };
+static uint32_t cur_regmap;      /* the block's cache_reg as a regmap (see block_t) */
+/* the registers every block that is not a loop keeps in host registers:
+ * D0, D1, A0, A1 at first, then the most used in the translated code */
+static int8_t g_pin[4] = { 15, 0, 1, 8 };   /* A7 D0 D1 A0 until the program shows its own */
+static int8_t g_pin_next[4];
+static int g_pin_pending;
+static uint32_t g_regcnt[16], g_regcnt_blocks, g_regcnt_next = 32;
 static int nexits;
 /* uncommon cases of an inlined instruction: an out-of-line call of its C
  * handler, then back to the instruction after it */
@@ -224,20 +232,13 @@ static uint8_t *loop_label;      /*  ... and where its loop body begins (registe
 
 /* Leave towards the address in eax (already stored in c->pc): look it up in
  * the IBTC and jump there directly, or return to the dispatcher. */
-static void exit_dynamic_raw(void);
-static void exit_dynamic(void)
-{
-    cache_sync(1);
-    exit_dynamic_raw();
-}
-
-static void exit_dynamic_raw(void)
+static void ibtc_lookup(void)
 {
     static const uint8_t seq[] = {
         0x89, 0xC2,                         /* mov edx, eax        */
         0xD1, 0xEA,                         /* shr edx, 1          */
         0x81, 0xE2, 0, 0, 0, 0,             /* and edx, mask       */
-        0xC1, 0xE2, 0x04,                   /* shl edx, 4          */
+        0xC1, 0xE2, 0x05,                   /* shl edx, 5          */
     };
     memcpy(ep, seq, sizeof seq);
     uint32_t mask = (1u << IBTC_BITS) - 1;
@@ -245,6 +246,30 @@ static void exit_dynamic_raw(void)
     ep += sizeof seq;
     e8(0x49); e8(0xB8); e64((uint64_t)(uintptr_t)ibtc);             /* mov r8, ibtc */
     e8(0x41); e8(0x39); e8(0x04); e8(0x10);                         /* cmp [r8+rdx], eax */
+}
+
+/* With cached registers: a target that keeps them in the same host
+ * registers is entered past its loads, without writing them back. */
+static void exit_dynamic_raw(void);
+static void exit_dynamic(void)
+{
+    if (!cache_on || cur_regmap == 0xFFFFFFFFu) { cache_sync(1); exit_dynamic_raw(); return; }
+    ibtc_lookup();
+    uint8_t *miss = jcc32(X_NE);
+    e8(0x41); e8(0x81); e8(0x7C); e8(0x10); e8(0x04); e32(cur_regmap);   /* cmp dword [r8+rdx+4], regmap */
+    uint8_t *other = jcc32(X_NE);
+    e8(0x41); e8(0xFF); e8(0x64); e8(0x10); e8(0x10);               /* jmp [r8+rdx+16]: body_reg */
+    patch32(other, ep);
+    cache_sync(1);                                                  /* keeps eax, rdx, r8 */
+    e8(0x41); e8(0xFF); e8(0x64); e8(0x10); e8(0x08);               /* jmp [r8+rdx+8]: body */
+    patch32(miss, ep);
+    cache_sync(1);
+    jmp_to(exit_code);
+}
+
+static void exit_dynamic_raw(void)
+{
+    ibtc_lookup();
     patch32(jcc32(X_NE), exit_code);
     e8(0x41); e8(0xFF); e8(0x64); e8(0x10); e8(0x08);               /* jmp [r8+rdx+8] */
 }
@@ -252,12 +277,14 @@ static void exit_dynamic_raw(void)
 /* Leave the block towards a constant address through a chainable slot.
  * The fast path is a single "jmp [slot]": once the target is linked it goes
  * straight there.  Until then the slot points at an out-of-line stub that
- * stores c->pc and the slot address and returns to the dispatcher, which
- * links it.  Each slot is a pair { current target, stub }. */
+ * writes the cached registers back, stores c->pc and the slot address and
+ * returns to the dispatcher, which links it.  The cached registers stay in
+ * the host registers along the jump: the target (or an adapter between the
+ * two register maps, made when linking) takes them as they are.  Each slot
+ * is { current target, stub, register map of this block }. */
 static void exit_chain(uint32_t target)
 {
     if (loop_label && target == loop_start) { jmp_to(loop_label); return; }   /* around the loop: registers stay */
-    cache_sync(1);
     if (nexits == MAX_EXITS) { overflow = 1; return; }
     e8(0xFF); e8(0x25); e32(0);                                 /* jmp [rip+slot] */
     exits[nexits].jmp_at = ep - 4;
@@ -983,7 +1010,7 @@ void *jit_compile(block_t *b)
         int is_loop = (kl == K_BCC || kl == K_DBCC || kl == K_BRA) && (uint32_t)last->imm == b->start;
         static int straight = -1;
         if (straight < 0) straight = getenv("AMI68X_NOBLOCKCACHE") == NULL;
-        if (!nocache && (is_loop || (straight && n >= 3))) {
+        if (!nocache && (is_loop || straight)) {
             int cnt[16] = { 0 };
             for (int i = 0; i < n; i++) {
                 const insn_t *in = &b->ins[i];
@@ -1001,14 +1028,75 @@ void *jit_compile(block_t *b)
                     cnt[8 + (in->r1 & 7)]++; break;
                 }
             }
-            static const int hosts[4] = { R10, R11, R14, R15 };
-            for (int h = 0; h < 4; h++) {
-                int best = -1;
-                int min_uses = is_loop ? 1 : 3;     /* outside a loop: load + write back must pay off */
-                for (int r = 0; r < 16; r++) if (cnt[r] >= min_uses && (best < 0 || cnt[r] > cnt[best])) best = r;
-                if (best < 0) break;
-                cache_reg[best < 8 ? best : best] = (int8_t)hosts[h];   /* cpu_t: d[0..7] then a[0..7] */
-                cnt[best] = 0;
+            /* Each 68k register has a preferred host register, so that
+             * different choices still tend to agree on where a register is.
+             * A loop keeps the registers it uses most.  Every other block
+             * keeps the same global set, the registers the code translated
+             * so far uses most: along chained jumps they then stay in the
+             * host registers, also through blocks that do not touch them. */
+            int8_t pick[4];
+            int npick = 0;
+            if (!is_loop) for (int r = 0; r < 16; r++) g_regcnt[r] += (uint32_t)cnt[r];
+            if (++g_regcnt_blocks == g_regcnt_next) {
+                /* choose again after 32, 64, 128... blocks; when the set
+                 * changes, start the translations again so that every
+                 * block agrees.  The new set takes effect at that reset:
+                 * until then new blocks agree with the old ones. */
+                g_regcnt_next = g_regcnt_next < 4096 ? g_regcnt_next * 2 : g_regcnt_next + 4096;
+                uint32_t c2[16];
+                memcpy(c2, g_regcnt, sizeof c2);
+                int8_t np[4];
+                int changed = 0;
+                for (int k = 0; k < 4; k++) {
+                    int best = 0;
+                    for (int r = 1; r < 16; r++) if (c2[r] > c2[best]) best = r;
+                    np[k] = (int8_t)best;
+                    c2[best] = 0;
+                }
+                for (int k = 0; k < 4; k++) {
+                    int found = 0;
+                    for (int m = 0; m < 4; m++) if (g_pin[m] == np[k]) found = 1;
+                    if (!found) changed = 1;
+                }
+                if (changed) { memcpy(g_pin_next, np, sizeof np); g_pin_pending = 1; need_reset = 1; }
+                for (int r = 0; r < 16; r++) g_regcnt[r] /= 2;
+            }
+            if (is_loop) {
+                for (int k = 0; k < 4; k++) {
+                    int best = -1;
+                    for (int r = 0; r < 16; r++) if (cnt[r] && (best < 0 || cnt[r] > cnt[best])) best = r;
+                    if (best < 0) break;
+                    pick[npick++] = (int8_t)best;
+                    cnt[best] = 0;
+                }
+            } else {
+                for (int k = 0; k < 4; k++) pick[npick++] = g_pin[k];
+            }
+            /* where the global set lives: a loop puts the registers it
+             * shares with that set in the same host registers, so that
+             * entering and leaving it moves only the others */
+            int gh[16], used[4] = { 0 };
+            for (int r = 0; r < 16; r++) gh[r] = -1;
+            for (int k = 0; k < 4; k++) {
+                int r = g_pin[k];
+                int h = (r ^ (r >> 3)) & 3;
+                while (used[h]) h = (h + 1) & 3;
+                used[h] = 1;
+                gh[r] = h;
+            }
+            memset(used, 0, sizeof used);
+            int8_t host_of[4] = { -1, -1, -1, -1 };
+            for (int k = 0; k < npick; k++)
+                if (gh[pick[k]] >= 0) { host_of[k] = (int8_t)gh[pick[k]]; used[gh[pick[k]]] = 1; }
+            for (int k = 0; k < npick; k++) {
+                int r = pick[k];
+                int h = host_of[k];
+                if (h < 0) {
+                    h = (r ^ (r >> 3)) & 3;
+                    while (used[h]) h = (h + 1) & 3;
+                    used[h] = 1;
+                }
+                cache_reg[r] = (int8_t)cache_hosts[h];    /* cpu_t: d[0..7] then a[0..7] */
                 cache_on = 1;
             }
         }
@@ -1024,9 +1112,14 @@ void *jit_compile(block_t *b)
     e8(0x48); e8(0x89); e8(0xFB);                                   /* mov rbx, rdi */
     e8(0x49); e8(0xBC); e64((uint64_t)(uintptr_t)g_mem);            /* mov r12, g_mem */
     e8(0x49); e8(0xBD); e64((uint64_t)(uintptr_t)g_codepage);       /* mov r13, g_codepage */
-    uint8_t *body = ep;
+    uint8_t *body = ep, *body_reg = ep;
+    cur_regmap = 0xFFFFFFFFu;
+    for (int r = 0; r < 16; r++)
+        for (int h = 0; h < 4; h++)
+            if (cache_reg[r] == cache_hosts[h]) cur_regmap = (cur_regmap & ~(0xFFu << (8 * h))) | ((uint32_t)r << (8 * h));
     if (cache_on) {
         cache_sync(0);                                               /* load the cached registers */
+        body_reg = ep;
         int kl2 = kind[n - 1];
         if ((kl2 == K_BCC || kl2 == K_DBCC || kl2 == K_BRA) && (uint32_t)b->ins[n - 1].imm == b->start) {
             loop_label = ep;
@@ -1067,6 +1160,7 @@ void *jit_compile(block_t *b)
     uint8_t *stub_at[MAX_EXITS], *lea_at[MAX_EXITS];
     for (int i = 0; i < nexits; i++) {
         stub_at[i] = ep;
+        cache_sync(1);                                               /* to the dispatcher: the cpu_t must be current */
         st_imm(4, O_PC, exits[i].target);
         e8(0x48); e8(0x8D); e8(0x05); e32(0);                  /* lea rax,[rip+slot] */
         lea_at[i] = ep - 4;
@@ -1078,6 +1172,8 @@ void *jit_compile(block_t *b)
         uint8_t *slot = ep;
         e64((uint64_t)(uintptr_t)stub_at[i]);
         e64((uint64_t)(uintptr_t)stub_at[i]);
+        e64(cur_regmap);
+        e64(0);                                                  /* 32 bytes: the next block stays 16-aligned */
         patch32(lea_at[i], slot);
         patch32(exits[i].jmp_at, slot);
     }
@@ -1109,7 +1205,41 @@ void *jit_compile(block_t *b)
     js.bytes += (uint64_t)(ep - jptr);
     jptr = ep;
     b->body = body;
+    b->body_reg = body_reg;
+    b->regmap = cur_regmap;
     return entry;
+}
+
+/* Where a chained jump from a block with register map 'smap' enters t:
+ * straight into t past its register loads when the two maps agree, at its
+ * body when the source caches nothing, otherwise through a small adapter
+ * that writes back what t does not keep in the same place and loads what t
+ * expects (the cpu_t is the meeting point, so the order cannot clash). */
+static void *jit_adapter(uint32_t smap, block_t *t)
+{
+    uint32_t tmap = t->regmap;
+    if (smap == tmap) { js.reglinks++; return t->body_reg; }
+    if (smap == 0xFFFFFFFFu) return t->body;
+    if ((size_t)(jend - jptr) < MIN_FREE) return NULL;          /* stays unlinked until the reset */
+    int save = cache_on;
+    cache_on = 0;
+    ep = jptr;
+    uint8_t *start = ep;
+    for (int h = 0; h < 4; h++) {
+        uint32_t g = (smap >> (8 * h)) & 0xFF, tg = (tmap >> (8 * h)) & 0xFF;
+        if (g != 0xFF && g != tg) st(4, MT_RBX, 4 * (int32_t)g, cache_hosts[h]);
+    }
+    for (int h = 0; h < 4; h++) {
+        uint32_t g = (smap >> (8 * h)) & 0xFF, tg = (tmap >> (8 * h)) & 0xFF;
+        if (tg != 0xFF && g != tg) ld(4, 0, cache_hosts[h], MT_RBX, 4 * (int32_t)tg);
+    }
+    jmp_to(t->body_reg);
+    while ((uintptr_t)ep & 15) e8(0xCC);
+    js.bytes += (uint64_t)(ep - jptr);
+    jptr = ep;
+    cache_on = save;
+    js.adapters++;
+    return start;
 }
 
 void jit_link(void **slot, block_t *t)
@@ -1120,8 +1250,10 @@ void jit_link(void **slot, block_t *t)
         t->cap_in = t->cap_in ? t->cap_in * 2 : 4;
         t->in_slots = realloc(t->in_slots, t->cap_in * sizeof *t->in_slots);
     }
+    void *to = jit_adapter((uint32_t)(uintptr_t)slot[2], t);
+    if (!to) return;
     t->in_slots[t->n_in++] = slot;
-    *slot = t->body;
+    *slot = to;
     js.links++;
 }
 
@@ -1129,7 +1261,9 @@ void jit_ibtc_set(block_t *b)
 {
     ibtc_t *e = &ibtc[ibtc_idx(b->start)];
     e->pc = b->start;
+    e->regmap = b->regmap;
     e->body = b->body;
+    e->body_reg = b->body_reg;
 }
 
 void jit_unlink(block_t *b)
@@ -1152,6 +1286,7 @@ void jit_reset(void)
     jptr = exit_code + 16;
     need_reset = 0;
     js.resets++;
+    if (g_pin_pending) { memcpy(g_pin, g_pin_next, sizeof g_pin); g_pin_pending = 0; js.repins++; }
 }
 
 uint32_t jit_guest_pc(uintptr_t host_pc)
@@ -1186,8 +1321,13 @@ void jit_init(void)
 void jit_stats(void)
 {
     if (!g_use_jit) return;
-    fprintf(stderr, "[ami68x] JIT: %llu blocks, %llu insns (%llu inline, %.0f%%), %llu KB code, %llu chained exits, %llu resets\n",
+    fprintf(stderr, "[ami68x] JIT: %llu blocks, %llu insns (%llu inline, %.0f%%), %llu KB code, %llu chained exits "
+            "(%llu keep the registers, %llu through an adapter), %llu resets (%llu for the register set)\n",
             (unsigned long long)js.blocks, (unsigned long long)js.insns, (unsigned long long)js.inlined,
             js.insns ? 100.0 * (double)js.inlined / (double)js.insns : 0.0,
-            (unsigned long long)(js.bytes >> 10), (unsigned long long)js.links, (unsigned long long)js.resets);
+            (unsigned long long)(js.bytes >> 10), (unsigned long long)js.links, (unsigned long long)js.reglinks,
+            (unsigned long long)js.adapters, (unsigned long long)js.resets, (unsigned long long)js.repins);
+    fprintf(stderr, "[ami68x] JIT: registers kept along chained jumps:");
+    for (int k = 0; k < 4; k++) fprintf(stderr, " %c%d", g_pin[k] < 8 ? 'D' : 'A', g_pin[k] & 7);
+    fprintf(stderr, "\n");
 }

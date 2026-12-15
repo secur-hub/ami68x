@@ -9,3 +9,5 @@ B="$(dirname "$0")/amiga/build.sh"
 "$B" fputest -m68020 -m68881 -ffast-math
 "$B" bench -m68000
 "$B" bench020 -m68020
+"$B" benchflow -m68000
+"$B" benchflow020 -m68020

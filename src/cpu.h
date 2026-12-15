@@ -76,6 +76,8 @@ typedef struct block {
     struct block *dnext;     /* dead list */
     void   (*native)(cpu_t *); /* translated x86-64 code, or NULL */
     void    *body;           /* entry point for chained jumps (after the prologue) */
+    void    *body_reg;       /* ... with its cached 68k registers already in host registers */
+    uint32_t regmap;         /* the 68k register in each cache host register (0xFF: none) */
     void  ***in_slots;       /* exit slots of other blocks that jump here */
     uint32_t n_in, cap_in;
     uint32_t ninsn;
