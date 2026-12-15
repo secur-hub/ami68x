@@ -18,6 +18,12 @@ __attribute__((noreturn)) void os_exit(int code)
 {
     dos_child_exit(code);   /* a program started by SystemTagList(): back to its parent */
     if (!exec_is_main_task()) dos_process_exit(code);   /* Exit() in a process of its own */
+    exec_linger_for("Workbench", code);   /* after LoadWB: on until the Workbench quits */
+    os_shutdown(code);
+}
+
+__attribute__((noreturn)) void os_shutdown(int code)
+{
     dos_flush_all();
     fflush(stdout);
     audio_shutdown();
@@ -86,6 +92,8 @@ static void usage(void)
         "  -m <MB>       fast RAM size (default 64)\n"
         "  -S <KB>       stack size (default 256)\n"
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga or -A C=DF0:C\n"
+        "  -L name       use the library name from disk (LIBS:), not ami68x's own,\n"
+        "                e.g. -L workbench.library\n"
         "  -P dir        add a directory to the command search path (for child programs)\n"
         "  -M NAME=file  mount a device served by an AmigaDOS handler: file is a\n"
         "                DOSDrivers entry, a MountList, the handler itself or a\n"
@@ -141,6 +149,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
+        else if (!strcmp(o, "-L") && i + 1 < argc) os_prefer_disk(argv[++i]);
         else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
         else if (!strcmp(o, "-M") && i + 1 < argc && nmount < 16) mounts[nmount++] = argv[++i];
         else if (!strcmp(o, "-z") && i + 1 < argc) { extern int g_disp_scale; g_disp_scale = atoi(argv[++i]); if (g_disp_scale < 1) g_disp_scale = 1; }

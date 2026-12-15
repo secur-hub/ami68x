@@ -2575,6 +2575,7 @@ static const native_def_t intuition_natives[] = {
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
     { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "InitRequester", i_InitRequester }, { "FreeRemember", i_FreeRemember },
     { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench },
+    { "AlohaWorkbench", i_Nop },   /* Workbench says hello: nothing to send it */
     { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },
     { "GetScreenDrawInfo", i_GetScreenDrawInfo }, { "FreeScreenDrawInfo", i_Nop }, { "ViewPortAddress", i_ViewPortAddress },

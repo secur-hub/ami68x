@@ -220,6 +220,16 @@ static char *amiga_to_host(const char *apath, const char *base)
         if (!sl) break;
         rest = sl + 1;
     }
+    /* Disk.info at the root of SYS: or RAM:, when the directory has none */
+    const char *sl = strrchr(out, '/');
+    if (sl && !strcasecmp(sl + 1, "Disk.info") && access(out, F_OK) != 0) {
+        const char *sys = assign_lookup("SYS"), *ram = assign_lookup("RAM");
+        size_t dl = (size_t)(sl - out);
+        int isram = ram && strlen(ram) == dl && !strncmp(out, ram, dl);
+        int issys = sys && strlen(sys) == dl && !strncmp(out, sys, dl);
+        const char *vi = isram || issys ? icon_volume_path(isram) : NULL;
+        if (vi) return strdup(vi);
+    }
     return strdup(out);
 }
 
@@ -1064,6 +1074,8 @@ int dos_assign_get(int i, const char **name, const char **host)
     *host = assigns[i].host;
     return 1;
 }
+
+NATIVE(dos_Inhibit) { D(0) = DOSTRUE; return 0; }   /* no disk changes to hold off */
 
 NATIVE(dos_DupLock)
 {
@@ -3385,19 +3397,39 @@ static void dl_free(void)
 
 static void hd_dl_append(uint32_t prev);
 
+static uint32_t hd_mount_dn(int i);
+static char *dl_sig;                               /* what the list was built from */
+
 static uint32_t dl_build(void)
 {
+    /* the same assigns and mounts: the same list, so that pointers into it
+     * stay good (Workbench keeps them, LockDosList calls nest) */
+    size_t cap = 256, len = 0;
+    char *sig = malloc(cap);
+    const char *name, *host;
+    sig[0] = 0;
+    for (int i = 0; dos_assign_get(i, &name, &host); i++) {
+        size_t need = len + strlen(name) + strlen(host) + 4;
+        if (need > cap) { cap = need * 2; sig = realloc(sig, cap); }
+        len += (size_t)sprintf(sig + len, "%s=%s;", name, host);
+    }
+    for (int i = 0; i < nmounts; i++) {
+        if (len + 16 > cap) { cap = cap * 2 + 32; sig = realloc(sig, cap); }
+        len += (size_t)sprintf(sig + len, "%x;", hd_mount_dn(i));
+    }
+    if (dl_head && dl_sig && !strcmp(sig, dl_sig)) { free(sig); return dl_head; }
+    free(dl_sig);
+    dl_sig = sig;
     dl_free();
     uint32_t head = mem_alloc(DOL_SIZE + 36, MEMF_PUBLIC | MEMF_CLEAR), prev = head;
     dl_mem[ndl_mem++] = head;
-    const char *name, *host;
     for (int i = 0; dos_assign_get(i, &name, &host) && ndl_mem < 64; i++) {
         if (!strcasecmp(name, "PROGDIR")) continue;
         uint32_t e = mem_alloc(DOL_SIZE + 36, MEMF_PUBLIC | MEMF_CLEAR);
         dl_mem[ndl_mem++] = e;
         int vol = !strcasecmp(name, "SYS") || !strcasecmp(name, "RAM");
         wr32(e + 4, vol ? 2 : 1);                     /* DLT_VOLUME / DLT_DIRECTORY */
-        wr32(e + 8, dummy_port);                      /* dol_Task: the handler */
+        wr32(e + 8, !strcasecmp(name, "RAM") ? g_dos_ram_port : dummy_port);   /* dol_Task: the handler */
         if (!vol) wr32(e + 12, lk_new(host, SHARED_LOCK));
         else {
             struct stat st;
@@ -3499,7 +3531,7 @@ static const native_def_t dos_natives[] = {
     { "Open", dos_Open }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
     { "Input", dos_Input }, { "Output", dos_Output }, { "Seek", dos_Seek },
     { "DeleteFile", dos_DeleteFile }, { "Rename", dos_Rename }, { "Lock", dos_Lock }, { "UnLock", dos_UnLock },
-    { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info },
+    { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info }, { "Inhibit", dos_Inhibit },
     { "CreateDir", dos_CreateDir }, { "CurrentDir", dos_CurrentDir }, { "IoErr", dos_IoErr },
     { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg }, { "UnLoadSeg", dos_UnLoadSeg },
 { "SetComment", dos_SetComment }, { "SetProtection", dos_SetProtection },
@@ -3548,6 +3580,9 @@ void dos_init(void)
     hle_register("ami68x-fs", afs_natives);
     dummy_port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
     g_dos_handler_port = dummy_port;
+    g_dos_ram_port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);   /* RAM:'s, so lock 0 means its root */
+    wr8(g_dos_ram_port + LN_TYPE, NT_MSGPORT);
+    list_init(g_dos_ram_port + MP_MSGLIST);
     dos_packets_init();
     wr8(dummy_port + LN_TYPE, NT_MSGPORT);
     list_init(dummy_port + MP_MSGLIST);
@@ -3671,7 +3706,83 @@ const char *dos_lock_path(uint32_t bptr) { return lk_path(bptr); }
 #define ACTION_WAIT_CHAR 20
 #define ACTION_SET_FILE_SIZE 1022
 
-uint32_t g_dos_handler_port;
+uint32_t g_dos_handler_port, g_dos_ram_port;
+
+#define ACTION_CURRENT_VOLUME 7
+#define ACTION_LOCATE_OBJECT 8
+#define ACTION_FREE_LOCK 15
+#define ACTION_DELETE_OBJECT 16
+#define ACTION_COPY_DIR 19
+#define ACTION_CREATE_DIR 22
+#define ACTION_EXAMINE_OBJECT 23
+#define ACTION_EXAMINE_NEXT 24
+#define ACTION_DISK_INFO 25
+#define ACTION_INFO 26
+#define ACTION_PARENT 29
+#define ACTION_SAME_LOCK 40
+
+/* a BSTR packet argument as a C string in guest memory (free with mem_free) */
+static uint32_t pkt_cstr(uint32_t bstr, uint32_t *size)
+{
+    uint32_t b = BADDR(bstr), n = b ? rd8(b) : 0;
+    *size = n + 1;
+    uint32_t g = mem_alloc(n + 1, MEMF_PUBLIC | MEMF_CLEAR);
+    for (uint32_t i = 0; i < n; i++) wr8(g + i, rd8(b + 1 + i));
+    return g;
+}
+
+/* a dos call on a name relative to a lock, as a handler sees it */
+static int pkt_ram;                                 /* the packet came to RAM:'s port */
+
+static int32_t pkt_named(int (*fn)(cpu_t *), uint32_t lock, uint32_t bname, uint32_t d2, int32_t *res2)
+{
+    uint32_t pr = cur_proc(), old = rd32(pr + PR_CURRENTDIR), sz;
+    uint32_t g = pkt_cstr(bname, &sz);
+    if (!lock && pkt_ram) {                         /* sent to RAM:'s dol_Task: its names */
+        char *n = host_str(g), *c = strchr(n, ':');
+        size_t l = strlen(c ? c + 1 : n) + 5;
+        uint32_t g2 = mem_alloc((uint32_t)l, MEMF_PUBLIC);
+        snprintf((char *)H(g2), l, "RAM:%s", c ? c + 1 : n);
+        free(n); mem_free(g, sz); g = g2; sz = (uint32_t)l;
+    }
+    wr32(pr + PR_CURRENTDIR, lock);
+    int32_t r = dos_call3(fn, g, d2, 0);
+    wr32(pr + PR_CURRENTDIR, old);
+    mem_free(g, sz);
+    *res2 = r ? 0 : (int32_t)rd32(pr + PR_RESULT2);
+    return r;
+}
+
+/* lock and directory packets to the host's port (Workbench sends them to
+ * the dol_Task of SYS:, RAM:...): served by the dos calls themselves */
+static int packet_lock(uint32_t type, uint32_t a1, uint32_t a2, uint32_t a3, int32_t *res1, int32_t *res2)
+{
+    uint32_t pr = cur_proc();
+    *res2 = 0;
+    switch (type) {
+    case ACTION_LOCATE_OBJECT: *res1 = pkt_named(dos_Lock, a1, a2, a3 == (uint32_t)EXCLUSIVE_LOCK ? EXCLUSIVE_LOCK : SHARED_LOCK, res2); break;
+    case ACTION_CREATE_DIR: *res1 = pkt_named(dos_CreateDir, a1, a2, 0, res2); break;
+    case ACTION_DELETE_OBJECT: *res1 = pkt_named(dos_DeleteFile, a1, a2, 0, res2); break;
+    case ACTION_FREE_LOCK: if (a1) dos_call3(dos_UnLock, a1, 0, 0); *res1 = DOSTRUE; break;
+    case ACTION_COPY_DIR: *res1 = dos_call3(dos_DupLock, a1, 0, 0); break;
+    case ACTION_PARENT: *res1 = dos_call3(dos_ParentDir, a1, 0, 0); if (!*res1) *res2 = (int32_t)rd32(pr + PR_RESULT2); break;
+    case ACTION_SAME_LOCK: *res1 = dos_call3(dos_SameLock, a1, a2, 0) == 0 ? DOSTRUE : 0; break;
+    case ACTION_EXAMINE_OBJECT:
+        *res1 = dos_call3(dos_Examine, a1, BADDR(a2), 0);
+        if (*res1) fib_to_b(BADDR(a2)); else *res2 = (int32_t)rd32(pr + PR_RESULT2);
+        break;
+    case ACTION_EXAMINE_NEXT:
+        fib_to_c(BADDR(a2));
+        *res1 = dos_call3(dos_ExNext, a1, BADDR(a2), 0);
+        fib_to_b(BADDR(a2));
+        if (!*res1) *res2 = (int32_t)rd32(pr + PR_RESULT2);
+        break;
+    case ACTION_INFO: *res1 = dos_call3(dos_Info, a1, BADDR(a2), 0); break;
+    case ACTION_DISK_INFO: *res1 = dos_call3(dos_Info, 0, BADDR(a1), 0); break;
+    default: return 0;
+    }
+    return 1;
+}
 
 static void packet_do(uint32_t dp)
 {
@@ -3698,20 +3809,23 @@ static void packet_do(uint32_t dp)
     case ACTION_END: res1 = DOSTRUE; break;          /* Close() does the real work */
     case ACTION_IS_FILESYSTEM: res1 = DOSTRUE; break;
     case ACTION_WAIT_CHAR: res1 = DOSTRUE; break;
-    default: res1 = 0; res2 = ERROR_ACTION_NOT_KNOWN;
+    default:
+        if (!packet_lock(type, a1, a2, a3, &res1, &res2)) { res1 = 0; res2 = ERROR_ACTION_NOT_KNOWN; }
     }
     wr32(dp + 12, (uint32_t)res1);
     wr32(dp + 16, (uint32_t)res2);
 }
 
 /* called by exec's PutMsg for the handler port */
-void dos_packet(uint32_t msg)
+void dos_packet(uint32_t port, uint32_t msg)
 {
     uint32_t dp = rd32(msg + LN_NAME);
     if (!dp || !mem_valid(dp, 48)) return;
+    pkt_ram = port == g_dos_ram_port;
     packet_do(dp);
+    pkt_ram = 0;
     uint32_t reply = rd32(dp + 4);
-    wr32(dp + 4, g_dos_handler_port);
+    wr32(dp + 4, port);
     if (reply && reply != g_dos_handler_port) exec_put_msg(reply, rd32(dp) ? rd32(dp) : msg);
 }
 
@@ -3723,7 +3837,11 @@ NATIVE(dos_DoPkt)
     wr32(dp, sp);
     wr32(dp + 8, D(2));
     for (int i = 0; i < 5; i++) wr32(dp + 20 + 4 * (uint32_t)i, c->d[3 + i]);
-    if (port == g_dos_handler_port || !port) packet_do(dp);
+    if (port == g_dos_handler_port || port == g_dos_ram_port || !port) {
+        pkt_ram = port && port == g_dos_ram_port;
+        packet_do(dp);
+        pkt_ram = 0;
+    }
     else {                                          /* a handler of its own: wait for its reply */
         int32_t r2;
         mem_free(sp, 68);
