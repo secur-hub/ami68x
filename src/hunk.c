@@ -162,6 +162,8 @@ uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err)
     }
 done:
     if (r.bad) { *err = ERROR_BAD_HUNK; goto fail; }
+    /* memory may have held another program: drop stale translations */
+    for (uint32_t i = 0; i < nh; i++) blocks_flush_range(seg[i] - 8, size[i] + 8);
     {
         uint32_t sl = MKBADDR(seg[0] - 4);
         free(seg); free(size);
@@ -195,6 +197,7 @@ void unload_seg(uint32_t seglist)
     while (seglist) {
         uint32_t a = BADDR(seglist);   /* points at the "next" field */
         uint32_t next = rd32(a);
+        blocks_flush_range(a - 4, rd32(a - 4));    /* its translated code is gone too */
         mem_free(a - 4, rd32(a - 4));
         seglist = next;
     }

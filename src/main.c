@@ -16,6 +16,7 @@ static int show_stats;
 
 __attribute__((noreturn)) void os_exit(int code)
 {
+    dos_child_exit(code);   /* a program started by SystemTagList(): back to its parent */
     dos_flush_all();
     fflush(stdout);
     if (show_stats) {
@@ -78,7 +79,8 @@ static void usage(void)
         "  -i            interpret pre-decoded blocks only (no x86-64 JIT)\n"
         "  -m <MB>       fast RAM size (default 64)\n"
         "  -S <KB>       stack size (default 256)\n"
-        "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n");
+        "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n"
+        "  -P dir        add a directory to the command search path (for child programs)\n");
     exit(10);
 }
 
@@ -128,6 +130,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
+        else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
         else usage();
     }
     if (i >= argc) usage();
@@ -177,6 +180,7 @@ int main(int argc, char **argv)
         dos_add_assign(extra_assigns[k], eq + 1);
     }
 
+    dos_add_cmd_path(progdir);   /* commands next to the main program, like vbcc:bin */
     exec_init();
     dos_init();
     misc_init();
@@ -212,6 +216,7 @@ int main(int argc, char **argv)
     c->a[7] = top - 8;
     wr32(top - 8, stubs + 2);      /* return address: program exit */
     wr32(top - 4, stacksize);      /* 4(sp) = stack size */
+    wr32(g_this_task + PR_RETURNADDR, top - 8);
     uint32_t argp = rd32(g_this_task + PR_ARGUMENTS);
     c->d[0] = (uint32_t)strlen(args);
     c->a[0] = argp;

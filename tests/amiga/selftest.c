@@ -276,6 +276,26 @@ static void test_misc(void)
     CHECK(ds.ds_Days > 16000, "DateStamp after 2021");
 }
 
+/* ------------------------------------------------------------------ */
+static void test_system(void)
+{
+    PutStr("dos: child programs (SystemTagList)\n");
+    long rc = SystemTagList("PROGDIR:hello uno due >T:ami68x-child.txt", 0);
+    CHECK(rc == 0, "child runs, rc 0");
+    char buf[200];
+    BPTR f = Open("T:ami68x-child.txt", MODE_OLDFILE);
+    long n = f ? Read(f, buf, sizeof buf - 1) : 0;
+    if (f) Close(f);
+    buf[n > 0 ? n : 0] = 0;
+    int found = 0;
+    for (char *q = buf; *q; q++) if (streq_prefix(q, "Arguments: uno due")) found = 1;
+    CHECK(found, "child output redirected to a file");
+    CHECK(SystemTagList("PROGDIR:exitcode", 0) == 7, "Exit(7) in a child returns 7");
+    CHECK(SystemTagList("delete quiet T:ami68x-child.txt", 0) == 0, "built-in Delete");
+    CHECK(Lock("T:ami68x-child.txt", SHARED_LOCK) == 0, "file deleted");
+    CHECK(SystemTagList("no-such-command", 0) == 20, "unknown command -> 20");
+}
+
 int __main(void)
 {
     DOSBase = OpenLibrary("dos.library", 37);
@@ -288,6 +308,7 @@ int __main(void)
     test_smc();
     test_math();
     test_misc();
+    test_system();
     Printf("%ld/%ld checks passed\n", (long)(checks - failures), (long)checks);
     CloseLibrary(DOSBase);
     return failures ? 10 : 0;

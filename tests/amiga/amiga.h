@@ -111,6 +111,7 @@ extern long __arglen;
 #define GetVar(n, b, s, f)       LP4(906, DOSBase, n, d1, b, d2, s, d3, f, d4)
 #define SetVar(n, b, s, f)       LP4(900, DOSBase, n, d1, b, d2, s, d3, f, d4)
 #define PutStr(s)                LP1(948, DOSBase, s, d1)
+#define SystemTagList(c, t)      LP2(606, DOSBase, c, d1, t, d2)
 #define VPrintf(f, a)            LP2(954, DOSBase, f, d1, a, d2)
 #define StrToLong(s, v)          LP2(816, DOSBase, s, d1, v, d2)
 #define FilePart(p)              ((char *)LP1(870, DOSBase, p, d1))
@@ -139,7 +140,11 @@ struct FileInfoBlock {
  * argument array VPrintf wants (the classic Amiga idiom). */
 __attribute__((noinline, unused)) static long Printf(const char *fmt, ...)
 {
-    return VPrintf(fmt, (long *)(&fmt + 1));
+    __builtin_va_list ap;              /* on the 68k: pointer to the stacked arguments */
+    __builtin_va_start(ap, fmt);
+    long r = VPrintf(fmt, (long *)ap);
+    __builtin_va_end(ap);
+    return r;
 }
 
 static inline int strlen_(const char *s) { int n = 0; while (s[n]) n++; return n; }

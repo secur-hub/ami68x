@@ -3,6 +3,7 @@
 set -e
 B="$(dirname "$0")/amiga/build.sh"
 "$B" hello -m68000
+"$B" exitcode -m68000
 "$B" selftest -m68000
 "$B" selftest020 -m68020
 "$B" fputest -m68020 -m68881 -ffast-math

@@ -77,6 +77,12 @@ funzioni vengono dai file `.fd` ufficiali (`tools/gen_lvo.py`).
 * `dos`: Open/Read/Write/Seek con buffering, lock, Examine/ExNext/ExAll,
   `ReadArgs` completo, `VPrintf`/`VFPrintf`, pattern `#?` (MatchFirst…), variabili,
   LoadSeg/RunCommand, date;
+* **processi figli**: `SystemTagList()` ed `Execute()` passano da una mini-shell
+  con redirezioni `>`, `>>`, `<`, il comando `Delete` integrato e un path dei
+  comandi (directory corrente, directory del programma principale, `-P dir`,
+  `C:`). Il figlio gira in modo sincrono nello stesso emulatore, con il proprio
+  stack, i propri argomenti e la propria `PROGDIR:`; un suo `Exit()` termina solo
+  lui; al termine il suo codice tradotto viene scartato;
 * `utility`; le librerie matematiche IEEE doppia e singola e FFP, tutte su `libm`
   dell'host; `timer.device`; FPU 68881/68882.
 
@@ -100,6 +106,23 @@ make
   -m <MB>      fast RAM (default 64)
   -S <KB>      stack (default 256)
   -A NOME=dir  aggiungi un assign
+  -P dir       aggiungi una directory al path dei comandi (processi figli)
+```
+
+Esempio: il compilatore vbcc di Aminet che compila un programma Amiga,
+lanciando da sé compilatore, assembler e linker:
+
+```
+$ ami68x -A vbcc=vbcc_bin_amigaos68k vbcc_bin_amigaos68k/bin/vc -v -cpu=68020 -nostdlib start.s primi.c -o primi
+vasmm68k_mot -quiet -Fhunk -nowarn=62 "start.s" -o "T:t_1_0.o"
+vbccm68k -quiet "primi.c" -o= "T:t_1_1.asm" -cpu=68020 ...
+vasmm68k_mot -quiet -Fhunk -nowarn=62 "T:t_1_1.asm" -o "T:t_1_1.o"
+vlink -bamigahunk ... -o primi
+Size of executable: 744 bytes
+delete quiet "T:t_1_0.o"
+...
+$ ami68x primi
+Numeri primi sotto 20000: 2262 (somma 21171191)
 ```
 
 Esempio con il tracing:
@@ -118,10 +141,10 @@ $ ./ami68x -t tests/bin/hello
 |---|---|---|
 | `tests/difftest.py` | singole istruzioni casuali, core 68k contro **Musashi** (pacchetto `machine68k`) | 15.000+ istruzioni identiche, ~3.700 eccezioni coincidenti; le uniche differenze sono bug noti di Musashi (bitfield larghi 32 bit su 5 byte, PACK/UNPK in memoria) |
 | `tests/jittest` | blocchi casuali, **JIT contro interprete** | 264.378 blocchi (848.040 istruzioni), 0 differenze |
-| `tests/amiga/selftest.c` | 61 controlli: aritmetica a 32 e 64 bit, bitfield, RawDoFmt, memoria e pool, file e lock, ExNext, MatchFirst, ReadArgs, codice automodificante, librerie matematiche, segnali, variabili | 61/61, compilato per 68000 e per 68020 |
+| `tests/amiga/selftest.c` | 67 controlli: aritmetica a 32 e 64 bit, bitfield, RawDoFmt, memoria e pool, file e lock, ExNext, MatchFirst, ReadArgs, codice automodificante, librerie matematiche, segnali, variabili, processi figli (redirezione, `Exit()`, `Delete`, comando inesistente) | 67/67, compilato per 68000 e per 68020 |
 | `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 8/8 |
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
-| **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | il compilatore C Amiga compila, assembla e linka un programma C; l'eseguibile prodotto gira sotto ami68x | output identico a quello calcolato in Python; ogni fase richiede circa 15 ms |
+| **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | il frontend `vc` lancia da sé, come processi figli, compilatore, assembler e linker e cancella i temporanei; l'eseguibile prodotto gira sotto ami68x | output identico a quello calcolato in Python; l'intera compilazione richiede circa 35 ms |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | binario Amiga originale: crea, elenca, verifica ed estrae archivi | archivi letti correttamente dal `lha` di Linux, file identici byte per byte; 290 KB compressi in 63 ms |
 
 ```sh
@@ -154,17 +177,21 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 * **Solo programmi da CLI.** `intuition.library` e `graphics.library` sono stub:
   ogni chiamata restituisce 0, quindi per esempio `OpenWindow` fallisce in modo
   pulito.
-* **Un solo task:** niente `CreateNewProc`/`AddTask`. `Wait()` su segnali che
-  nessuno può inviare viene segnalato come errore.
-* `Execute()`/`SystemTagList()` non lanciano comandi; `RunCommand()` invece funziona.
+* **Un solo task alla volta:** i comandi lanciati con `SystemTagList()` girano in
+  modo sincrono (anche con `SYS_Asynch`); niente `CreateNewProc`/`AddTask` per
+  task paralleli. `Wait()` su segnali che nessuno può inviare viene segnalato
+  come errore.
+* La mini-shell non ha script, variabili, alias né altri comandi integrati oltre
+  a `Delete`.
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
   richiede un emulatore completo: ami68x lo riconosce e lo dice.
 
 ## Prossimi passi
 
-1. Lanciare processi figli (`SystemTagList`, `Execute`, `CreateNewProc`), così
-   anche il frontend `vc` di vbcc funziona da solo; implementare `DoPkt`.
+1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`; la libreria C e
+   gli header di vbcc (`vbcc_target_m68k-amigaos`) per compilare programmi
+   standard con `printf` & co.
 2. Intuition e graphics su SDL: finestre Amiga come finestre native, come
    faceva Rosetta con Carbon.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e

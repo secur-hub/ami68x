@@ -33,4 +33,9 @@ static int streq(const char *a, const char *b)
     while (*a && *a == *b) a++, b++;
     return *a == *b;
 }
+static int streq_prefix(const char *s, const char *pre)
+{
+    while (*pre && *s == *pre) s++, pre++;
+    return !*pre;
+}
 #endif
