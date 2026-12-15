@@ -1,0 +1,186 @@
+# ami68x — un "Rosetta" per i programmi Amiga
+
+ami68x esegue programmi AmigaOS 68k (eseguibili *hunk*) direttamente su Linux x86-64.
+Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
+
+* il **codice 68k del programma** viene tradotto in codice x86-64 nativo (JIT);
+* le **chiamate al sistema operativo** (exec, dos, utility, math…) non vengono
+  emulate: arrivano a implementazioni in C che usano direttamente i file, la
+  memoria e il terminale dell'host.
+
+```
+  programma Amiga (68000/68020/68881)
+          │  jsr -48(a6)   ← Write() di dos.library
+          ▼
+  ┌──────────────────────┐     ┌────────────────────────────────┐
+  │ traduttore 68k→x86-64│     │ AmigaOS nativo (C)             │
+  │  decodifica 1 volta  │────▶│  exec: memoria, liste, segnali │
+  │  blocchi + cache     │ trap│  dos: file, lock, ReadArgs…    │
+  │  JIT, chaining, IBTC │line-A│  utility, math (libm host)    │
+  └──────────────────────┘     └────────────────────────────────┘
+          │                                │
+          ▼                                ▼
+      CPU x86-64                    filesystem / terminale Linux
+```
+
+## Perché non come WinUAE
+
+| | WinUAE | ami68x |
+|---|---|---|
+| Cosa emula | tutto l'Amiga: CPU, chip custom, Kickstart | solo la CPU |
+| Sistema operativo | Kickstart/Workbench originali, emulati | reimplementato nativamente |
+| File | disco virtuale / directory montata | file dell'host, percorsi Amiga mappati |
+| Finestra | schermo Amiga emulato | il terminale (CLI) |
+| Giochi/demo che usano l'hardware | ✅ | ❌ (segnalati con un messaggio chiaro) |
+| Programmi "system-friendly" | ✅ | ✅ più veloci e integrati nell'host |
+
+## Come funziona
+
+**Memoria.** I 4 GB dello spazio di indirizzamento 68k sono riservati come un'unica
+mappatura host: un indirizzo Amiga `a` sta in `g_mem + a`, quindi non serve nessun
+controllo dei limiti. Sono mappate la "chip RAM" (2 MB a `$0`) e la "fast RAM"
+(a `$40000000`). Le aree dei chip custom (`$DFFxxx`), dei CIA e della ROM restano
+non mappate: un programma che scrive direttamente sull'hardware viene fermato con
+un messaggio che lo spiega, invece di comportarsi in modo strano. Il 68k è
+big-endian: ogni accesso passa da un `bswap`.
+
+**Traduzione.** Ogni istruzione viene decodificata una sola volta in un `insn_t`,
+con le parole di estensione già lette e gli indirizzi PC-relativi già risolti.
+Le istruzioni vengono poi raggruppate in blocchi base messi in cache
+(`translate.c`). Il backend x86-64 (`jit_x64.c`):
+
+* emette inline le istruzioni comuni (MOVE, ALU, LEA, Bcc/DBcc, BSR/JSR/RTS,
+  shift, MUL…), il 98% del codice nei benchmark; il resto chiama gli handler C
+  dell'interprete, così la semantica è sempre la stessa;
+* fa un'**analisi di liveness dei condition code**: i flag che nessuno legge
+  non vengono calcolati;
+* esegue `cmp` + `bcc` con un solo `jcc` x86 quando i flag host sono ancora validi;
+* **concatena i blocchi**: le uscite verso indirizzi noti diventano salti
+  diretti, patchati la prima volta;
+* per `RTS`/`JMP (An)` usa una **cache delle destinazioni indirette**.
+
+**Codice automodificante** (comune su Amiga). Ogni chunk di 256 byte che contiene
+codice tradotto è marcato in una bitmap. Ogni store la controlla e, se il chunk è
+marcato, butta via esattamente i blocchi sovrascritti e scollega i salti
+concatenati verso di loro. Non serve nemmeno `CacheClearU()`.
+
+**Chiamate di sistema.** Ogni libreria ha una vera tabella di salto
+(`JMP abs.l` a −6, −12, …), quindi anche `SetFunction()` funziona. Lo stub di
+destinazione contiene un opcode line-A (`$Axxx`, libero su Amiga) che passa il
+controllo alla funzione C corrispondente. I nomi, gli offset e i registri delle
+funzioni vengono dai file `.fd` ufficiali (`tools/gen_lvo.py`).
+
+**Implementato nativamente:**
+
+* `exec`: memoria (AllocMem/Vec, pool), liste, segnali, porte e messaggi,
+  semafori, `RawDoFmt`, `SetFunction`, `Supervisor`, I/O verso i device;
+* `dos`: Open/Read/Write/Seek con buffering, lock, Examine/ExNext/ExAll,
+  `ReadArgs` completo, `VPrintf`/`VFPrintf`, pattern `#?` (MatchFirst…), variabili,
+  LoadSeg/RunCommand, date;
+* `utility`; le librerie matematiche IEEE doppia e singola e FFP, tutte su `libm`
+  dell'host; `timer.device`; FPU 68881/68882.
+
+**Percorsi.** I nomi Amiga vengono mappati su directory host tramite assign,
+senza distinguere maiuscole e minuscole come nei filesystem Amiga:
+`SYS:` è la directory corrente, poi `RAM:`, `T:`, `ENV:`, `PROGDIR:`,
+`HOST:` (la radice `/`) e quelli aggiunti con `-A NOME=dir`.
+In output, i caratteri ISO-8859-1 e le sequenze CSI (`$9B`) della console Amiga
+vengono convertiti in UTF-8 e ANSI per il terminale.
+
+## Uso
+
+```sh
+make
+./ami68x programma_amiga [argomenti...]
+
+  -t           traccia ogni chiamata di libreria (stile strace)
+  -v           statistiche di traduzione/JIT all'uscita
+  -i           solo interprete (senza JIT)
+  -s           fermati alla prima funzione di libreria non implementata
+  -m <MB>      fast RAM (default 64)
+  -S <KB>      stack (default 256)
+  -A NOME=dir  aggiungi un assign
+```
+
+Esempio con il tracing:
+
+```
+$ ./ami68x -t tests/bin/hello
+[exec.library] OpenLibrary(libName="dos.library", version=$25)
+[exec.library]   = $40000f30
+[dos.library] PutStr(str="Hello from the 68k! Running on Intel without emulating an Am")
+...
+```
+
+## Test
+
+| Test | Cosa verifica | Risultato |
+|---|---|---|
+| `tests/difftest.py` | singole istruzioni casuali, core 68k contro **Musashi** (pacchetto `machine68k`) | 15.000+ istruzioni identiche, ~3.700 eccezioni coincidenti; le uniche differenze sono bug noti di Musashi (bitfield larghi 32 bit su 5 byte, PACK/UNPK in memoria) |
+| `tests/jittest` | blocchi casuali, **JIT contro interprete** | 264.378 blocchi (848.040 istruzioni), 0 differenze |
+| `tests/amiga/selftest.c` | 61 controlli: aritmetica a 32 e 64 bit, bitfield, RawDoFmt, memoria e pool, file e lock, ExNext, MatchFirst, ReadArgs, codice automodificante, librerie matematiche, segnali, variabili | 61/61, compilato per 68000 e per 68020 |
+| `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 8/8 |
+| `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
+
+```sh
+make test-programs   # compila i programmi Amiga di prova (gcc-m68k-linux-gnu, pyelftools)
+make check           # li esegue con il JIT e con l'interprete
+make difftest        # CPU contro Musashi e JIT contro interprete
+```
+
+I programmi di prova sono compilati con `m68k-linux-gnu-gcc` e convertiti nel
+formato hunk da `tools/elf2hunk.py`, senza bisogno di toolchain Amiga.
+
+## Prestazioni
+
+Il benchmark `tests/amiga/bench.c` (tempo totale, il migliore di 3, startup incluso
+di circa 2,5 ms):
+
+| | codice 68000 | codice 68020 |
+|---|---:|---:|
+| vamos (CPU Musashi in C + OS in Python) | 2457 ms | 1302 ms |
+| ami68x, solo interprete (`-i`) | 1128 ms | 633 ms |
+| **ami68x, JIT** | **208 ms** | **113 ms** |
+| stesso C compilato nativo x86-64 `gcc -O2` | — | 25 ms |
+
+Il JIT è circa 12 volte più veloce di Musashi e circa 4,5 volte più lento del
+codice nativo ottimizzato. Il prossimo passo per avvicinarsi al nativo è tenere
+i registri 68k nei registri x86 invece che in memoria (vedi sotto).
+
+## Limiti attuali
+
+* **Solo programmi da CLI.** `intuition.library` e `graphics.library` sono stub:
+  ogni chiamata restituisce 0, quindi per esempio `OpenWindow` fallisce in modo
+  pulito.
+* **Un solo task:** niente `CreateNewProc`/`AddTask`. `Wait()` su segnali che
+  nessuno può inviare viene segnalato come errore.
+* `Execute()`/`SystemTagList()` non lanciano comandi; `RunCommand()` invece funziona.
+* FPU in doppia precisione IEEE invece che a 80 bit.
+* Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
+  richiede un emulatore completo: ami68x lo riconosce e lo dice.
+
+## Prossimi passi
+
+1. Verificare con software reale di Aminet (LhA, vbcc/vasm/vlink sono già
+   scaricati in `tests/aminet/`).
+2. Intuition e graphics su SDL: finestre Amiga come finestre native, come
+   faceva Rosetta con Carbon.
+3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
+   propagazione dei flag tra blocchi.
+4. Multitasking (task exec su thread o coroutine) per i programmi che lanciano
+   processi.
+5. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+
+## Struttura
+
+```
+src/cpu.c, fpu.inc   decoder e handler 68000/68020/68881
+src/translate.c      cache dei blocchi, codice automodificante, dispatcher
+src/jit_x64.c        backend x86-64
+src/mem.[ch]         spazio di indirizzamento guest
+src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
+src/hunk.c           loader degli eseguibili (LoadSeg)
+src/lvo_tables.c     tabelle di salto generate dai file .fd
+tools/               gen_lvo.py, elf2hunk.py
+tests/               difftest.py, jittest.c, cputest.c, programmi Amiga di prova
+```
