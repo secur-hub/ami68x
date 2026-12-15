@@ -202,6 +202,7 @@ void gfx_lib_init(uint32_t base);
 uint32_t gfx_ensure_font(void);
 void intui_init(void);
 void intui_lib_init(uint32_t base);
+void intui_class_library_init(uint32_t base);
 void intui_shutdown(void);
 uint32_t os_open_library(const char *name, uint32_t version);
 

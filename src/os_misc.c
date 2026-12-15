@@ -879,6 +879,8 @@ static const libspec_t known[] = {
     { "datatypes.library", 64, 44, NULL },
     { "keymap.library", 64, 40, NULL },
     { "commodities.library", 64, 40, NULL },
+    { "colorwheel.gadget", 40, 40, intui_class_library_init },
+    { "gradientslider.gadget", 40, 40, intui_class_library_init },
     { 0, 0, 0, NULL }
 };
 

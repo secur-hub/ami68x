@@ -2566,6 +2566,7 @@ void intui_shutdown(void)
 #include "asl.inc"
 #include "console.inc"
 #include "datatypes.inc"
+#include "colorwheel.inc"
 
 /* ------------------------------------------------------------------ */
 
@@ -2607,6 +2608,7 @@ void intui_init(void)
     hle_register("asl.library", asl_natives);
     hle_register("intuition.library", boopsi_natives);
     hle_register("datatypes.library", dt_natives);
+    cw_lib_register();
     static const native_def_t ly_natives[] = { { "WhichLayer", ly_WhichLayer }, { 0, 0 } };
     hle_register("layers.library", ly_natives);
     g_compose_hook = compose_all;

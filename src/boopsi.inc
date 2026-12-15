@@ -158,7 +158,7 @@
 /* the system classes */
 enum { BC_ROOT = 1, BC_IMAGE, BC_FRAMEI, BC_SYSI, BC_FILLRECT, BC_ITEXTI, BC_GADGET, BC_BUTTONG,
        BC_FRBUTTON, BC_PROPG, BC_STRG, BC_IC, BC_MODEL, BC_GROUPG,
-       BC_DT, BC_PICDT, BC_SNDDT, BC_ILBMDT, BC_PNGDT, BC_GIFDT, BC_BMPDT, BC_8SVXDT, BC_WAVEDT, BC_MAX };
+       BC_DT, BC_PICDT, BC_SNDDT, BC_ILBMDT, BC_PNGDT, BC_GIFDT, BC_BMPDT, BC_8SVXDT, BC_WAVEDT, BC_CWHEEL, BC_GRADS, BC_MAX };
 
 /* instance layout: offsets from the object pointer */
 #define IMG_PRIV 20                     /* after struct Image */
@@ -868,6 +868,7 @@ static void group_bounds(uint32_t o)
 }
 
 static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg);
+static uint32_t cw_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg);
 
 static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
 {
@@ -1480,6 +1481,8 @@ static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
     case BC_DT: case BC_PICDT: case BC_SNDDT: case BC_ILBMDT: case BC_PNGDT: case BC_GIFDT: case BC_BMPDT:
     case BC_8SVXDT: case BC_WAVEDT:
         return dt_dispatch(id, cl, o, msg);
+    case BC_CWHEEL: case BC_GRADS:
+        return cw_dispatch(id, cl, o, msg);
     default:
         return 0;
     }
@@ -1505,6 +1508,7 @@ static void bo_init(void)
         { BC_PNGDT, BC_PICDT, "png.datatype", 0 }, { BC_GIFDT, BC_PICDT, "gif.datatype", 0 },
         { BC_BMPDT, BC_PICDT, "bmp.datatype", 0 }, { BC_8SVXDT, BC_SNDDT, "8svx.datatype", 0 },
         { BC_WAVEDT, BC_SNDDT, "wave.datatype", 0 },
+        { BC_CWHEEL, BC_GADGET, "colorwheel.gadget", 24 }, { BC_GRADS, BC_GADGET, "gradientslider.gadget", 24 },
     };
     for (unsigned i = 0; i < sizeof defs / sizeof *defs; i++) {
         uint32_t cl = make_class(guest_strdup(defs[i].name), 0, defs[i].super ? bo_class[defs[i].super] : 0, (uint32_t)defs[i].isize);
