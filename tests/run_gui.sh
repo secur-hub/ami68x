@@ -12,12 +12,15 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
+# an AmigaDOS handler, built without vbcc's startup code: AmigaDOS starts it
+"$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
+    "$V/bin/vc" -c99 -Ivincludeos3: -INDK: -nostdlib start.s memoria.c -o memoria >/dev/null 2>&1 || { echo "FAIL: vc memoria"; exit 1; }
 status=0
 mkdir -p libs devs
 "$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o libs/prova.library provalib.s >/dev/null || { echo "FAIL: vasm provalib"; exit 1; }
@@ -201,6 +204,40 @@ for e in "ordine di fine: alta poi bassa" "giri di bassa quando alta ha finito: 
          "task a priorita' 10 svegliato subito: si" "SetTaskPri restituisce la vecchia: 0" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    priorita: $e"; else echo "FAIL  priorita: expected \"$e\""; echo "$out"; status=1; fi
 done
+# AmigaDOS handlers loaded from disk: MEMO: mounted with -M (the handler
+# itself), MEM2: by the Mount command from a DOSDrivers entry
+mkdir -p devs/DOSDrivers && cp memoria devs/DOSDrivers/
+printf '/* un secondo disco in memoria */\nHandler   = memoria\nStack     = 8000\nPriority  = 5\nGlobVec   = -1\nStartup   = "Secondo"\n' > devs/DOSDrivers/MEM2
+out=$(timeout 30 "$A" -A DEVS="$W/devs" -M MEMO=memoria gestore 2>/dev/null)
+for e in "aperto MEMO:saluti.txt: si, interattivo: no" "FGets: ciao dal disco in memoria" "posizione dopo FGets: 26" \
+         "Read dalla fine: 11 \"terza riga\"" "ExamineFH: saluti.txt 50 byte" "NameFromFH: MemDisk:saluti.txt" \
+         "DeviceProc e' il porto del file: si" "DoPkt ACTION_IS_FILESYSTEM: -1" "NameFromLock: MemDisk:cartella" \
+         "  e' MemDisk:saluti.txt" "ParentDir: MemDisk:, SameLock con la radice: 1" "Rename: si" \
+         "DeleteFile protetto: no, IoErr 222" "Examine: nota.txt commento \"un commento\" 8 byte" "OpenFromLock: \"relativa\"" \
+         "MEMO: e' \"MemDisk\" (tipo 1): nota.txt(8) cartella/(0) saluti.txt(50) -> 3 voci, fine: si" \
+         "DeleteFile cartella: si" "non trovato: no, IoErr 205" "MemDisk: e' \"MemDisk\" (tipo 1): nota.txt(8) saluti.txt(50) -> 2 voci" \
+         "volume MemDisk nella DosList: si" "device MEMO nella DosList: si, dn_Task: si" "Info: 2048 blocchi da 512, usati 5" \
+         "ExAll: nota.txt 8 \"un commento\"" "ExAll: 2 voci" "Mount MEM2: 0" "Secondo: e' \"Secondo\" (tipo 1): x(7) -> 1 voci" \
+         "Mount ripetuto: 20" "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    gestore: $e"; else echo "FAIL  gestore: expected \"$e\""; echo "$out"; status=1; fi
+done
+# real handlers from Aminet (util/misc/NOP-Handler, util/cli/random-handler)
+NOPH="$OLDPWD/tests/aminet/nophandler/NOP-Handler"
+RNDH="$OLDPWD/tests/aminet/randomhandler/Random-Handler"
+if [ -d "$NOPH" ] && [ -d "$RNDH" ]; then
+    mkdir -p L && cp "$NOPH/L/NOP-Handler" L/ && cp "$RNDH/Handler/random-handler" L/Random-Handler
+    hcheck() {   # mount, file, bytes, expected line
+        out=$(timeout 30 "$A" -A L="$W/L" -M "$1" leggi "$2" "$3" 2>/dev/null)
+        if echo "$out" | grep -qF "$4"; then echo "ok    handler $2: $4"; else echo "FAIL  handler $2: expected \"$4\""; echo "$out"; status=1; fi
+    }
+    hcheck NOP="$NOPH/Devs/DOSDrivers/NOP" NOP:1K 100000 "letti 1024 byte, ultimo Read 0"
+    hcheck NOP="$NOPH/Devs/DOSDrivers/NOP" NOP: 300000 "letti 300000 byte"
+    hcheck NOP="$NOPH/Devs/DOSDrivers/NOP" NOP:1K 100000 "Write: 3"
+    hcheck RANDOM="$RNDH/Handler/RANDOM" RANDOM:r9s1234 100000 "primi byte: 13 ec 9b 7b 95 55 e8 c0"
+    hcheck RANDOM="$RNDH/Handler/RANDOM" RANDOM:r5 100000 "letti 100000 byte"
+else
+    echo "skip: handler da Aminet (needs tests/aminet/nophandler and tests/aminet/randomhandler)"
+fi
 # colorwheel.gadget and gradientslider.gadget: libraries, conversions,
 # attributes, the slider as the wheel's brightness, clicks and a drag
 EV9="500:click:203:69;700:click:110:25;900:click:110:70;1100:down:240:24;1200:move:240:50;1300:move:240:69;1400:up:240:69;1800:close"

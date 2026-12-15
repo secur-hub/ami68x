@@ -730,7 +730,7 @@ static uint32_t console_base;
 /* ------------------------------------------------------------------ */
 /* timer.device                                                        */
 
-static uint32_t timer_base;
+static uint32_t timer_base, input_base;
 
 static void get_systime(uint32_t tv)
 {
@@ -781,6 +781,9 @@ NATIVE(tm_ReadEClock)
     return 0;
 }
 
+NATIVE(in_PeekQualifier) { D(0) = 0; return 0; }
+static const native_def_t input_natives[] = { { "PeekQualifier", in_PeekQualifier }, { 0, 0 } };
+
 static const native_def_t timer_natives[] = {
     { "AddTime", tm_AddTime }, { "SubTime", tm_SubTime }, { "CmpTime", tm_CmpTime },
     { "ReadEClock", tm_ReadEClock }, { "GetSysTime", tm_GetSysTime },
@@ -801,6 +804,15 @@ uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
         if (!console_base) console_base = make_library("console.device", 34, 40, 0);
         wr32(io + IO_DEVICE, console_base);
         wr32(io + IO_UNIT, 0);
+        wr8(io + IO_ERROR, 0);
+        return 0;
+    }
+    if (!strcasecmp(name, "input.device")) {
+        /* accepted: input handlers are taken but never called, events go
+         * to windows directly (intuition.c) */
+        if (!input_base) input_base = make_library("input.device", 34, 40, 0);
+        wr32(io + IO_DEVICE, input_base);
+        wr32(io + IO_UNIT, unit);
         wr8(io + IO_ERROR, 0);
         return 0;
     }
@@ -844,6 +856,12 @@ void dev_beginio(cpu_t *c, uint32_t io)
         case 10: get_systime(tv); return;   /* TR_GETSYSTIME */
         case 11: return;                     /* TR_SETSYSTIME */
         }
+    }
+    if (dev && dev == input_base) {
+        /* IND_ADDHANDLER, IND_REMHANDLER, IND_WRITEEVENT, IND_SETTHRESH,
+         * IND_SETPERIOD, IND_SETMPORT, IND_SETMTYPE, IND_SETMTRIG */
+        if (cmd >= 9 && cmd <= 16) return;
+        if (cmd == 4 || cmd == 5 || cmd == 8 || cmd == 1) return;   /* CMD_UPDATE/CLEAR/FLUSH/RESET */
     }
     wr8(io + IO_ERROR, 0xFD);   /* IOERR_NOCMD */
 }
@@ -919,6 +937,7 @@ void misc_init(void)
     hle_register("mathtrans.library", ffptrans_natives);
     hle_register("locale.library", locale_natives);
     hle_register("timer.device", timer_natives);
+    hle_register("input.device", input_natives);
     hle_register("console.device", console_natives);
     hle_register("keymap.library", keymap_natives);
     hle_register("workbench.library", wb_natives);

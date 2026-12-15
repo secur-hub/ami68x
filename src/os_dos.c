@@ -263,6 +263,10 @@ typedef struct {
     char *path;
     int last_ch;               /* for UnGetC(-1) */
     void *con;                 /* a console window (CON:/RAW:) */
+    int idx;                   /* in files[] */
+    uint32_t port, arg1;       /* served by a handler: its port and fh_Arg1 */
+    uint32_t gbuf;             /* guest buffer for its packets */
+    char *aname;               /* the name it was opened with */
 } hfile_t;
 
 static hfile_t *files[MAXF];
@@ -275,9 +279,16 @@ static hfile_t *hf_get(uint32_t bptr)
     uint32_t a = BADDR(bptr);
     if (!a || !mem_valid(a, 44)) return NULL;
     uint32_t idx = rd32(a + 36) - 1;
-    if (idx >= MAXF || !files[idx] || files[idx]->fh != a) return NULL;
-    return files[idx];
+    if (idx < MAXF && files[idx] && files[idx]->fh == a) return files[idx];
+    /* a handler's file: fh_Arg1 is the handler's own */
+    for (int i = 0; i < MAXF; i++) if (files[i] && files[i]->port && files[i]->fh == a) return files[i];
+    return NULL;
 }
+
+/* handlers loaded from disk (dos_handler.inc) */
+static int32_t hd_read_raw(hfile_t *h, uint8_t *dst, uint32_t n);
+static void hd_write_host(hfile_t *h, const uint8_t *p, size_t n);
+static void hd_close(hfile_t *h);
 
 static uint32_t hf_new(int rfd, int wfd, int own, const char *path)
 {
@@ -290,6 +301,7 @@ static uint32_t hf_new(int rfd, int wfd, int own, const char *path)
     h->wfd = wfd;
     h->own = own;
     h->last_ch = -1;
+    h->idx = i;
     h->path = path ? strdup(path) : NULL;
     h->interactive = (rfd >= 0 && isatty(rfd)) || (wfd >= 0 && isatty(wfd));
     h->tty_out = wfd >= 0 && isatty(wfd);
@@ -307,6 +319,7 @@ static uint32_t hf_new(int rfd, int wfd, int own, const char *path)
 static void host_write(hfile_t *h, const uint8_t *p, size_t n)
 {
     if (h->con) { con_write(h->con, p, n); return; }
+    if (h->port) { hd_write_host(h, p, n); return; }
     if (h->wfd < 0) return;
     if (!h->tty_out) {
         while (n) {
@@ -366,6 +379,20 @@ static int32_t hf_read(hfile_t *h, uint8_t *dst, uint32_t n)
         }
         return con_read(h->con, dst, (int)n);
     }
+    if (h->port) {
+        hf_flush(h);
+        uint32_t got = 0;
+        if (h->rpos < h->rlen) {
+            uint32_t k = h->rlen - h->rpos;
+            if (k > n) k = n;
+            memcpy(dst, h->rbuf + h->rpos, k);
+            h->rpos += k;
+            got = k;
+            if (h->interactive || got == n) return (int32_t)got;
+        }
+        int32_t r = hd_read_raw(h, dst + got, n - got);
+        return r < 0 ? (got ? (int32_t)got : -1) : (int32_t)(got + (uint32_t)r);
+    }
     if (h->rfd < 0) return h->nil ? 0 : -1;
     if (h->interactive) dos_flush_all();
     uint32_t got = 0;
@@ -396,6 +423,13 @@ static int hf_getc(hfile_t *h)
         h->rpos = 0;
         h->rlen = (uint32_t)r;
     }
+    if (h->rpos >= h->rlen && h->port) {
+        hf_flush(h);
+        int32_t r = hd_read_raw(h, h->rbuf, BUFSZ);
+        if (r <= 0) return -1;
+        h->rpos = 0;
+        h->rlen = (uint32_t)r;
+    }
     if (h->rpos >= h->rlen) {
         if (h->rfd < 0) return -1;
         if (h->interactive) dos_flush_all();
@@ -416,7 +450,8 @@ static void hf_close(hfile_t *h)
         if (h->rfd >= 0) close(h->rfd);
         if (h->wfd >= 0 && h->wfd != h->rfd) close(h->wfd);
     }
-    uint32_t idx = rd32(h->fh + 36) - 1;
+    if (h->port || h->gbuf) hd_close(h);
+    uint32_t idx = (uint32_t)h->idx;
     mem_free(h->fh, 44);
     files[idx] = NULL;
     free(h->path);
@@ -589,6 +624,29 @@ static const char *base_name(const char *p)
 /* ------------------------------------------------------------------ */
 /* Open / Close / Read / Write / Seek                                  */
 
+static int nmounts;
+static uint32_t hd_open_name(const char *aname, int mode, int *handled);
+static int32_t hd_write_guest(hfile_t *h, uint32_t src, uint32_t n);
+static void hd_unread(hfile_t *h);
+static int32_t hd_seek(hfile_t *h, int32_t off, int32_t mode);
+static uint32_t hd_lock_port(uint32_t lock);
+static uint32_t hd_duplock(uint32_t lock);
+static int32_t hd_pkt(uint32_t port, uint32_t type, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, int32_t *res2);
+static int32_t hd_pkt5(uint32_t port, uint32_t type, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, int32_t *res2);
+static int hd_assign_lock(const char *name, uint32_t lock);
+static int32_t builtin_mount(const char *args, uint32_t out);
+static int hd_Lock(cpu_t *c), hd_UnLock(cpu_t *c), hd_DupLock(cpu_t *c), hd_ParentDir(cpu_t *c), hd_SameLock(cpu_t *c),
+    hd_Examine(cpu_t *c), hd_ExNext(cpu_t *c), hd_ExAll(cpu_t *c), hd_ExAllEnd(cpu_t *c), hd_Info(cpu_t *c),
+    hd_NameFromLock(cpu_t *c), hd_NameFromFH(cpu_t *c, hfile_t *h), hd_ExamineFH(cpu_t *c, hfile_t *h),
+    hd_fh_call(cpu_t *c, hfile_t *h, uint32_t action, uint32_t a2, uint32_t a3), hd_OpenFromLock(cpu_t *c),
+    hd_CreateDir(cpu_t *c), hd_DeleteFile(cpu_t *c), hd_Rename(cpu_t *c), hd_SetProtection(cpu_t *c),
+    hd_SetComment(cpu_t *c), hd_SetFileDate(cpu_t *c), hd_IsFileSystem(cpu_t *c);
+#define ACTION_COPY_DIR_FH 1030
+#define ACTION_PARENT_FH 1031
+#define ACTION_SCREEN_MODE 994
+#define ACTION_WAIT_CHAR 20
+#define ACTION_SET_FILE_SIZE 1022
+
 static uint32_t open_special(const char *name, int mode)
 {
     if (!strcasecmp(name, "NIL:")) {
@@ -622,6 +680,11 @@ static uint32_t open_amiga(const char *aname, int mode)
 {
     uint32_t sp = open_special(aname, mode);
     if (sp) return sp;
+    if (nmounts) {
+        int handled;
+        uint32_t fh = hd_open_name(aname, mode, &handled);
+        if (handled) return fh;
+    }
     char *path = amiga_to_host(aname, cur_dir_host());
     if (!path) return 0;
     int fl = mode == MODE_NEWFILE ? O_RDWR | O_CREAT | O_TRUNC :
@@ -675,6 +738,12 @@ NATIVE(dos_Write)
 {
     hfile_t *h = hf_get(D(1));
     if (!h) { dos_ioerr_set(ERROR_OBJECT_WRONG_TYPE); D(0) = (uint32_t)-1; return 0; }
+    if (h->port) {
+        hd_unread(h);
+        hf_flush(h);
+        D(0) = (uint32_t)hd_write_guest(h, D(2), D(3));
+        return 0;
+    }
     if (h->rpos < h->rlen && h->rfd == h->wfd && !h->interactive) {
         lseek(h->rfd, -(off_t)(h->rlen - h->rpos), SEEK_CUR);
         h->rpos = h->rlen = 0;
@@ -688,6 +757,7 @@ NATIVE(dos_Write)
 NATIVE(dos_Seek)
 {
     hfile_t *h = hf_get(D(1));
+    if (h && h->port) { D(0) = (uint32_t)hd_seek(h, (int32_t)D(2), (int32_t)D(3)); return 0; }
     if (!h || h->interactive || h->rfd < 0) { dos_ioerr_set(ERROR_SEEK_ERROR); D(0) = (uint32_t)-1; return 0; }
     hf_flush(h);
     off_t cur = lseek(h->rfd, 0, SEEK_CUR) - (off_t)(h->rlen - h->rpos);
@@ -963,6 +1033,7 @@ NATIVE(dos_VFWritef)
 
 NATIVE(dos_Lock)
 {
+    if (nmounts && hd_Lock(c)) return 0;
     char *path = resolve(D(1));
     if (!path) { D(0) = 0; return 0; }
     struct stat st;
@@ -972,7 +1043,7 @@ NATIVE(dos_Lock)
     return 0;
 }
 
-NATIVE(dos_UnLock) { lk_free(D(1)); return 0; }
+NATIVE(dos_UnLock) { if (nmounts && hd_UnLock(c)) return 0; lk_free(D(1)); return 0; }
 
 /* --- helpers for asl.library --- */
 char *dos_to_host(const char *apath) { return amiga_to_host(apath, cur_dir_host()); }
@@ -989,6 +1060,7 @@ int dos_assign_get(int i, const char **name, const char **host)
 
 NATIVE(dos_DupLock)
 {
+    if (nmounts && hd_DupLock(c)) return 0;
     if (!D(1)) { D(0) = lk_new(sys_root(), SHARED_LOCK); return 0; }
     hlock_t *l = lk_get(D(1));
     D(0) = l ? lk_new(l->path, SHARED_LOCK) : 0;
@@ -1005,6 +1077,7 @@ NATIVE(dos_CurrentDir)
 
 NATIVE(dos_ParentDir)
 {
+    if (nmounts && hd_ParentDir(c)) return 0;
     const char *p = lk_path(D(1));
     if (is_volume_root(p) || !strcmp(p, "/")) { dos_ioerr_set(0); D(0) = 0; return 0; }
     char buf[PATH_MAX];
@@ -1016,6 +1089,7 @@ NATIVE(dos_ParentDir)
 
 NATIVE(dos_SameLock)
 {
+    if (nmounts && hd_SameLock(c)) return 0;
     const char *a = lk_path(D(1)), *b = lk_path(D(2));
     D(0) = !strcmp(a, b) ? 0 : (uint32_t)-1;   /* LOCK_SAME / LOCK_DIFFERENT */
     return 0;
@@ -1023,6 +1097,7 @@ NATIVE(dos_SameLock)
 
 NATIVE(dos_Examine)
 {
+    if (nmounts && hd_Examine(c)) return 0;
     hlock_t *l = lk_get(D(1));
     const char *path = l ? l->path : sys_root();
     struct stat st;
@@ -1038,6 +1113,7 @@ NATIVE(dos_Examine)
 
 NATIVE(dos_ExNext)
 {
+    if (nmounts && hd_ExNext(c)) return 0;
     hlock_t *l = lk_get(D(1));
     if (!l || !l->dir) return fail(c, ERROR_NO_MORE_ENTRIES);
     struct dirent *e;
@@ -1059,6 +1135,7 @@ NATIVE(dos_ExNext)
 NATIVE(dos_ExamineFH)
 {
     hfile_t *h = hf_get(D(1));
+    if (hd_ExamineFH(c, h)) return 0;
     struct stat st;
     if (!h || h->rfd < 0 || fstat(h->rfd, &st) != 0) return fail(c, ERROR_OBJECT_WRONG_TYPE);
     fill_fib(D(2), h->path ? h->path : "", h->path ? base_name(h->path) : "*", &st);
@@ -1071,6 +1148,7 @@ static int cmpstr(const void *a, const void *b) { return strcasecmp(*(char *cons
 /* ExAll(lock, buffer, size, type, control) */
 NATIVE(dos_ExAll)
 {
+    if (nmounts && hd_ExAll(c)) return 0;
     hlock_t *l = lk_get(D(1));
     uint32_t buf = D(2), size = D(3), type = D(4), eac = D(5);
     if (!l) return fail(c, ERROR_INVALID_LOCK);
@@ -1135,10 +1213,11 @@ NATIVE(dos_ExAll)
     return 0;
 }
 
-NATIVE(dos_ExAllEnd) { hlock_t *l = lk_get(D(1)); if (l) lk_free_snapshot(l); return 0; }
+NATIVE(dos_ExAllEnd) { if (nmounts && hd_ExAllEnd(c)) return 0; hlock_t *l = lk_get(D(1)); if (l) lk_free_snapshot(l); return 0; }
 
 NATIVE(dos_Info)
 {
+    if (nmounts && hd_Info(c)) return 0;
     struct statvfs sv;
     const char *p = lk_path(D(1));
     uint32_t id = D(2);
@@ -1158,6 +1237,7 @@ NATIVE(dos_Info)
 
 NATIVE(dos_NameFromLock)
 {
+    if (nmounts && hd_NameFromLock(c)) return 0;
     char out[PATH_MAX];
     host_to_amiga(lk_path(D(1)), out, sizeof out);
     if (strlen(out) + 1 > D(3)) return fail(c, 303);   /* ERROR_LINE_TOO_LONG-ish: buffer overflow */
@@ -1169,6 +1249,7 @@ NATIVE(dos_NameFromLock)
 NATIVE(dos_NameFromFH)
 {
     hfile_t *h = hf_get(D(1));
+    if (hd_NameFromFH(c, h)) return 0;
     char out[PATH_MAX];
     if (!h || !h->path) { snprintf(out, sizeof out, "CONSOLE:"); }
     else host_to_amiga(h->path, out, sizeof out);
@@ -1180,6 +1261,7 @@ NATIVE(dos_NameFromFH)
 NATIVE(dos_DupLockFromFH)
 {
     hfile_t *h = hf_get(D(1));
+    if (hd_fh_call(c, h, ACTION_COPY_DIR_FH, 0, 0)) return 0;
     D(0) = h && h->path ? lk_new(h->path, SHARED_LOCK) : 0;
     return 0;
 }
@@ -1187,6 +1269,7 @@ NATIVE(dos_DupLockFromFH)
 NATIVE(dos_ParentOfFH)
 {
     hfile_t *h = hf_get(D(1));
+    if (hd_fh_call(c, h, ACTION_PARENT_FH, 0, 0)) return 0;
     if (!h || !h->path) { D(0) = 0; return 0; }
     char buf[PATH_MAX];
     snprintf(buf, sizeof buf, "%s", h->path);
@@ -1197,6 +1280,7 @@ NATIVE(dos_ParentOfFH)
 
 NATIVE(dos_OpenFromLock)
 {
+    if (nmounts && hd_OpenFromLock(c)) return 0;
     hlock_t *l = lk_get(D(1));
     if (!l) { D(0) = 0; return 0; }
     int fd = open(l->path, O_RDWR);
@@ -1209,6 +1293,7 @@ NATIVE(dos_OpenFromLock)
 
 NATIVE(dos_CreateDir)
 {
+    if (nmounts && hd_CreateDir(c)) return 0;
     char *path = resolve(D(1));
     if (!path) { D(0) = 0; return 0; }
     if (mkdir(path, 0755) != 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
@@ -1219,6 +1304,7 @@ NATIVE(dos_CreateDir)
 
 NATIVE(dos_DeleteFile)
 {
+    if (nmounts && hd_DeleteFile(c)) return 0;
     char *path = resolve(D(1));
     if (!path) { D(0) = 0; return 0; }
     struct stat st;
@@ -1231,6 +1317,7 @@ NATIVE(dos_DeleteFile)
 
 NATIVE(dos_Rename)
 {
+    if (nmounts && hd_Rename(c)) return 0;
     char *from = resolve(D(1)), *to = resolve(D(2));
     int ok = from && to && rename(from, to) == 0;
     if (!ok && from && to) dos_ioerr_set(errno_to_dos(errno));
@@ -1241,6 +1328,7 @@ NATIVE(dos_Rename)
 
 NATIVE(dos_SetProtection)
 {
+    if (nmounts && hd_SetProtection(c)) return 0;
     char *path = resolve(D(1));
     struct stat st;
     if (!path || stat(path, &st) != 0) { free(path); return fail(c, ERROR_OBJECT_NOT_FOUND); }
@@ -1253,10 +1341,11 @@ NATIVE(dos_SetProtection)
     return 0;
 }
 
-NATIVE(dos_SetComment) { D(0) = DOSTRUE; return 0; }
+NATIVE(dos_SetComment) { if (nmounts && hd_SetComment(c)) return 0; D(0) = DOSTRUE; return 0; }
 
 NATIVE(dos_SetFileDate)
 {
+    if (nmounts && hd_SetFileDate(c)) return 0;
     char *path = resolve(D(1));
     uint32_t ds = D(2);
     if (!path) { D(0) = 0; return 0; }
@@ -1271,6 +1360,7 @@ NATIVE(dos_SetFileDate)
 NATIVE(dos_SetFileSize)
 {
     hfile_t *h = hf_get(D(1));
+    if (h && h->port) { hd_unread(h); hd_fh_call(c, h, ACTION_SET_FILE_SIZE, D(2), D(3)); return 0; }
     if (!h || h->rfd < 0) { D(0) = (uint32_t)-1; return 0; }
     hf_flush(h);
     off_t cur = lseek(h->rfd, 0, SEEK_CUR);
@@ -1283,7 +1373,7 @@ NATIVE(dos_SetFileSize)
     return 0;
 }
 
-NATIVE(dos_IsFileSystem) { D(0) = DOSTRUE; return 0; }
+NATIVE(dos_IsFileSystem) { if (nmounts && hd_IsFileSystem(c)) return 0; D(0) = DOSTRUE; return 0; }
 
 /* ------------------------------------------------------------------ */
 /* Misc                                                                */
@@ -1311,6 +1401,7 @@ NATIVE(dos_WaitForChar)
 {
     hfile_t *h = hf_get(D(1));
     if (h && h->con) { hf_flush(h); D(0) = (h->rpos < h->rlen || con_wait_char(h->con, D(2))) ? DOSTRUE : 0; return 0; }
+    if (h && h->port) { if (h->rpos < h->rlen) D(0) = DOSTRUE; else hd_fh_call(c, h, ACTION_WAIT_CHAR, D(2), 0); return 0; }
     if (!h || h->rfd < 0) { D(0) = 0; return 0; }
     if (h->rpos < h->rlen) { D(0) = DOSTRUE; return 0; }
     dos_flush_all();
@@ -1326,6 +1417,7 @@ NATIVE(dos_WaitForChar)
 NATIVE(dos_SetMode)
 {
     hfile_t *h = hf_get(D(1));
+    if (h && h->port) { hd_pkt(h->port, ACTION_SCREEN_MODE, D(2), 0, 0, 0, NULL); D(0) = DOSTRUE; return 0; }
     if (h && h->con) con_set_raw(h->con, D(2) != 0);
     D(0) = DOSTRUE;
     return 0;
@@ -2641,13 +2733,19 @@ static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
     if (*rout) {
         fout = open_amiga(rout, append ? MODE_READWRITE : MODE_NEWFILE);
         if (!fout) { if (fin) hf_close(hf_get(fin)); return -1; }
-        if (append) { hfile_t *h = hf_get(fout); if (h && h->wfd >= 0) lseek(h->wfd, 0, SEEK_END); }
+        if (append) {
+            hfile_t *h = hf_get(fout);
+            if (h && h->port) hd_seek(h, 0, 1);
+            else if (h && h->wfd >= 0) lseek(h->wfd, 0, SEEK_END);
+        }
     }
     uint32_t use_in = fin ? fin : in, use_out = fout ? fout : out;
 
     int32_t rc;
     if (!strcasecmp(cmd, "delete")) {
         rc = builtin_delete(args, use_out);
+    } else if (!strcasecmp(cmd, "mount")) {
+        rc = builtin_mount(args, use_out);
     } else {
         char *host = find_command(cmd);
         if (!host) {
@@ -2809,7 +2907,10 @@ static uint32_t new_process(cpu_t *c, uint32_t tags, int *ok)
     if (!have_in) { in = open_special("NIL:", 1005); closein = 1; }
     if (!have_out) { out = open_special("NIL:", 1006); closeout = 1; }
     if (!have_err) { err = out; closeerr = 0; }
-    if (!have_cd) curdir = lk_new(lk_path(rd32(parent + PR_CURRENTDIR)), SHARED_LOCK);
+    if (!have_cd) {
+        uint32_t pcd = rd32(parent + PR_CURRENTDIR);
+        curdir = hd_lock_port(pcd) ? hd_duplock(pcd) : lk_new(lk_path(pcd), SHARED_LOCK);
+    }
     if (!have_home && rd32(parent + PR_HOMEDIR)) homedir = lk_new(lk_path(rd32(parent + PR_HOMEDIR)), SHARED_LOCK);
 
     uint32_t pr = mem_alloc(228, MEMF_PUBLIC | MEMF_CLEAR);
@@ -2974,7 +3075,6 @@ NATIVE(dos_CreateProc)
     D(0) = pr ? pr + PR_MSGPORT : 0;
     return 0;
 }
-NATIVE(dos_GetDeviceProc)  { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = 0; return 0; }
 /* The DosList: SYS: and RAM: as volumes, the other assigns as assign
  * entries, rebuilt at each LockDosList(); the returned head's dol_Next
  * leads to the entries, as on the Amiga. */
@@ -2993,6 +3093,8 @@ static void dl_free(void)
     ndl_mem = 0;
     dl_head = 0;
 }
+
+static void hd_dl_append(uint32_t prev);
 
 static uint32_t dl_build(void)
 {
@@ -3022,6 +3124,7 @@ static uint32_t dl_build(void)
         wr32(prev, MKBADDR(e));
         prev = e;
     }
+    hd_dl_append(prev);
     dl_head = head;
     return head;
 }
@@ -3029,7 +3132,8 @@ static uint32_t dl_build(void)
 static int dl_match(uint32_t e, uint32_t flags)
 {
     int t = (int32_t)rd32(e + 4);
-    return ((flags & 1) && t == 0) || ((flags & 2) && t == 2) || ((flags & 4) && (t == 1 || t == 3 || t == 4));
+    /* LDF_DEVICES 4, LDF_VOLUMES 8, LDF_ASSIGNS 16 */
+    return ((flags & 4) && t == 0) || ((flags & 8) && t == 2) || ((flags & 16) && (t == 1 || t == 3 || t == 4));
 }
 
 NATIVE(dos_LockDosList)    { D(0) = dl_build(); return 0; }
@@ -3065,6 +3169,7 @@ NATIVE(dos_FindDosEntry)
 NATIVE(dos_AssignLock)
 {
     char *name = host_str(D(1));
+    if (D(2) && hd_assign_lock(name, D(2))) { free(name); D(0) = DOSTRUE; return 0; }
     if (D(2)) { hlock_t *l = lk_get(D(2)); if (l) dos_add_assign(name, l->path); lk_free(D(2)); }
     free(name);
     D(0) = DOSTRUE;
@@ -3080,6 +3185,8 @@ NATIVE(dos_AssignPath)
     return 0;
 }
 
+#include "dos_handler.inc"
+
 static const native_def_t dos_natives[] = {
     { "Open", dos_Open }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
     { "Input", dos_Input }, { "Output", dos_Output }, { "Seek", dos_Seek },
@@ -3087,7 +3194,7 @@ static const native_def_t dos_natives[] = {
     { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info },
     { "CreateDir", dos_CreateDir }, { "CurrentDir", dos_CurrentDir }, { "IoErr", dos_IoErr },
     { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg }, { "UnLoadSeg", dos_UnLoadSeg },
-    { "DeviceProc", dos_Zero }, { "SetComment", dos_SetComment }, { "SetProtection", dos_SetProtection },
+{ "SetComment", dos_SetComment }, { "SetProtection", dos_SetProtection },
     { "DateStamp", dos_DateStamp }, { "Delay", dos_Delay }, { "WaitForChar", dos_WaitForChar },
     { "ParentDir", dos_ParentDir }, { "IsInteractive", dos_IsInteractive }, { "Execute", dos_Execute },
     { "AllocDosObject", dos_AllocDosObject }, { "FreeDosObject", dos_FreeDosObject },
@@ -3110,7 +3217,6 @@ static const native_def_t dos_natives[] = {
     { "GetProgramName", dos_GetProgramName }, { "SetPrompt", dos_True }, { "GetPrompt", dos_GetPrompt },
     { "SetProgramDir", dos_Zero }, { "GetProgramDir", dos_GetProgramDir },
     { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath },
-    { "GetDeviceProc", dos_GetDeviceProc }, { "FreeDeviceProc", dos_Zero },
     { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_UnLockDosList }, { "AttemptLockDosList", dos_LockDosList },
     { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_FindDosEntry },
     { "IsFileSystem", dos_IsFileSystem }, { "CompareDates", dos_CompareDates }, { "DateToStr", dos_DateToStr },
@@ -3129,6 +3235,7 @@ static const native_def_t dos_natives[] = {
 void dos_init(void)
 {
     hle_register("dos.library", dos_natives);
+    hle_register("dos.library", dos_handler_natives);
     dummy_port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
     g_dos_handler_port = dummy_port;
     dos_packets_init();
@@ -3307,9 +3414,12 @@ NATIVE(dos_DoPkt)
     wr32(dp + 8, D(2));
     for (int i = 0; i < 5; i++) wr32(dp + 20 + 4 * (uint32_t)i, c->d[3 + i]);
     if (port == g_dos_handler_port || !port) packet_do(dp);
-    else {
-        warn("DoPkt to a handler of its own ($%08x): not supported", port);
-        wr32(dp + 12, 0); wr32(dp + 16, ERROR_ACTION_NOT_KNOWN);
+    else {                                          /* a handler of its own: wait for its reply */
+        int32_t r2;
+        mem_free(sp, 68);
+        D(0) = (uint32_t)hd_pkt5(port, D(2), D(3), D(4), D(5), D(6), D(7), &r2);
+        D(1) = (uint32_t)r2;
+        return 0;
     }
     D(0) = rd32(dp + 12);
     dos_ioerr_set(rd32(dp + 16));
@@ -3342,6 +3452,7 @@ NATIVE(dos_ReplyPkt)
     uint32_t dp = D(1);
     wr32(dp + 12, D(2)); wr32(dp + 16, D(3));
     uint32_t reply = rd32(dp + 4);
+    if (rd8(cur_proc() + LN_TYPE) == NT_PROCESS) wr32(dp + 4, cur_proc() + PR_MSGPORT);
     if (reply) exec_put_msg(reply, rd32(dp));
     return 0;
 }

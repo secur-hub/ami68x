@@ -390,6 +390,40 @@ blocchi eseguiti (tutti con `-i`) e il codice attorno al punto del crash;
 `AMI68X_DUMP=indirizzo,lunghezza` (esadecimali) aggiunge una zona di
 memoria; `AMI68X_STRICTMEM=1` lascia non mappato lo spazio Zorro II.
 
+## Handler AmigaDOS caricati da disco
+
+File e directory dell'host li serve ami68x stesso, ma un device può avere
+il suo handler Amiga vero, come su AmigaOS:
+
+```sh
+ami68x -M NOP=Devs/DOSDrivers/NOP programma          # una voce DOSDrivers
+ami68x -M MEM=Devs/MountList programma               # la voce MEM: di una MountList
+ami68x -M MEMO=L/memoria programma                   # l'handler stesso
+```
+
+oppure dalla shell (`SystemTags("Mount MEM2: FROM DEVS:DOSDrivers/MEM2")`) o
+con `MakeDosEntry`/`AddDosEntry`. Il device entra nella DosList con il suo
+DeviceNode; al primo accesso l'handler (`Handler =`, cercato anche accanto al
+file di mount) viene caricato con `LoadSeg`, avviato come processo con lo
+stack e la priorità del mount e riceve il pacchetto di avvio (nome,
+`dn_Startup`, DeviceNode), come fa AmigaDOS per gli handler in C
+(`GlobVec = -1`). Da lì in poi `Open`, `Read`, `Write`, `Seek`, `Lock`,
+`Examine`/`ExNext`/`ExAll`, `CreateDir`, `DeleteFile`, `Rename`, `Info`,
+`NameFromLock`, `SetProtection`, `SetComment`, `OpenFromLock`... sui nomi
+di quel device, sui volumi che l'handler aggiunge alla DosList e sui file e
+lock che ha dato diventano pacchetti mandati alla sua porta: il chiamante
+aspetta la risposta mentre gli altri task (l'handler compreso) girano.
+Funzionano anche i percorsi relativi a una sua directory corrente, gli
+assign verso suoi lock, `DoPkt`/`DeviceProc`/`GetDeviceProc` e i nomi dei
+`FileInfoBlock` passati da BSTR a stringhe C come fa dos.library.
+
+Provati con `tests/vbcc/memoria.c` (un disco in memoria scritto in C per il
+test, con file, cartelle e un volume suo) e con due handler veri di Aminet:
+**NOP-Handler** (`util/misc/NOP-Handler`, stream di lunghezza a richiesta) e
+**Random-Handler** (`util/cli/random-handler`, tredici generatori di numeri
+casuali; apre `input.device`, che ora c'è). Non sono supportati i
+filesystem su device a blocchi (`FileSystem =`) né gli handler BCPL.
+
 ## Perché non come WinUAE
 
 | | WinUAE | ami68x |
@@ -453,7 +487,7 @@ funzioni vengono dai file `.fd` ufficiali (`tools/gen_lvo.py`).
   semafori, `RawDoFmt`, `SetFunction`, `Supervisor`, I/O verso i device;
 * `dos`: Open/Read/Write/Seek con buffering, lock, Examine/ExNext/ExAll,
   `ReadArgs` completo, `VPrintf`/`VFPrintf`, pattern `#?` (MatchFirst…), variabili,
-  LoadSeg/RunCommand, date;
+  LoadSeg/RunCommand, date; handler AmigaDOS veri per i device montati;
 * **processi figli**: `SystemTagList()` ed `Execute()` passano da una mini-shell
   con redirezioni `>`, `>>`, `<`, il comando `Delete` integrato e un path dei
   comandi (directory corrente, directory del programma principale, `-P dir`,
@@ -486,6 +520,8 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -S <KB>      stack (default 256)
   -A NOME=dir  aggiungi un assign
   -P dir       aggiungi una directory al path dei comandi (processi figli)
+  -M NOME=file monta un device servito da un handler AmigaDOS: file è una
+               voce DOSDrivers, una MountList o l'handler stesso
   -z N         scala delle finestre (default 2)
 ```
 
@@ -591,16 +627,16 @@ tradotta inline.
   chiamarlo li riceve in ritardo. I datatypes non salvano (`SaveDTObjectA`),
   niente animazioni né testo.
 * La mini-shell non ha script, variabili, alias né altri comandi integrati oltre
-  a `Delete`.
+  a `Delete` e `Mount`.
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
   richiede un emulatore completo: ami68x lo riconosce e lo dice.
 
 ## Prossimi passi
 
-1. Handler AmigaDOS caricati da disco (oggi i pacchetti li serve ami68x).
-2. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
-3. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+1. Registri tenuti nei registri x86 anche tra un blocco e l'altro.
+2. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+3. Filesystem su device a blocchi (immagini ADF/HDF con FastFileSystem).
 
 ## Struttura
 
@@ -611,6 +647,7 @@ src/jit_x64.c        backend x86-64
 src/mem.[ch]         spazio di indirizzamento guest
 src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
 src/os_task.c        multitasking: task exec su coroutine, scheduler, timer
+src/dos_handler.inc  handler AmigaDOS da disco: mount, DosList, pacchetti
 src/hunk.c           loader degli eseguibili (LoadSeg)
 src/gfx.c            graphics.library: disegno su canvas o BitMap planari
 src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget
