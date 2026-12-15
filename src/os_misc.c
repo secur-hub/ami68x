@@ -552,9 +552,10 @@ void dev_beginio(cpu_t *c, uint32_t io)
 
 typedef struct { const char *name; uint32_t possize; int version; } libspec_t;
 
-/* Libraries a CLI program may open.  intuition and graphics are provided
- * as stubs (every call returns 0, e.g. OpenWindow fails cleanly) because
- * many command-line tools open them just in case. */
+/* Libraries a CLI program may open.  intuition, graphics, gadtools, asl,
+ * icon and workbench are provided as stubs (every call returns 0, e.g.
+ * OpenWindow fails cleanly) because many command-line tools open them just
+ * in case. */
 static const libspec_t known[] = {
     { "dos.library", 70, 40 },
     { "utility.library", 34, 40 },
@@ -566,6 +567,10 @@ static const libspec_t known[] = {
     { "mathtrans.library", 34, 40 },
     { "intuition.library", 1024, 40 },
     { "graphics.library", 1024, 40 },
+    { "gadtools.library", 64, 40 },
+    { "asl.library", 64, 40 },
+    { "icon.library", 64, 40 },
+    { "workbench.library", 64, 40 },
     { 0, 0, 0 }
 };
 
