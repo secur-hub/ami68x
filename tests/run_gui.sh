@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu; do
+for p in finestra schermo menu gadtools; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -39,5 +39,16 @@ check menu "menu 1 voce 3 sub 1: Lento [spuntato]" "$EV3"
 check menu "menu 1 voce 4 sub 31: Griglia [spuntato]" "$EV3"
 check menu "nessuna voce" "$EV3"
 check menu "menu 0 voce 3 sub 31: Esci" "$EV3"
+# GadTools: button, checkbox (disables the button), cycle, mx, string, integer,
+# slider drag, scroller arrow, listview, palette
+EV4="300:click:65:25;400:click:212:25;450:click:65:25;500:click:212:25;600:click:355:25;700:click:77:66"
+EV4="$EV4;800:click:245:49;850:key:bs;860:key:bs;870:key:bs;880:key:bs;890:key:bs;900:key:A;910:key:m;920:key:i;930:key:return"
+EV4="$EV4;1000:click:240:67;1010:key:bs;1020:key:bs;1030:key:7;1040:key:return"
+EV4="$EV4;1100:down:170:92;1150:move:200:92;1200:move:250:92;1250:up:250:92;1300:click:242:109;1350:click:242:109"
+EV4="$EV4;1400:click:325:88;1500:click:164:128;1700:close"
+for e in "bottone Salva" "checkbox -> 0" "checkbox -> 1" "cycle -> Medio" "mx -> Blu" "stringa -> Amia" \
+         "intero -> 7" "slider -> 64" "scroller -> 2" "lista -> 3 Marte" "palette -> 4" "volume finale 64, eventi 12"; do
+    check gadtools "$e" "$EV4"
+done
 rm -rf "$W"
 exit $status

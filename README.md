@@ -34,9 +34,9 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|---|
 | ![finestra](docs/finestra.png) | ![schermo](docs/schermo.png) |
 
-| Menu con sottomenu e voci a spunta (`tests/vbcc/menu.c`) |
-|---|
-| ![menu](docs/menu.png) |
+| Menu con sottomenu e voci a spunta (`tests/vbcc/menu.c`) | Gadget GadTools (`tests/vbcc/gadtools.c`) |
+|---|---|
+| ![menu](docs/menu.png) | ![gadtools](docs/gadtools.png) |
 
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
@@ -67,6 +67,15 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   AltGr), `ItemAddress`, `OnMenu`/`OffMenu`. Le strutture `Menu`/`MenuItem`
   scritte a mano e i menu GadTools (`CreateMenusA`, `LayoutMenusA`,
   `FreeMenus`, `GT_GetIMsg`...) funzionano allo stesso modo.
+* **Gadget GadTools**: `CreateContext`, `CreateGadgetA`, `FreeGadgets`,
+  `GT_SetGadgetAttrsA`/`GT_GetGadgetAttrsA`, `GT_RefreshWindow`,
+  `DrawBevelBoxA`, `GT_FilterIMsg` e tutti i tipi: `BUTTON`, `CHECKBOX`,
+  `CYCLE`, `MX`, `STRING`, `INTEGER`, `SLIDER` (con livello formattato),
+  `SCROLLER` (con frecce), `LISTVIEW` (scorrimento, selezione, `ShowSelected`),
+  `PALETTE`, `TEXT`, `NUMBER`. Etichette con `PLACETEXT_*` e la sottolineatura
+  `_`, gadget disabilitati in grigio retinato, `IDCMP_GADGETUP`/`GADGETDOWN`/
+  `MOUSEMOVE` con il `Code` che GadTools mette (stato, voce, livello); Tab passa
+  al campo di testo successivo.
 * **Intuition**: gadget booleani (anche TOGGLESELECT) e di testo
   (`STRGADGET` con modifica), `IntuiText`, `Border`, `Image` planari,
   `EasyRequest`/`AutoRequest` come message box native, `DrawInfo`, schermo
@@ -249,9 +258,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Limiti attuali
 
-* **Interfaccia grafica parziale:** niente gadget proporzionali funzionanti,
-  gadget GadTools (i menu GadTools invece sì), BOOPSI, ASL e font diversi dal
-  8×8; sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
+* **Interfaccia grafica parziale:** niente gadget proporzionali di Intuition
+  scritti a mano (quelli GadTools sì), BOOPSI, ASL e font diversi dal 8×8; sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
   bordo della finestra; sugli schermi custom le finestre che si sovrappongono
   non vengono ritagliate (manca layers.library) e non si possono trascinare.
 * **Un solo task alla volta:** i comandi lanciati con `SystemTagList()` girano in
@@ -267,7 +275,7 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Prossimi passi
 
 1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`.
-2. Gadget GadTools e proporzionali, layers.library per le finestre
+2. Gadget proporzionali di Intuition, BOOPSI, layers.library per le finestre
    sovrapposte sugli schermi custom, font Amiga su disco.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
