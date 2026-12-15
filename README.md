@@ -112,10 +112,12 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   `DoMethod`/`DoSuperMethod` di amiga.lib. Le classi di sistema sono scritte
   in C: `rootclass`, `imageclass`, `frameiclass`, `sysiclass`,
   `fillrectclass`, `itexticlass`, `gadgetclass`, `buttongclass`,
-  `frbuttonclass`, `propgclass`, `strgclass`, `icclass`, `modelclass`, con
+  `frbuttonclass`, `propgclass`, `strgclass`, `groupgclass`, `icclass`,
+  `modelclass`, con
   le notifiche `ICA_TARGET`/`ICA_MAP` e `IDCMP_IDCMPUPDATE`. I gadget custom
   nelle finestre ricevono `GM_RENDER`, `GM_HITTEST`, `GM_GOACTIVE`,
-  `GM_HANDLEINPUT` e `GM_GOINACTIVE`; `DrawImage`/`DrawImageState` disegnano
+  `GM_HANDLEINPUT` (mouse, tasti ed eventi timer finché sono attivi, con
+  `GMR_REUSE`) e `GM_GOINACTIVE`; `DrawImage`/`DrawImageState` disegnano
   anche le immagini BOOPSI. Prova: `tests/vbcc/boopsi.c`.
 * **console.device come libreria** (`OpenDevice` con unità `CONU_LIBRARY`):
   `RawKeyConvert` con keymap USA (Shift, Caps Lock, Ctrl, sequenze CSI per
@@ -374,9 +376,7 @@ tradotta inline.
 
 ## Limiti attuali
 
-* **Interfaccia grafica parziale:** manca `groupgclass`; i gadget BOOPSI
-  scritti in 68k ricevono il mouse ma non i tasti né gli eventi timer; solo
-  font bitmap (niente font scalabili/outline); gli hook
+* **Interfaccia grafica parziale:** solo font bitmap (niente font scalabili/outline); gli hook
   `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; sulle
   finestre Workbench piccole menu molto lunghi vengono tagliati al
   bordo della finestra; dei layer veri c'è solo quanto serve alle finestre
