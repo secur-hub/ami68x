@@ -36,7 +36,7 @@ struct AHIRequest {
 #define AHIA_PlayerFunc (AHI_TagBase + 6)
 #define AHIA_PlayerFreq (AHI_TagBase + 7)
 #define AHIC_Play (AHI_TagBase + 80)
-#define AHIDB_Name (AHI_TagBase + 109)
+#define AHIDB_Name ((AHI_TagBase | 0x8000) + 109)    /* AHI_TagBaseR */
 #define AHIDB_Bits (AHI_TagBase + 110)
 #define AHIDB_BufferLen (AHI_TagBase + 122)
 #define AHI_DEFAULT_ID 0

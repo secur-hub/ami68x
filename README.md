@@ -283,6 +283,39 @@ come Annulla.
 Senza SDL2 al momento della compilazione ami68x funziona comunque: i
 programmi da riga di comando girano e `OpenWindow()` fallisce in modo pulito.
 
+## Programmi veri da Aminet
+
+Oltre a LhA e vbcc, girano senza modifiche questi binari originali:
+
+* **Play16 1.9** (`mus/play/Play16_v1.9`), lettore di WAV, 8SVX, AIFF... con
+  uscita AHI: usa l'API di basso livello di AHI con quattro buffer dinamici,
+  l'hook del suono che sveglia il task, e `asyncio.library` (caricata da
+  `LIBS:`) che legge i file con pacchetti DOS mandati al filesystem.
+* **DTview 1.3** (`gfx/show/DTview1.3`): carica le immagini con
+  `NewDTObject`, apre uno schermo della profondità giusta (anche a 24 bit,
+  RTG) e ci copia la bitmap.
+* **ShowDT 2.4** (`gfx/show/ShowDT24`, versione con requester): chiede la
+  misura con `DTM_FRAMEBOX`, apre uno schermo e una finestra backdrop con
+  `WA_SuperBitMap` che mostra direttamente la bitmap dell'immagine.
+
+| Play16 con AHI (in verde, il suono catturato) | DTview e ShowDT: ILBM a 256 colori e PNG a 24 bit (stessa schermata con entrambi) |
+|---|---|
+| ![play16](docs/play16.png) | ![dtview](docs/dtview.png) |
+
+Per farli funzionare sono serviti: i pacchetti DOS, `QueryOverscan`, gli
+schermi `SA_BitMap`, le finestre `WA_SuperBitMap`, `DTM_FRAMEBOX`, una
+palette per le immagini truecolor (come in modalità V42), i tag stringa di
+AHI (`AHI_TagBaseR`) e lo spazio Zorro II ($200000-$9FFFFF) leggibile come
+memoria a zero. All'uscita il codice di SAS/C rilegge una lista che sta in
+uno stack ormai sovrascritto: su un Amiga vero, senza MMU, quella lettura
+passa senza danni, e ora anche qui.
+
+Per indagare su programmi che si fermano: `-t` traccia le chiamate al
+sistema; con `AMI68X_PCTRACE=1` la Guru Meditation elenca gli ultimi 64
+blocchi eseguiti (tutti con `-i`) e il codice attorno al punto del crash;
+`AMI68X_DUMP=indirizzo,lunghezza` (esadecimali) aggiunge una zona di
+memoria; `AMI68X_STRICTMEM=1` lascia non mappato lo spazio Zorro II.
+
 ## Perché non come WinUAE
 
 | | WinUAE | ami68x |

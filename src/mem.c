@@ -33,6 +33,14 @@ void mem_init(uint32_t fast_mb)
     mem_map(CHIP_BASE, CHIP_SIZE);
     g_fast_size = fast_mb << 20;
     mem_map(FAST_BASE, g_fast_size);
+    /* The Zorro II space above chip RAM ($200000-$9FFFFF) reads as zeroes
+     * instead of faulting: a real Amiga has no MMU, and programs that read
+     * a stale pointer there (SAS/C's exit code does) go on unharmed.  Not a
+     * region for mem_valid(): native code still refuses such pointers.
+     * AMI68X_STRICTMEM=1 keeps it unmapped, to find those reads. */
+    const char *strict = getenv("AMI68X_STRICTMEM");
+    if (!(strict && *strict == '1') && mprotect(g_mem + 0x00200000u, 0x00800000u, PROT_READ | PROT_WRITE) != 0)
+        fatal("mprotect failed for the Zorro II space");
 }
 
 int mem_valid(uint32_t a, uint32_t len)

@@ -1716,6 +1716,42 @@ NATIVE(g_FreeBitMap)
     return 0;
 }
 
+static void bm_tgt(uint32_t bm, tgt_t *t);
+static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint32_t minterm);
+
+void gfx_bitmap_to_canvas(uint32_t bm, canvas_t *cv, int dx, int dy, int maxw, int maxh)
+{
+    tgt_t s, d;
+    bm_tgt(bm, &s);
+    memset(&d, 0, sizeof d);
+    d.cv = cv;
+    d.x1 = cv->w - 1; d.y1 = cv->h - 1;
+    d.mask = 0xFF;
+    d.tc = cv->rgb != NULL;
+    d.pal = cv->scr ? cv->scr->pal : default_pal();
+    int w = s.x1 + 1, h = s.y1 + 1;
+    if (w > maxw) w = maxw;
+    if (h > maxh) h = maxh;
+    if (w > cv->w - dx) w = cv->w - dx;
+    if (h > cv->h - dy) h = cv->h - dy;
+    if (w <= 0 || h <= 0) return;
+    if (!s.tc && !d.tc && s.depth > 0) {             /* planar to pens: straight */
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) cv->pix[(size_t)(dy + y) * cv->w + dx + x] = (uint8_t)tread(&s, x, y);
+        cv->dirty = 1;
+        return;
+    }
+    blit(&s, 0, 0, &d, dx, dy, w, h, 0xC0);
+}
+
+int gfx_bitmap_depth(uint32_t bm, int *w, int *h)
+{
+    rtgbm_t *rb = rtg_bm(bm);
+    if (rb) { *w = (int)rb->w; *h = (int)rb->h; return (int)rb->depth; }
+    *w = (int)rd16(bm) * 8; *h = (int)rd16(bm + 2);
+    return rd8(bm + 5);
+}
+
 void gfx_free_bitmap(uint32_t bm)
 {
     cpu_t *c = &g_cpu;

@@ -229,6 +229,11 @@ void translate_stats(void)
 /* ------------------------------------------------------------------ */
 /* Run loop                                                            */
 
+/* the last blocks entered through the dispatcher (all of them with -i), for
+ * AMI68X_PCTRACE: cpu_dump() prints them */
+uint32_t g_pc_ring[64];
+unsigned g_pc_ring_pos;
+
 void cpu_run(cpu_t *c)
 {
     while (!c->stop_run) {
@@ -243,6 +248,7 @@ void cpu_run(cpu_t *c)
             if (b->native) jit_link(c->last_slot, b);
             c->last_slot = NULL;
         }
+        g_pc_ring[g_pc_ring_pos++ & 63] = c->pc;
         if (b->native) { jit_ibtc_set(b); b->native(c); }
         else exec_block_interp(c, b);
         c->blocks_run++;

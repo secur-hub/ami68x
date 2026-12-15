@@ -731,13 +731,14 @@ NATIVE(au_AbortIO) { audio_abort(A(1)); D(0) = 0; return 0; }
 #define AHIC_Play (AHI_TB + 80)
 #define AHIC_MixFreq_Query (AHI_TB + 84)
 #define AHIDB_AudioID (AHI_TB + 100)
-#define AHIDB_Driver (AHI_TB + 101)
+#define AHI_TBR 0x80008000u              /* AHI_TagBaseR: tags whose data is a string */
+#define AHIDB_Driver (AHI_TBR + 101)
 #define AHIDB_Volume (AHI_TB + 103)
 #define AHIDB_Panning (AHI_TB + 104)
 #define AHIDB_Stereo (AHI_TB + 105)
 #define AHIDB_HiFi (AHI_TB + 106)
 #define AHIDB_PingPong (AHI_TB + 107)
-#define AHIDB_Name (AHI_TB + 109)
+#define AHIDB_Name (AHI_TBR + 109)
 #define AHIDB_Bits (AHI_TB + 110)
 #define AHIDB_MaxChannels (AHI_TB + 111)
 #define AHIDB_MinMixFreq (AHI_TB + 112)
@@ -746,10 +747,10 @@ NATIVE(au_AbortIO) { audio_abort(A(1)); D(0) = 0; return 0; }
 #define AHIDB_Frequencies (AHI_TB + 115)
 #define AHIDB_FrequencyArg (AHI_TB + 116)
 #define AHIDB_Frequency (AHI_TB + 117)
-#define AHIDB_Author (AHI_TB + 118)
-#define AHIDB_Copyright (AHI_TB + 119)
-#define AHIDB_Version (AHI_TB + 120)
-#define AHIDB_Annotation (AHI_TB + 121)
+#define AHIDB_Author (AHI_TBR + 118)
+#define AHIDB_Copyright (AHI_TBR + 119)
+#define AHIDB_Version (AHI_TBR + 120)
+#define AHIDB_Annotation (AHI_TBR + 121)
 #define AHIDB_BufferLen (AHI_TB + 122)
 #define AHIDB_IndexArg (AHI_TB + 123)
 #define AHIDB_Index (AHI_TB + 124)
@@ -1093,7 +1094,7 @@ NATIVE(ahi_GetAudioAttrsA)
         case AHIDB_Frequency: v = fa < NFREQ ? ahi_freqs[fa] : 0; break;
         case AHIDB_Index: { v = 0; for (int i = 0; i < NFREQ; i++) if (ahi_freqs[i] <= ia) v = (uint32_t)i; break; }
         case AHIDB_MaxPlaySamples: v = 1024; break;
-        case AHIDB_Version: v = 6; break;
+        case AHIDB_Version: s = "ami68x 1.0"; isnum = 0; break;
         case AHIDB_Name: s = "ami68x: host audio, stereo, 16 bit"; isnum = 0; break;
         case AHIDB_Driver: s = "ami68x"; isnum = 0; break;
         case AHIDB_Author: s = "ami68x"; isnum = 0; break;

@@ -95,6 +95,7 @@ int main(int argc, char **argv)
     long first = argc > 3 ? atol(argv[3]) : 0;
     loopmode = getenv("JITTEST_LOOP") != NULL;
     rs = argc > 2 ? strtoull(argv[2], NULL, 0) : 88172645463325252ull;
+    setenv("AMI68X_STRICTMEM", "1", 1);   /* no Zorro II zero memory: out-of-range accesses are skipped */
     mem_init(1);
     translate_init();
     jit_init();

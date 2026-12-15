@@ -183,6 +183,11 @@ static void pic_structs(dto_t *d)
     wr8(d->bmhd + 14, (uint32_t)(p->xaspect ? p->xaspect : 1)); wr8(d->bmhd + 15, (uint32_t)(p->yaspect ? p->yaspect : 1));
     wr16(d->bmhd + 16, (uint32_t)p->w); wr16(d->bmhd + 18, (uint32_t)p->h);
     int n = p->ncolors;
+    if (p->rgb && !n) {               /* truecolor: a 3-3-2 table, as picture.datatype gives V42 programs */
+        for (int i = 0; i < 256; i++)
+            p->pal[i] = (uint32_t)((i >> 5) * 255 / 7) << 16 | (uint32_t)(((i >> 2) & 7) * 255 / 7) << 8 | (uint32_t)((i & 3) * 255 / 3);
+        n = 256;
+    }
     if (n > 0) {
         if (!d->colregs) d->colregs = mem_alloc(3 * 256, MEMF_PUBLIC | MEMF_CLEAR);
         if (!d->cregs) d->cregs = mem_alloc(12 * 256, MEMF_PUBLIC | MEMF_CLEAR);
@@ -440,7 +445,7 @@ static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
     case PDTA_ColorRegisters: if (d->kind != 1) return 0; v = d->colregs; break;
     case PDTA_CRegs: if (d->kind != 1) return 0; v = d->cregs; break;
     case PDTA_GRegs: case PDTA_ColorTable: case PDTA_ColorTable2: if (d->kind != 1) return 0; v = d->gregs; break;
-    case PDTA_NumColors: case PDTA_NumAlloc: if (d->kind != 1) return 0; v = (uint32_t)p->ncolors; break;
+    case PDTA_NumColors: case PDTA_NumAlloc: if (d->kind != 1) return 0; v = (uint32_t)(p->rgb && !p->ncolors ? 256 : p->ncolors); break;
     case PDTA_Remap: v = (uint32_t)d->remap; break;
     case PDTA_Screen: v = d->screen; break;
     case SDTA_VoiceHeader: if (d->kind != 2) return 0; v = d->vhdr; break;
@@ -604,7 +609,22 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
             }
         return 1;
     }
-    case DTM_FRAMEBOX: case DTM_REMOVEDTOBJECT: case DTM_SELECT: case DTM_CLEARSELECTED:
+    case DTM_FRAMEBOX: {                               /* struct FrameInfo: what the object needs */
+        uint32_t fi = rd32(msg + 12) ? rd32(msg + 12) : rd32(msg + 8);
+        if (!fi) return 0;
+        pic_t *p = &d->pic;
+        int tc = p->rgb != NULL;
+        for (int i = 0; i < 36; i += 4) wr32(fi + (uint32_t)i, 0);
+        wr32(fi, d->kind == 1 ? (p->modeid ? p->modeid : 0x8000) : 0);
+        wr16(fi + 4, 44); wr16(fi + 6, 44);
+        wr8(fi + 8, tc ? 8 : 4); wr8(fi + 9, tc ? 8 : 4); wr8(fi + 10, tc ? 8 : 4);
+        wr32(fi + 12, d->kind == 1 ? (uint32_t)p->w : 256);
+        wr32(fi + 16, d->kind == 1 ? (uint32_t)p->h : 64);
+        wr32(fi + 20, d->kind == 1 ? (uint32_t)(tc ? 24 : p->depth > 8 ? 8 : p->depth) : 1);
+        wr32(fi + 32, d->kind == 1 ? (tc ? 0 : 4u) | 2u : 0);   /* FIF_REMAPPABLE, FIF_SCROLLABLE */
+        return 1;
+    }
+    case DTM_REMOVEDTOBJECT: case DTM_SELECT: case DTM_CLEARSELECTED:
     case DTM_COPY: case DTM_PRINT: case DTM_WRITE: case DTM_GOTO:
         return 0;
     }
