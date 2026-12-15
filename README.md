@@ -103,6 +103,11 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   nelle finestre ricevono `GM_RENDER`, `GM_HITTEST`, `GM_GOACTIVE`,
   `GM_HANDLEINPUT` e `GM_GOINACTIVE`; `DrawImage`/`DrawImageState` disegnano
   anche le immagini BOOPSI. Prova: `tests/vbcc/boopsi.c`.
+* **console.device come libreria** (`OpenDevice` con unità `CONU_LIBRARY`):
+  `RawKeyConvert` con keymap USA (Shift, Caps Lock, Ctrl, sequenze CSI per
+  frecce, tasti funzione e Help) e `CDInputHandler`; `layers.library` (le
+  finestre sono superfici dell'host, quindi lock e clip non servono) e
+  `locale.library` con le funzioni di classificazione dei caratteri.
 * **Gadget proporzionali classici** (`PROPGADGET` con `PropInfo`, knob
   automatico o immagine, `ModifyProp`/`NewModifyProp`).
 * **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e

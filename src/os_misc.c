@@ -427,12 +427,125 @@ static const native_def_t ffptrans_natives[] = {
 NATIVE(lo_GetCatalogStr) { D(0) = A(1); return 0; }
 NATIVE(lo_Zero)          { D(0) = 0; return 0; }
 NATIVE(lo_Nop)           { return 0; }
+#define LO_CTYPE(name, test) NATIVE(lo_##name) { int ch = (int)(D(0) & 0xFF); D(0) = (test) ? DOSTRUE : 0; return 0; }
+LO_CTYPE(IsAlNum, isalnum(ch) || (ch >= 0xC0 && ch != 0xD7 && ch != 0xF7))
+LO_CTYPE(IsAlpha, isalpha(ch) || (ch >= 0xC0 && ch != 0xD7 && ch != 0xF7))
+LO_CTYPE(IsCntrl, ch < 32 || (ch >= 127 && ch < 160))
+LO_CTYPE(IsDigit, isdigit(ch))
+LO_CTYPE(IsGraph, (ch > 32 && ch < 127) || ch > 160)
+LO_CTYPE(IsLower, islower(ch) || (ch >= 0xDF && ch != 0xF7))
+LO_CTYPE(IsPrint, (ch >= 32 && ch < 127) || ch >= 160)
+LO_CTYPE(IsPunct, ispunct(ch) || (ch > 160 && ch < 0xC0) || ch == 0xD7 || ch == 0xF7)
+LO_CTYPE(IsSpace, isspace(ch) || ch == 0xA0)
+LO_CTYPE(IsUpper, isupper(ch) || (ch >= 0xC0 && ch <= 0xDE && ch != 0xD7))
+LO_CTYPE(IsXDigit, isxdigit(ch))
+
 static const native_def_t locale_natives[] = {
     { "GetCatalogStr", lo_GetCatalogStr }, { "OpenCatalogA", lo_Zero }, { "CloseCatalog", lo_Nop },
     { "OpenLocale", lo_Zero }, { "CloseLocale", lo_Nop },
     { "ConvToUpper", ut_ToUpper }, { "ConvToLower", ut_ToLower },
+    { "IsAlNum", lo_IsAlNum }, { "IsAlpha", lo_IsAlpha }, { "IsCntrl", lo_IsCntrl }, { "IsDigit", lo_IsDigit },
+    { "IsGraph", lo_IsGraph }, { "IsLower", lo_IsLower }, { "IsPrint", lo_IsPrint }, { "IsPunct", lo_IsPunct },
+    { "IsSpace", lo_IsSpace }, { "IsUpper", lo_IsUpper }, { "IsXDigit", lo_IsXDigit },
     { 0, 0 }
 };
+
+/* ------------------------------------------------------------------ */
+/* layers.library: windows are host surfaces, so there is nothing to lock */
+
+NATIVE(ly_NewLayerInfo) { D(0) = mem_alloc(102, MEMF_PUBLIC | MEMF_CLEAR); return 0; }
+NATIVE(ly_DisposeLayerInfo) { if (A(0)) mem_free(A(0), 102); return 0; }
+NATIVE(ly_True) { D(0) = DOSTRUE; return 0; }
+static const native_def_t layers_natives[] = {
+    { "LockLayer", lo_Nop }, { "UnlockLayer", lo_Nop }, { "LockLayers", lo_Nop }, { "UnlockLayers", lo_Nop },
+    { "LockLayerInfo", lo_Nop }, { "UnlockLayerInfo", lo_Nop }, { "InstallClipRegion", lo_Zero },
+    { "BeginUpdate", ly_True }, { "EndUpdate", lo_Nop }, { "WhichLayer", lo_Zero },
+    { "NewLayerInfo", ly_NewLayerInfo }, { "DisposeLayerInfo", ly_DisposeLayerInfo },
+    { "FattenLayerInfo", lo_Zero }, { "ThinLayerInfo", lo_Nop }, { "InitLayers", lo_Nop },
+    { "SortLayerCR", lo_Nop }, { "LayerOccluded", lo_Zero }, { "InstallLayerHook", lo_Zero },
+    { "InstallLayerInfoHook", lo_Zero },
+    { 0, 0 }
+};
+
+/* ------------------------------------------------------------------ */
+/* console.device opened as a library (unit CONU_LIBRARY = -1):        */
+/* RawKeyConvert with a US keymap                                      */
+
+static const char key_lo[0x40] = "`1234567890-=\\\0" "0" "qwertyuiop[]\0" "123" "asdfghjkl;'\0\0" "456" "\0zxcvbnm,./\0." "789";
+static const char key_hi[0x40] = "~!@#$%^&*()_+|\0" "0" "QWERTYUIOP{}\0" "123" "ASDFGHJKL:\"\0\0" "456" "\0ZXCVBNM<>?\0." "789";
+
+static int rawkey_to_ascii(int code, int qual, uint8_t *out)
+{
+    int shift = (qual & 3) != 0, caps = (qual & 4) != 0, ctrl = (qual & 8) != 0;
+    if (code < 0x40) {
+        int ch = (unsigned char)(shift ? key_hi[code] : key_lo[code]);
+        if (!ch) return 0;
+        if (caps && !shift && ch >= 'a' && ch <= 'z') ch -= 32;
+        if (ctrl && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '@' || (ch >= '[' && ch <= '_'))) ch &= 0x1F;
+        out[0] = (uint8_t)ch;
+        return 1;
+    }
+    switch (code) {
+    case 0x40: out[0] = ' '; return 1;
+    case 0x41: out[0] = 8; return 1;
+    case 0x42: out[0] = 9; return 1;
+    case 0x43: case 0x44: out[0] = 13; return 1;
+    case 0x45: out[0] = 27; return 1;
+    case 0x46: out[0] = 127; return 1;
+    case 0x4A: out[0] = '-'; return 1;
+    case 0x5A: out[0] = '('; return 1;
+    case 0x5B: out[0] = ')'; return 1;
+    case 0x5C: out[0] = '/'; return 1;
+    case 0x5D: out[0] = '*'; return 1;
+    case 0x5E: out[0] = '+'; return 1;
+    case 0x4C: case 0x4D: case 0x4E: case 0x4F: {       /* cursor keys: CSI A..D (shifted: CSI T/S/ A/ @) */
+        static const char plain[4] = { 'A', 'B', 'C', 'D' };
+        out[0] = 0x9B;
+        if (shift) {
+            if (code == 0x4C) { out[1] = 'T'; return 2; }
+            if (code == 0x4D) { out[1] = 'S'; return 2; }
+            out[1] = ' '; out[2] = code == 0x4E ? '@' : 'A'; return 3;
+        }
+        out[1] = (uint8_t)plain[code - 0x4C];
+        return 2;
+    }
+    case 0x5F: out[0] = 0x9B; out[1] = '?'; out[2] = '~'; return 3;          /* Help */
+    }
+    if (code >= 0x50 && code <= 0x59) {                  /* F1-F10: CSI n~ (shifted: CSI 1n~) */
+        int n = 0;
+        out[n++] = 0x9B;
+        if (shift) out[n++] = '1';
+        out[n++] = (uint8_t)('0' + code - 0x50);
+        out[n++] = '~';
+        return n;
+    }
+    return 0;
+}
+
+NATIVE(con_RawKeyConvert)
+{
+    uint32_t ie = A(0), buf = A(1);
+    int32_t len = (int32_t)D(1), n = 0;
+    for (; ie; ie = rd32(ie)) {
+        if (rd8(ie + 4) != 1) continue;                  /* IECLASS_RAWKEY */
+        int code = rd16(ie + 6);
+        if (code & 0x80) continue;                       /* key up */
+        uint8_t tmp[8];
+        int k = rawkey_to_ascii(code, rd16(ie + 8), tmp);
+        if (n + k > len) { D(0) = (uint32_t)-1; return 0; }
+        for (int i = 0; i < k; i++) wr8(buf + (uint32_t)(n + i), tmp[i]);
+        n += k;
+    }
+    D(0) = (uint32_t)n;
+    return 0;
+}
+
+NATIVE(con_CDInputHandler) { D(0) = A(0); return 0; }
+static const native_def_t console_natives[] = {
+    { "RawKeyConvert", con_RawKeyConvert }, { "CDInputHandler", con_CDInputHandler },
+    { 0, 0 }
+};
+static uint32_t console_base;
 
 /* ------------------------------------------------------------------ */
 /* timer.device                                                        */
@@ -504,6 +617,13 @@ uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
         wr8(io + IO_ERROR, 0);
         return 0;
     }
+    if (!strcasecmp(name, "console.device") && unit == 0xFFFFFFFFu) {     /* CONU_LIBRARY */
+        if (!console_base) console_base = make_library("console.device", 34, 40, 0);
+        wr32(io + IO_DEVICE, console_base);
+        wr32(io + IO_UNIT, 0);
+        wr8(io + IO_ERROR, 0);
+        return 0;
+    }
     if (g_verbose) warn("OpenDevice(\"%s\", %u): device not available", name, unit);
     wr8(io + IO_ERROR, 0xFF);   /* IOERR_OPENFAIL */
     return (uint32_t)-1;
@@ -568,6 +688,8 @@ static const libspec_t known[] = {
     { "graphics.library", 552, 40, gfx_lib_init },
     { "gadtools.library", 64, 40, NULL },
     { "asl.library", 64, 40, NULL },
+    { "locale.library", 64, 38, NULL },
+    { "layers.library", 64, 40, NULL },
     { "icon.library", 64, 40, NULL },
     { "workbench.library", 64, 40, NULL },
     { 0, 0, 0, NULL }
@@ -608,4 +730,6 @@ void misc_init(void)
     hle_register("mathtrans.library", ffptrans_natives);
     hle_register("locale.library", locale_natives);
     hle_register("timer.device", timer_natives);
+    hle_register("console.device", console_natives);
+    hle_register("layers.library", layers_natives);
 }

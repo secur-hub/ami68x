@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -87,6 +87,12 @@ for e in "classe creata, istanza a 72" "premi" "toggle -> 1 (codice 1)" "toggle 
          "contatore -> 42 (attributo 42)" "prop -> 46" "stringa -> 77" "prop classico -> 8" \
          "aggiornamenti idcmp: si, ultimo top 46, stringa 77" "dopo SetGadgetAttrs: stringa 50" "FreeClass: ok"; do
     check boopsi "$e" "$EV6"
+done
+# console.device as a library (RawKeyConvert), layers.library, locale.library
+for e in "tasto \$20 qual \$0 -> 'a' (1)" "tasto \$20 qual \$1 -> 'A' (1)" "tasto \$01 qual \$2 -> '!' (1)" \
+         "tasto \$20 qual \$8 -> \$01 (1)" "tasto \$4c qual \$0 -> \$9b 'A' (2)" "tasto \$50 qual \$0 -> \$9b '0' '~' (3)" \
+         "tasto \$a0 qual \$0 -> (0)" "layers ok, locale ok" "IsDigit('7') si, GetCatalogStr: predefinita"; do
+    check tastiera "$e" ""
 done
 rm -rf "$W"
 exit $status
