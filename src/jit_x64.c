@@ -183,6 +183,12 @@ typedef struct { uint8_t *jcc_at; uint32_t len, resume; } stub_t;
 
 static exit_t exits[MAX_EXITS];
 static int nexits;
+/* uncommon cases of an inlined instruction: an out-of-line call of its C
+ * handler, then back to the instruction after it */
+#define MAX_SLOW 64
+typedef struct { uint8_t *jcc[3]; int njcc; const insn_t *in; uint8_t *resume; } slow_t;
+static slow_t slows[MAX_SLOW];
+static int nslows;
 static stub_t stubs[MAX_STUBS];
 static int nstubs;
 static int ef_ok;                /* host EFLAGS == 68k NZVC of the last instruction */
@@ -429,11 +435,15 @@ static int can_inline(const insn_t *in, int kind, int need)
         return in->dst.mode == EA_DREG;
     case K_MULU_W: case K_MULS_W:
         return ea_inline(&in->src);
+    case K_MOVEM_RM:
+        return ea_inline(&in->dst);
+    case K_MOVEM_MR:
+        return ea_inline(&in->src);
     case K_MULL:
         return !(in->ext & 0x400) && ea_inline(&in->src);
     case K_SHIFT:
-        if (in->src.mode == EA_DREG) return 0;              /* count in a register */
         if (in->cc == 2) return 0;                          /* ROXL/ROXR */
+        if (in->src.mode == EA_DREG && nslows >= MAX_SLOW - 1) return 0;
         if (in->cc == 0 && in->r2 && (need & F_V)) return 0; /* ASL whose V is read */
         return 1;
     }
@@ -654,8 +664,41 @@ static int emit(const insn_t *in, int kind, int need)
         /* cc: 0 AS, 1 LS, 3 RO;  r2: 1 = left */
         int ext = in->cc == 3 ? (in->r2 ? 0 : 1) : in->r2 ? 4 : (in->cc == 0 ? 7 : 5);
         int32_t d = O_D(in->r1);
-        op_m(sz == 2 ? 2 : 4, sz == 1 ? "\xC0" : "\xC1", 1, ext, MT_RBX, d);
-        e8((uint32_t)in->imm);
+        slow_t *sl = NULL;
+        if (in->src.mode == EA_DREG) {
+            /* count in a register: inline for 1 .. size-1; 0 and larger
+             * counts (68k: modulo 64, x86: modulo 32) go to the C handler */
+            sl = &slows[nslows++];
+            sl->in = in;
+            sl->njcc = 0;
+            ld(4, 0, RCX, MT_RBX, O_D(in->src.reg));
+            e8(0x83); e8(0xE1); e8(63);                             /* and ecx,63 */
+            sl->jcc[sl->njcc++] = jcc32(X_E);
+            e8(0x83); e8(0xF9); e8((uint32_t)(sz * 8 - 1));         /* cmp ecx,bits-1 */
+            sl->jcc[sl->njcc++] = jcc32(X_A);
+            op_m(sz == 2 ? 2 : 4, sz == 1 ? "\xD2" : "\xD3", 1, ext, MT_RBX, d);   /* shift [Dn],cl */
+        } else {
+            op_m(sz == 2 ? 2 : 4, sz == 1 ? "\xC0" : "\xC1", 1, ext, MT_RBX, d);
+            e8((uint32_t)in->imm);
+        }
+        if (sl) {                                   /* flags as for an immediate count, then join */
+            int r = 0;
+            if (in->cc == 3) {
+                if (need & F_C) setcc(X_B, O_C);
+                if (need & (F_N | F_Z)) { ld(sz, 0, RAX, MT_RBX, d); test_rr(sz, RAX); }
+                if (need & F_N) setcc(X_S, O_N);
+                if (need & F_Z) setcc(X_E, O_Z);
+                if (need & F_V) set_byte(O_V, 0);
+            } else {
+                if (need & F_N) setcc(X_S, O_N);
+                if (need & F_Z) setcc(X_E, O_Z);
+                if (need & F_C) setcc(X_B, O_C);
+                if (need & F_X) setcc(X_B, O_X);
+                if (need & F_V) set_byte(O_V, 0);
+            }
+            sl->resume = ep;
+            return r;
+        }
         if (in->cc == 3) {
             if (need & F_C) setcc(X_B, O_C);
             if (need & (F_N | F_Z)) { ld(sz, 0, RAX, MT_RBX, d); test_rr(sz, RAX); }
@@ -681,6 +724,54 @@ static int emit(const insn_t *in, int kind, int need)
             e8(0xF6); e8(0xD8);                                     /* neg al */
             st(1, MT_RBX, O_D(in->dst.reg), RAX);
         }
+        return 0;
+    }
+
+    case K_MOVEM_RM: {                          /* registers -> memory */
+        uint32_t mask = in->ext;
+        int nreg = __builtin_popcount(mask & 0xFFFF);
+        if (!nreg) return ef_ok;
+        if (in->dst.mode == EA_PREDEC) {
+            ld(4, 0, RCX, MT_RBX, O_A(in->dst.reg));
+            for (int i = 0; i < 16; i++) {
+                if (!(mask & (1u << i))) continue;
+                int r = 15 - i;                       /* reversed mask; An itself: its value before */
+                lea_rcx_disp(-sz);
+                ld(4, 0, RAX, MT_RBX, r < 8 ? O_D(r) : O_A(r - 8));
+                if (sz == 4) bswap_r(RAX); else rol16_8(RAX);
+                st(sz, MT_G, 0, RAX);
+            }
+            st(4, MT_RBX, O_A(in->dst.reg), RCX);     /* ecx = lowest address written */
+        } else {
+            ea_addr(&in->dst, sz);
+            mov_r_r(RDX, RCX);
+            for (int r = 0; r < 16; r++) {
+                if (!(mask & (1u << r))) continue;
+                ld(4, 0, RAX, MT_RBX, r < 8 ? O_D(r) : O_A(r - 8));
+                if (sz == 4) bswap_r(RAX); else rol16_8(RAX);
+                st(sz, MT_G, 0, RAX);
+                lea_rcx_disp(sz);
+            }
+            mov_r_r(RCX, RDX);
+        }
+        /* one self-modifying-code check for the whole range (at most 64
+         * bytes, so its two ends cover it), after every store and the
+         * register update: leaving here never splits the instruction */
+        smc_check((uint32_t)(nreg * sz), in->next);
+        return 0;
+    }
+
+    case K_MOVEM_MR: {                          /* memory -> registers */
+        uint32_t mask = in->ext;
+        if (in->src.mode == EA_POSTINC) ld(4, 0, RCX, MT_RBX, O_A(in->src.reg));
+        else ea_addr(&in->src, sz);
+        for (int r = 0; r < 16; r++) {
+            if (!(mask & (1u << r))) continue;
+            guest_ld(sz, 1, RAX);                   /* words are sign-extended */
+            st(4, MT_RBX, r < 8 ? O_D(r) : O_A(r - 8), RAX);
+            lea_rcx_disp(sz);
+        }
+        if (in->src.mode == EA_POSTINC) st(4, MT_RBX, O_A(in->src.reg), RCX);   /* wins over a loaded An */
         return 0;
     }
 
@@ -814,7 +905,9 @@ void *jit_compile(block_t *b)
 
     /* liveness of condition codes, backwards from what the successors read */
     b->xs[0] = b->xe[0] = b->xs[1] = b->xe[1] = 0;
-    int live = getenv("AMI68X_NOFLAGSCAN") ? F_ALL : live_out(b);
+    static int noscan = -1;
+    if (noscan < 0) noscan = getenv("AMI68X_NOFLAGSCAN") != NULL;
+    int live = noscan ? F_ALL : live_out(b);
     for (int i = n - 1; i >= 0; i--) {
         kind[i] = insn_kind(&b->ins[i]);
         inl[i] = can_inline(&b->ins[i], kind[i], live);
@@ -825,7 +918,7 @@ void *jit_compile(block_t *b)
     }
 
     ep = jptr;
-    nexits = nstubs = 0;
+    nexits = nstubs = nslows = 0;
     ef_ok = 0;
     overflow = 0;
     uint8_t *entry = ep;
@@ -850,6 +943,11 @@ void *jit_compile(block_t *b)
     if (!b->ins[n - 1].flow) exit_chain(b->ins[n - 1].next);
     if (overflow) return NULL;   /* nothing committed: jptr unchanged */
 
+    for (int i = 0; i < nslows; i++) {
+        for (int k = 0; k < slows[i].njcc; k++) patch32(slows[i].jcc[k], ep);
+        fallback(slows[i].in);                   /* the C handler: every flag, exit_req check */
+        jmp_to(slows[i].resume);
+    }
     for (int i = 0; i < nstubs; i++) {
         patch32(stubs[i].jcc_at, ep);
         if (stubs[i].resume != PC_ALREADY_SET) st_imm(4, O_PC, stubs[i].resume);

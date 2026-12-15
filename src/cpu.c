@@ -1378,6 +1378,8 @@ int insn_kind(const insn_t *in)
     if (f == op_jsr) return K_JSR;
     if (f == op_rts) return K_RTS;
     if (f == op_nop) return K_NOP;
+    if (f == op_movem_rm) return K_MOVEM_RM;
+    if (f == op_movem_mr) return K_MOVEM_MR;
     if (f == op_addx || f == op_subx || f == op_negx) return K_XREAD;
     if (f == op_move_to_ccr || f == op_move_to_sr || f == op_ccr_imm || f == op_rtr || f == op_rte) return K_SETCCR;
     return K_OTHER;
