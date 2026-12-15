@@ -121,6 +121,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/selftest.c` | 61 controlli: aritmetica a 32 e 64 bit, bitfield, RawDoFmt, memoria e pool, file e lock, ExNext, MatchFirst, ReadArgs, codice automodificante, librerie matematiche, segnali, variabili | 61/61, compilato per 68000 e per 68020 |
 | `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 8/8 |
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
+| **LhA 2.15** (Aminet, `util/arc/lha_68k`) | binario Amiga originale: crea, elenca, verifica ed estrae archivi | archivi letti correttamente dal `lha` di Linux, file identici byte per byte; 290 KB compressi in 63 ms |
 
 ```sh
 make test-programs   # compila i programmi Amiga di prova (gcc-m68k-linux-gnu, pyelftools)
@@ -161,8 +162,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Prossimi passi
 
-1. Verificare con software reale di Aminet (LhA, vbcc/vasm/vlink sono già
-   scaricati in `tests/aminet/`).
+1. Altro software reale di Aminet: dopo LhA, vbcc/vasm/vlink (già scaricati
+   in `tests/aminet/`). Implementare `DoPkt` (pacchetti AmigaDOS a basso livello).
 2. Intuition e graphics su SDL: finestre Amiga come finestre native, come
    faceva Rosetta con Carbon.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
