@@ -228,9 +228,10 @@ Le istruzioni vengono poi raggruppate in blocchi base messi in cache
   successivi (decodificando le loro prime istruzioni): i flag che nessuno
   legge non vengono calcolati; il codice successivo esaminato diventa una
   dipendenza del blocco, così se viene modificato il blocco si ritraduce;
-* nei **cicli** (blocchi che saltano al proprio inizio) tiene i registri 68k
-  più usati in registri x86 per tutto il ciclo, riscrivendoli nella
-  `cpu_t` solo all'uscita o prima di chiamare un handler C;
+* tiene i registri 68k più usati in **registri x86**: nei cicli (blocchi che
+  saltano al proprio inizio) per tutto il ciclo, negli altri blocchi quando un
+  registro viene usato almeno tre volte; li riscrive nella `cpu_t` solo
+  all'uscita o prima di chiamare un handler C;
 * esegue `cmp` + `bcc` con un solo `jcc` x86 quando i flag host sono ancora validi;
 * **concatena i blocchi**: le uscite verso indirizzi noti diventano un solo
   `jmp` verso il blocco successivo, collegato la prima volta; il salvataggio
@@ -359,10 +360,10 @@ di circa 2,5 ms):
 |---|---:|---:|
 | vamos (CPU Musashi in C + OS in Python) | 2457 ms | 1302 ms |
 | ami68x, solo interprete (`-i`) | 1128 ms | 633 ms |
-| **ami68x, JIT** | **170 ms** | **80 ms** |
+| **ami68x, JIT** | **112 ms** | **74 ms** |
 | stesso C compilato nativo x86-64 `gcc -O2` | — | 25 ms |
 
-Il JIT è circa 15 volte più veloce di Musashi e circa 3 volte più lento del
+Il JIT è circa 20 volte più veloce di Musashi e circa 3 volte più lento del
 codice nativo ottimizzato. Sui programmi reali conta anche il sistema: la
 compilazione completa di un programma GadTools con vbcc (frontend,
 compilatore, assembler e linker come processi figli) richiede circa 150 ms.
@@ -395,7 +396,8 @@ tradotta inline.
 
 1. `DoPkt` e handler AmigaDOS veri (`ACTION_`), priorità dei task.
 2. MUI e reqtools (servono a provarli i binari di Aminet).
-3. Registri 68k nei registri x86 in tutti i blocchi, non solo nei cicli.
+3. Analisi dei flag che segue i salti nei blocchi successivi; registri tenuti
+   nei registri x86 anche tra un blocco e l'altro.
 4. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura
