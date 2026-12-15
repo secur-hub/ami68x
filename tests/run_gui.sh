@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -93,6 +93,14 @@ for e in "tasto \$20 qual \$0 -> 'a' (1)" "tasto \$20 qual \$1 -> 'A' (1)" "tast
          "tasto \$20 qual \$8 -> \$01 (1)" "tasto \$4c qual \$0 -> \$9b 'A' (2)" "tasto \$50 qual \$0 -> \$9b '0' '~' (3)" \
          "tasto \$a0 qual \$0 -> (0)" "layers ok, locale ok" "IsDigit('7') si, GetCatalogStr: predefinita"; do
     check tastiera "$e" ""
+done
+# multitasking: CreateNewProc, messages, FindTask, NP_ExitCode, CreateTask
+# ping-pong, asynchronous timer.device, SYS_Asynch and Run
+for e in "processo creato: si" "FindTask trova il figlio: si" "figlio: parto" "il figlio ha lavorato durante Delay: si" \
+         "somma dal figlio: 705082704" "figlio: fine" "codice di uscita del figlio: 107" "figlio terminato: si" \
+         "ping-pong: 5 scambi" "timer in corso subito dopo SendIO: si" "timer scaduto: si, errore 0" "AbortIO: errore -2" \
+         "SystemTags asincrono: 0" "uscita del comando: asincrono" "[CLI " "uscita di Run: run" "fine"; do
+    check processi "$e" ""
 done
 rm -rf "$W"
 exit $status

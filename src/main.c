@@ -17,6 +17,7 @@ static int show_stats;
 __attribute__((noreturn)) void os_exit(int code)
 {
     dos_child_exit(code);   /* a program started by SystemTagList(): back to its parent */
+    if (!exec_is_main_task()) dos_process_exit(code);   /* Exit() in a process of its own */
     dos_flush_all();
     fflush(stdout);
     intui_shutdown();

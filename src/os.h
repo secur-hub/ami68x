@@ -137,6 +137,27 @@ uint32_t hle_stub_for(const char *lib, const char *fn);   /* address of a native
 extern uint32_t g_execbase, g_dosbase, g_this_task;
 uint32_t exec_this_task(void);
 void     exec_signal(uint32_t task, uint32_t sigs);
+/* multitasking (os_task.c) */
+int      exec_mt_active(void);                       /* more than one task alive */
+int      exec_is_main_task(void);
+uint32_t exec_main_task(void);
+uint32_t exec_spawn(uint32_t task, const cpu_t *init, void *dosctx);
+__attribute__((noreturn)) void exec_task_exit(void);
+void     exec_kill_task(uint32_t task);
+void     exec_block(uint32_t mask, uint64_t delay_us);
+void     exec_sleep_us(uint64_t us);
+void     exec_maybe_yield(void);
+uint32_t exec_find_task(const char *name);
+void     exec_timer_add(uint32_t io, uint64_t delay_us);
+int      exec_timer_remove(uint32_t io);
+int      exec_timer_pending(uint32_t io);
+void     exec_timer_poll(void);
+uint64_t exec_timer_wait_us(void);
+/* dos.library per-process host state (os_dos.c) */
+void    *dos_ctx_new(void);
+void     dos_ctx_switch(void *ctx);
+void     dos_ctx_free(void *ctx);
+__attribute__((noreturn)) void dos_process_exit(int code);
 uint32_t exec_wait(cpu_t *c, uint32_t mask);
 void     exec_put_msg(uint32_t port, uint32_t msg);
 void     exec_reply_msg(uint32_t msg);

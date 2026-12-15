@@ -649,15 +649,13 @@ void dev_beginio(cpu_t *c, uint32_t io)
                 uint64_t cur = (uint64_t)(now.tv_sec + tm.tm_gmtoff - 252460800L) * 1000000 + (uint64_t)now.tv_usec;
                 us = us > cur ? us - cur : 0;
             }
-            dos_flush_all();
-            while (us) {
-                os_check_break();
-                uint64_t step = us > 50000 ? 50000 : us;
-                struct timespec ts = { (time_t)(step / 1000000), (long)(step % 1000000) * 1000 };
-                nanosleep(&ts, NULL);
-                us -= step;
-                if (rd32(g_this_task + TC_SIGRECVD) & SIGBREAKF_CTRL_C) break;
+            if (!(rd8(io + IO_FLAGS) & 1)) {   /* SendIO: replied when it expires */
+                wr8(io + LN_TYPE, NT_MESSAGE);
+                exec_timer_add(io, us);
+                return;
             }
+            dos_flush_all();
+            exec_sleep_us(us);                 /* DoIO: other tasks and windows keep running */
             return;
         }
         case 10: get_systime(tv); return;   /* TR_GETSYSTIME */

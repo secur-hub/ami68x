@@ -22,6 +22,26 @@
 uint32_t g_dosbase;
 
 /* error codes */
+/* dos.library state kept per process (multitasking: os_task.c switches it) */
+typedef struct childctx childctx_t;
+typedef struct {
+    char *pname;
+    char *aline;                 /* "args\n" as passed to the program */
+    childctx_t *cstack[16];      /* synchronous children (SystemTagList) */
+    int cdepth;
+    /* processes from CreateNewProc */
+    uint32_t in, out, err;       /* handles to close at exit, or 0 */
+    uint32_t curdir, homedir;    /* locks to free at exit */
+    uint32_t seglist;            /* NP_FreeSeglist */
+    uint32_t stack, stacksize;
+    uint32_t exitcode, exitdata; /* NP_ExitCode */
+} dosctx_t;
+static dosctx_t dc_main, *dc = &dc_main;
+#define prog_name (dc->pname)
+#define arg_line (dc->aline)
+#define child_stack (dc->cstack)
+#define child_depth (dc->cdepth)
+
 #define ERROR_NO_FREE_STORE        103
 #define ERROR_BAD_TEMPLATE         114
 #define ERROR_BAD_NUMBER           115
@@ -1251,10 +1271,7 @@ NATIVE(dos_DateStamp)
 NATIVE(dos_Delay)
 {
     dos_flush_all();
-    for (uint32_t t = D(1); t; t--) {          /* 1/50 s ticks; keep windows responsive */
-        if (g_gui_pump) g_gui_pump(0);
-        usleep(20000u);
-    }
+    exec_sleep_us((uint64_t)D(1) * 20000u);   /* 1/50 s ticks; windows and other tasks keep running */
     return 0;
 }
 
@@ -1501,8 +1518,6 @@ NATIVE(dos_DeleteVar)
 
 NATIVE(dos_FindVar) { D(0) = 0; return 0; }
 
-static char *prog_name;
-static char *arg_line;   /* "args\n" as passed to the program */
 
 NATIVE(dos_GetProgramName)
 {
@@ -2292,9 +2307,7 @@ NATIVE(dos_RunCommand)
 /* PROGDIR:, and the caller's process state is restored afterwards.    */
 /* Exit() in the child unwinds back here with longjmp.                 */
 
-typedef struct { jmp_buf jb; int code; } childctx_t;
-static childctx_t *child_stack[16];
-static int child_depth;
+struct childctx { jmp_buf jb; int code; };
 
 static char *cmd_path[16];   /* host directories searched for commands */
 static int ncmd_path;
@@ -2511,12 +2524,22 @@ static int32_t builtin_delete(const char *args, uint32_t out)
     return failed ? 10 : 0;
 }
 
+static int32_t spawn_shell(cpu_t *c, const char *text, uint32_t in, uint32_t out, int closeio);
+
 /* Run one shell command line. Returns the command's return code, or -1. */
 static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
 {
     const char *p = line;
     while (*p == ' ' || *p == '\t') p++;
     if (!*p || *p == ';' || *p == '\n') return 0;
+
+    /* Run <command>: in a process of its own */
+    if (!strncasecmp(p, "run", 3) && (p[3] == ' ' || p[3] == '\t')) {
+        int32_t num = spawn_shell(c, p + 4, 0, out, 0);
+        char msg[32];
+        if (num > 0) { snprintf(msg, sizeof msg, "[CLI %d]\n", (int)num); out_str(out, msg); return 0; }
+        return 20;
+    }
 
     /* command name */
     char cmd[PATH_MAX];
@@ -2600,7 +2623,7 @@ static int32_t shell_script(cpu_t *c, const char *text, uint32_t in, uint32_t ou
 /* SystemTagList(command, tags) */
 NATIVE(dos_SystemTagList)
 {
-    uint32_t in = 0, out = 0;
+    uint32_t in = 0, out = 0, async = 0;
     for (uint32_t t = D(2); t;) {
         uint32_t tag = rd32(t), val = rd32(t + 4);
         if (tag == 0) break;                          /* TAG_DONE */
@@ -2608,9 +2631,15 @@ NATIVE(dos_SystemTagList)
         if (tag == 3) { t += 8 * (val + 1); continue; } /* TAG_SKIP */
         if (tag == 0x80000021u) in = val;              /* SYS_Input */
         if (tag == 0x80000022u) out = val;             /* SYS_Output */
+        if (tag == 0x80000023u) async = val;           /* SYS_Asynch */
         t += 8;
     }
     char *cmd = host_str(D(1));
+    if (async) {                                       /* runs on: the handles are its own now */
+        D(0) = spawn_shell(c, cmd, in, out, 1) > 0 ? 0 : (uint32_t)-1;
+        free(cmd);
+        return 0;
+    }
     D(0) = (uint32_t)shell_script(c, cmd, in, out);
     free(cmd);
     return 0;
@@ -2625,7 +2654,270 @@ NATIVE(dos_Execute)
     D(0) = DOSTRUE;
     return 0;
 }
-NATIVE(dos_CreateNewProc)  { warn("CreateNewProc(): multitasking is not supported in this prototype"); D(0) = 0; return 0; }
+/* ------------------------------------------------------------------ */
+/* Processes: CreateNewProc / CreateProc start a new exec task with a  */
+/* Process structure; it runs concurrently (os_task.c).               */
+
+#define NP_Seglist     0x800003E9u
+#define NP_FreeSeglist 0x800003EAu
+#define NP_Entry       0x800003EBu
+#define NP_Input       0x800003ECu
+#define NP_Output      0x800003EDu
+#define NP_CloseInput  0x800003EEu
+#define NP_CloseOutput 0x800003EFu
+#define NP_Error       0x800003F0u
+#define NP_CloseError  0x800003F1u
+#define NP_CurrentDir  0x800003F2u
+#define NP_StackSize   0x800003F3u
+#define NP_Name        0x800003F4u
+#define NP_Priority    0x800003F5u
+#define NP_ConsoleTask 0x800003F6u
+#define NP_WindowPtr   0x800003F7u
+#define NP_HomeDir     0x800003F8u
+#define NP_Cli         0x800003FAu
+#define NP_CommandName 0x800003FCu
+#define NP_Arguments   0x800003FDu
+#define NP_ExitCode    0x80000400u
+#define NP_ExitData    0x80000401u
+#define PR_FLAGS 192
+#define PR_EXITCODE 196
+#define PR_EXITDATA 200
+
+void *dos_ctx_new(void) { return calloc(1, sizeof(dosctx_t)); }
+void dos_ctx_switch(void *ctx) { dc = ctx ? ctx : &dc_main; }
+void dos_ctx_free(void *ctx)
+{
+    dosctx_t *x = ctx;
+    if (!x) return;
+    free(x->pname);
+    free(x->aline);
+    free(x);
+}
+
+static uint32_t next_tag_dos(uint32_t *pp)
+{
+    for (int guard = 0; guard < 1000; guard++) {
+        uint32_t p = *pp;
+        if (!p) return 0;
+        uint32_t tag = rd32(p);
+        switch (tag) {
+        case 0: return 0;
+        case 1: *pp = p + 8; continue;                      /* TAG_IGNORE */
+        case 2: *pp = rd32(p + 4); continue;                /* TAG_MORE */
+        case 3: *pp = p + 8 + 8 * rd32(p + 4); continue;    /* TAG_SKIP */
+        default: *pp = p + 8; return p;
+        }
+    }
+    return 0;
+}
+
+static uint32_t new_process(cpu_t *c, uint32_t tags, int *ok)
+{
+    (void)c;
+    uint32_t parent = cur_proc();
+    uint32_t seglist = 0, entry = 0, stacksize = 4000, name = 0, args = 0, cmdname = 0;
+    uint32_t in = 0, out = 0, err = 0, curdir = 0, homedir = 0, exitcode = 0, exitdata = 0, winptr = rd32(parent + PR_WINDOWPTR);
+    int have_in = 0, have_out = 0, have_err = 0, have_cd = 0, have_home = 0, have_free = 0;
+    int closein = 1, closeout = 1, closeerr = 1, freeseg = 0, cli = 0, pri = 0;
+    for (uint32_t p = tags, t; (t = next_tag_dos(&p));) {
+        uint32_t v = rd32(t + 4);
+        switch (rd32(t)) {
+        case NP_Seglist: seglist = v; break;
+        case NP_FreeSeglist: freeseg = v != 0; have_free = 1; break;
+        case NP_Entry: entry = v; break;
+        case NP_Input: in = v; have_in = 1; break;
+        case NP_Output: out = v; have_out = 1; break;
+        case NP_Error: err = v; have_err = 1; break;
+        case NP_CloseInput: closein = v != 0; break;
+        case NP_CloseOutput: closeout = v != 0; break;
+        case NP_CloseError: closeerr = v != 0; break;
+        case NP_CurrentDir: curdir = v; have_cd = 1; break;
+        case NP_HomeDir: homedir = v; have_home = 1; break;
+        case NP_StackSize: stacksize = v; break;
+        case NP_Name: name = v; break;
+        case NP_Priority: pri = (int)(int8_t)v; break;
+        case NP_WindowPtr: winptr = v; break;
+        case NP_Cli: cli = v != 0; break;
+        case NP_CommandName: cmdname = v; break;
+        case NP_Arguments: args = v; break;
+        case NP_ExitCode: exitcode = v; break;
+        case NP_ExitData: exitdata = v; break;
+        }
+    }
+    *ok = 0;
+    if (!seglist && !entry) return 0;
+    if (seglist && !have_free) freeseg = 1;
+    if (stacksize < 8192) stacksize = 8192;
+    stacksize = (stacksize + 3) & ~3u;
+    /* defaults: NIL: for input and output, as AmigaDOS does */
+    if (!have_in) { in = open_special("NIL:", 1005); closein = 1; }
+    if (!have_out) { out = open_special("NIL:", 1006); closeout = 1; }
+    if (!have_err) { err = out; closeerr = 0; }
+    if (!have_cd) curdir = lk_new(lk_path(rd32(parent + PR_CURRENTDIR)), SHARED_LOCK);
+    if (!have_home && rd32(parent + PR_HOMEDIR)) homedir = lk_new(lk_path(rd32(parent + PR_HOMEDIR)), SHARED_LOCK);
+
+    uint32_t pr = mem_alloc(228, MEMF_PUBLIC | MEMF_CLEAR);
+    char *hname = name ? host_str(name) : strdup("New Process");
+    wr8(pr + LN_TYPE, NT_PROCESS);
+    wr8(pr + LN_PRI, (uint32_t)pri);
+    wr32(pr + LN_NAME, guest_strdup(hname));
+    wr32(pr + TC_SIGALLOC, 0x0000FFFF);
+    list_init(pr + 74);
+    wr8(pr + PR_MSGPORT + LN_TYPE, NT_MSGPORT);
+    wr8(pr + PR_MSGPORT + MP_SIGBIT, 8);
+    wr32(pr + PR_MSGPORT + MP_SIGTASK, pr);
+    list_init(pr + PR_MSGPORT + MP_MSGLIST);
+    list_init(pr + 208);
+    wr32(pr + PR_STACKSIZE, stacksize);
+    wr32(pr + PR_CONSOLETASK, rd32(parent + PR_CONSOLETASK));
+    wr32(pr + PR_WINDOWPTR, winptr);
+    wr32(pr + PR_CIS, in);
+    wr32(pr + PR_COS, out);
+    wr32(pr + PR_CES, err);
+    wr32(pr + PR_CURRENTDIR, curdir);
+    wr32(pr + PR_HOMEDIR, homedir);
+    wr32(pr + PR_EXITCODE, exitcode);
+    wr32(pr + PR_EXITDATA, exitdata);
+    static int tasknum = 1;
+    wr32(pr + 140, (uint32_t)++tasknum);
+    char *hargs = args ? host_str(args) : strdup("");
+    wr32(pr + PR_ARGUMENTS, guest_strdup(hargs));
+    if (cli) {
+        uint32_t pcli = BADDR(rd32(parent + PR_CLI)), ncli = mem_alloc(64, MEMF_PUBLIC | MEMF_CLEAR);
+        if (pcli) for (uint32_t i = 0; i < 64; i += 4) wr32(ncli + i, rd32(pcli + i));
+        char *cn = cmdname ? host_str(cmdname) : strdup(hname);
+        wr32(ncli + CLI_COMMANDNAME, guest_bstr(cn));
+        free(cn);
+        if (!pcli) { wr32(ncli + CLI_SETNAME, guest_bstr("SYS:")); wr32(ncli + CLI_DEFAULTSTACK, stacksize / 4); }
+        wr32(ncli + CLI_STANDARDINPUT, in);
+        wr32(ncli + CLI_CURRENTINPUT, in);
+        wr32(ncli + CLI_STANDARDOUTPUT, out);
+        wr32(ncli + CLI_CURRENTOUTPUT, out);
+        wr32(ncli + CLI_MODULE, seglist);
+        wr32(pr + PR_CLI, MKBADDR(ncli));
+    }
+    uint32_t stack = mem_alloc(stacksize, MEMF_PUBLIC);
+    if (!stack) { free(hname); free(hargs); return 0; }
+    uint32_t top = stack + stacksize;
+    wr32(pr + TC_SPLOWER, stack);
+    wr32(pr + TC_SPUPPER, top);
+    static uint32_t exit_stub;
+    if (!exit_stub) exit_stub = hle_stub_for("dos.library", "__process_exit");
+    wr32(top - 8, exit_stub);                      /* return address */
+    wr32(top - 4, stacksize);                      /* 4(sp) = stack size */
+    wr32(pr + PR_RETURNADDR, top - 8);
+
+    dosctx_t *x = dos_ctx_new();
+    x->pname = strdup(hname);
+    size_t al = strlen(hargs);
+    x->aline = malloc(al + 2);
+    snprintf(x->aline, al + 2, "%s%s", hargs, al && hargs[al - 1] == '\n' ? "" : "\n");
+    x->in = closein ? in : 0;
+    x->out = closeout ? out : 0;
+    x->err = closeerr && err != out ? err : 0;
+    x->curdir = curdir;
+    x->homedir = homedir;
+    x->seglist = freeseg ? seglist : 0;
+    x->stack = stack;
+    x->stacksize = stacksize;
+    x->exitcode = exitcode;
+    x->exitdata = exitdata;
+
+    cpu_t init;
+    cpu_reset(&init);
+    init.a[7] = top - 8;
+    init.d[0] = (uint32_t)al;
+    init.a[0] = rd32(pr + PR_ARGUMENTS);
+    init.a[6] = g_execbase;
+    init.pc = entry ? entry : BADDR(seglist) + 4;
+    if (g_verbose) warn("CreateNewProc: \"%s\" at $%08x", hname, init.pc);
+    free(hname);
+    free(hargs);
+    if (!exec_spawn(pr, &init, x)) { dos_ctx_free(x); return 0; }
+    *ok = 1;
+    return pr;
+}
+
+/* the end of a process: its code returned, or it called Exit() */
+__attribute__((noreturn)) void dos_process_exit(int code)
+{
+    cpu_t *c = &g_cpu;
+    dosctx_t *x = dc;
+    if (x->exitcode) {                              /* NP_ExitCode(rc, data) */
+        c->d[0] = (uint32_t)code;
+        c->d[1] = x->exitdata;
+        cpu_call(c, x->exitcode);
+    }
+    dos_flush_all();
+    uint32_t hs[3] = { x->in, x->out, x->err };
+    for (int i = 0; i < 3; i++) {
+        hfile_t *h = hs[i] ? hf_get(hs[i]) : NULL;
+        if (h && hs[i] != fh_stdin && hs[i] != fh_stdout && hs[i] != fh_stderr) hf_close(h);
+    }
+    if (x->curdir) lk_free(x->curdir);
+    if (x->homedir) lk_free(x->homedir);
+    if (x->seglist) unload_seg(x->seglist);
+    x->in = x->out = x->err = x->curdir = x->homedir = x->seglist = 0;
+    exec_task_exit();                               /* the guest stack goes with the task */
+}
+
+NATIVE(dos_ProcessExit) { dos_process_exit((int)D(0)); }
+
+/* entry of a background shell process: run the command line it was given */
+NATIVE(dos_ShellEntry)
+{
+    char *text = host_str(A(0));
+    uint32_t pr = cur_proc();
+    D(0) = (uint32_t)shell_script(c, text, rd32(pr + PR_CIS), rd32(pr + PR_COS));
+    free(text);
+    return 0;
+}
+
+/* SystemTagList(SYS_Asynch) and Run: returns the new process number, or 0 */
+static int32_t spawn_shell(cpu_t *c, const char *text, uint32_t in, uint32_t out, int closeio)
+{
+    static uint32_t entry;
+    if (!entry) entry = hle_stub_for("dos.library", "__shell_entry");
+    uint32_t pr = cur_proc();
+    if (!in) { in = open_special("NIL:", 1005); }
+    int closein = closeio || !rd32(pr + PR_CIS) || in != rd32(pr + PR_CIS);
+    if (!out) { out = rd32(pr + PR_COS); }
+    uint32_t gtext = guest_strdup(text), name = guest_strdup("Background CLI");
+    uint32_t pairs[][2] = {
+        { NP_Entry, entry }, { NP_Arguments, gtext }, { NP_Name, name }, { NP_Cli, 1 },
+        { NP_Input, in }, { NP_Output, out }, { NP_CloseInput, (uint32_t)closein }, { NP_CloseOutput, (uint32_t)closeio },
+        { NP_StackSize, 65536 }, { 0, 0 } };
+    uint32_t n = sizeof pairs / sizeof *pairs, t = mem_alloc(8 * n, MEMF_PUBLIC | MEMF_CLEAR);
+    for (uint32_t i = 0; i < n; i++) { wr32(t + 8 * i, pairs[i][0]); wr32(t + 8 * i + 4, pairs[i][1]); }
+    int ok;
+    uint32_t np = new_process(c, t, &ok);
+    mem_free(t, 8 * n);
+    return np ? (int32_t)rd32(np + 140) : 0;
+}
+
+NATIVE(dos_CreateNewProc)
+{
+    int ok;
+    D(0) = new_process(c, D(1), &ok);
+    if (!ok) dos_ioerr_set(ERROR_NO_FREE_STORE);
+    return 0;
+}
+
+/* CreateProc(name, pri, seglist, stacksize): returns the process' MsgPort */
+NATIVE(dos_CreateProc)
+{
+    uint32_t t = mem_alloc(5 * 8, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(t, NP_Name); wr32(t + 4, D(1));
+    wr32(t + 8, NP_Priority); wr32(t + 12, D(2));
+    wr32(t + 16, NP_Seglist); wr32(t + 20, D(3));
+    wr32(t + 24, NP_StackSize); wr32(t + 28, D(4));
+    wr32(t + 32, NP_FreeSeglist); wr32(t + 36, 0);
+    int ok;
+    uint32_t pr = new_process(c, t, &ok);
+    mem_free(t, 5 * 8);
+    D(0) = pr ? pr + PR_MSGPORT : 0;
+    return 0;
+}
 NATIVE(dos_GetDeviceProc)  { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); D(0) = 0; return 0; }
 NATIVE(dos_LockDosList)    { D(0) = 0; return 0; }
 NATIVE(dos_NextDosEntry)   { D(0) = 0; return 0; }
@@ -2668,7 +2960,8 @@ static const native_def_t dos_natives[] = {
     { "NameFromFH", dos_NameFromFH }, { "SameLock", dos_SameLock }, { "SetMode", dos_True },
     { "ExAll", dos_ExAll }, { "ExAllEnd", dos_ExAllEnd }, { "SetFileSize", dos_SetFileSize },
     { "SetIoErr", dos_SetIoErr }, { "Fault", dos_Fault }, { "PrintFault", dos_PrintFault },
-    { "Cli", dos_Cli }, { "CreateNewProc", dos_CreateNewProc }, { "RunCommand", dos_RunCommand },
+    { "Cli", dos_Cli }, { "CreateNewProc", dos_CreateNewProc }, { "CreateProc", dos_CreateProc },
+    { "__process_exit", dos_ProcessExit }, { "__shell_entry", dos_ShellEntry }, { "RunCommand", dos_RunCommand },
     { "GetConsoleTask", dos_GetConsoleTask }, { "SetConsoleTask", dos_Zero },
     { "GetFileSysTask", dos_GetFileSysTask }, { "SetFileSysTask", dos_Zero },
     { "GetArgStr", dos_GetArgStr }, { "SetArgStr", dos_SetArgStr }, { "FindCliProc", dos_FindCliProc },
