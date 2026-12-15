@@ -922,6 +922,19 @@ NATIVE(dos_Lock)
 
 NATIVE(dos_UnLock) { lk_free(D(1)); return 0; }
 
+/* --- helpers for asl.library --- */
+char *dos_to_host(const char *apath) { return amiga_to_host(apath, cur_dir_host()); }
+void dos_to_amiga(const char *host, char *out, size_t max) { host_to_amiga(host, out, max); }
+uint32_t dos_lock_host(const char *host) { return lk_new(host, SHARED_LOCK); }
+void dos_unlock(uint32_t bptr) { lk_free(bptr); }
+int dos_assign_get(int i, const char **name, const char **host)
+{
+    if (i < 0 || i >= nassigns) return 0;
+    *name = assigns[i].name;
+    *host = assigns[i].host;
+    return 1;
+}
+
 NATIVE(dos_DupLock)
 {
     if (!D(1)) { D(0) = lk_new(sys_root(), SHARED_LOCK); return 0; }

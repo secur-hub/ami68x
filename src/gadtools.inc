@@ -87,6 +87,8 @@ struct gtgad {
     int depth, coloroffset, spacing;
     int pressed, inside, part, grab;      /* mouse tracking */
     uint32_t alloc[4], allocsz[4];        /* guest memory owned by this gadget */
+    const uint8_t *marks;                 /* listview: extra highlighted rows (ASL multi-select) */
+    int nmarks;
 };
 
 #define MAXGT 256
@@ -331,7 +333,7 @@ static void gt_render(iwin_t *iw, gtgad_t *gt)
         gt_bevel(iw, x, y, lw, h, 1);
         for (int r = 0; r < rows && gt->top + r < gt->total; r++) {
             int idx = gt->top + r, ry = y + 2 + r * LV_ROW;
-            int sel = gt->showsel && idx == gt->selected;
+            int sel = (gt->showsel && idx == gt->selected) || (gt->marks && idx < gt->nmarks && gt->marks[idx]);
             if (sel) gfx_rp_fill(rp, x + 2, ry, x + lw - 3, ry + LV_ROW - 1, pen(s, P_FILL), JAM2);
             char *t = host_str(list_nth_name(gt->labels, idx));
             int n = (int)strlen(t), room = (lw - 8) / 8;
