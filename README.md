@@ -636,8 +636,10 @@ make windows SDL2_WIN=SDL2-2.30.9/x86_64-w64-mingw32 PNG_WIN=prefisso   # -> ami
 
 `tools/build-windows.sh` fa tutto da solo (scarica SDL2, zlib e libpng
 controllandone lo SHA-256, le compila e prepara `ami68x-windows.zip`), e il
-workflow `.github/workflows/windows.yml` lo esegue su GitHub: a ogni tag `v*`
-lo zip viene allegato alla Release di quel tag.
+workflow `.github/workflows/windows.yml` lo esegue su GitHub: quando si
+pubblica una Release, lo zip compilato dal suo tag le viene allegato.
+
+Scaricabile da: https://github.com/secur-hub/ami68x/releases/latest
 
 `PNG_WIN`, facoltativo, è la cartella dove sono installate zlib e libpng
 compilate con mingw (per le immagini PNG dei datatypes). Il risultato usa solo

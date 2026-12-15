@@ -1,11 +1,12 @@
-# ami68x.exe for Windows, built from the repository's sources: on every tag
-# v* it is attached to that tag's GitHub Release (created if missing); run by
-# hand (Actions -> Windows -> Run workflow) it is kept as a workflow artifact.
+# ami68x.exe for Windows, built from the repository's sources: when a GitHub
+# Release is published, ami68x-windows.zip is built from its tag and attached
+# to it; run by hand (Actions -> Windows -> Run workflow) it is kept as a
+# workflow artifact.
 name: Windows
 
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -30,13 +31,8 @@ jobs:
           path: ami68x-windows.zip
 
       - name: attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ami68x-windows.zip --clobber
-          else
-            gh release create "$TAG" ami68x-windows.zip --title "ami68x $TAG per Windows" --notes-file dist/windows/release.md
-          fi
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" ami68x-windows.zip --clobber
