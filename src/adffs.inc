@@ -1614,12 +1614,13 @@ static char *boot_prog;
 
 static uint32_t boot_seg;                          /* a program already loaded from the host */
 static char *defer_name[32], *defer_target[32];
+static int defer_quiet[32];
 static int ndefer;
 
 /* -A NAME=DEV:path to a mounted device: made once its handler can answer */
-void dos_defer_assign(const char *name, const char *target)
+void dos_defer_assign(const char *name, const char *target, int quiet)
 {
-    if (ndefer < 32) { defer_name[ndefer] = strdup(name); defer_target[ndefer++] = strdup(target); }
+    if (ndefer < 32) { defer_quiet[ndefer] = quiet; defer_name[ndefer] = strdup(name); defer_target[ndefer++] = strdup(target); }
 }
 int dos_deferred_assigns(void) { return ndefer; }
 
@@ -1627,9 +1628,11 @@ NATIVE(afs_boot)
 {
     for (int i = 0; i < ndefer; i++) {
         uint32_t l = dos_lock_amiga(defer_target[i]);
-        if (!l || !hd_assign_lock(defer_name[i], l)) {
+        int ok = l && hd_assign_lock(defer_name[i], l);
+        if (ok && !strcasecmp(defer_name[i], "SYS")) sys_on_disk = 1;
+        if (!ok) {
             if (l) any_unlock(l);
-            fprintf(stderr, "ami68x: -A %s=%s: %s\n", defer_name[i], defer_target[i], l ? "not on a mounted device" : "not found");
+            if (!defer_quiet[i]) fprintf(stderr, "ami68x: -A %s=%s: %s\n", defer_name[i], defer_target[i], l ? "not on a mounted device" : "not found");
         }
     }
     uint32_t seg = boot_seg;

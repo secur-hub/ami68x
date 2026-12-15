@@ -452,7 +452,7 @@ static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
     case SDTA_SignalTask: v = d->sigtask; break;
     case SDTA_SignalBit: v = d->sigmask; break;
     case SDTA_BitsPerSample: v = (uint32_t)(d->bits ? d->bits : 8); break;
-    default: return 0;
+    default: if (g_verbose) warn("datatype: no attribute $%x", tag); return 0;
     }
     if (store) wr32(store, v);
     return 1;
@@ -551,6 +551,18 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
     case GM_LAYOUT: case DTM_PROCLAYOUT: case DTM_ASYNCLAYOUT: {
         uint32_t gi = rd32(msg + 4);
         if (d->kind == 1) pic_layout(d, gi ? rd32(gi) : 0);
+        if (gi) {                                      /* tell the application: layout done (DTA_Sync) */
+            pic_t *p = &d->pic;
+            int x, y, w = 0, h = 0;
+            iwin_t *iw = win_with_gadget(o);
+            if (iw) gad_box(iw, o, &x, &y, &w, &h);
+            uint32_t pairs[] = { GA_ID, rd16(o + G_GADGETID), DTA_TopVert, (uint32_t)d->topv,
+                                 DTA_VisibleVert, (uint32_t)h, DTA_TotalVert, d->kind == 1 ? (uint32_t)p->h : 64,
+                                 DTA_TopHoriz, (uint32_t)d->toph, DTA_VisibleHoriz, (uint32_t)w,
+                                 DTA_TotalHoriz, d->kind == 1 ? (uint32_t)p->w : 256, DTA_Busy, 0, DTA_Sync, 1 };
+            bo_notify(o, gi, 0, pairs, (int)(sizeof pairs / sizeof *pairs / 2));
+            if (iw && m != DTM_PROCLAYOUT) { render_gadget(iw, o); gfx_after_draw(); }   /* as the layout task does */
+        }
         return 1;
     }
     case GM_HITTEST: return GMR_GADGETHIT;
@@ -603,8 +615,11 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
         return 1;
     }
     case DTM_FRAMEBOX: {                               /* struct FrameInfo: what the object needs */
-        uint32_t fi = rd32(msg + 12) ? rd32(msg + 12) : rd32(msg + 8);
-        if (!fi) return 0;
+        /* the FrameInfo to fill: dtf_FrameInfo, or with FRAMEF_SPECIFY dtf_ContentsInfo (MultiView
+         * passes only that one and leaves dtf_FrameInfo uninitialised) */
+        uint32_t a = rd32(msg + 8), b = rd32(msg + 12), fi = rd32(msg + 20) & 1 ? a : b;
+        if (fi < 0x400 || (fi & 1) || !mem_valid(fi, 36)) fi = fi == a ? b : a;
+        if (fi < 0x400 || (fi & 1) || !mem_valid(fi, 36)) return 0;
         pic_t *p = &d->pic;
         int tc = p->rgb != NULL;
         for (int i = 0; i < 36; i += 4) wr32(fi + (uint32_t)i, 0);
@@ -845,6 +860,7 @@ NATIVE(dt_ObtainDataTypeA)
     D(0) = 0;
     if (type == DTST_FILE) {
         const char *p = dos_lock_path(handle);
+        if (g_verbose) warn("ObtainDataType: lock $%x -> %s", handle, p ? p : "(not on the host)");
         FILE *fp = p ? fopen(p, "rb") : NULL;
         if (!fp) { dos_ioerr_set(ERROR_OBJECT_NOT_FOUND); return 0; }
         data = malloc(64);

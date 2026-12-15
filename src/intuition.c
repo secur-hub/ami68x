@@ -151,6 +151,9 @@ typedef struct {
     int pgrab, pdrag;            /* proportional gadget being dragged */
     int layered;                 /* on a custom screen: own canvas, composed onto the screen */
     int dragx, dragy;            /* title bar drag / size gadget: grab point */
+    int was_active;              /* active before the click (depth gadget) */
+    uint64_t focus_ms;           /* when the host gave it the focus */
+    int gx0, gy0, x0, y0;        /* own window dragged: pointer on the desktop and window at the start */
     uint32_t superbm;            /* WA_SuperBitMap: the window shows this BitMap */
     int fresh;                   /* just opened: its layer is damaged, IDCMP_REFRESHWINDOW is due */
     uint64_t sbm_last;
@@ -176,6 +179,7 @@ static void con_key(console_t *c, int vanilla, int rawkey, uint32_t qual);
 static void con_window_gone(console_t *c);
 static void con_resized(console_t *c);
 static void clamp_layered(iwin_t *iw);
+static int gel_shown(void);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
 static uint32_t ibase;
@@ -199,6 +203,7 @@ static struct {
     iwin_t *iw;
     canvas_t *saved;
     int menu, item, sub;
+    int ov;                 /* a Workbench window: the menus are shown in overlays at the top of the screen */
 } ms;
 
 
@@ -277,9 +282,11 @@ static void screen_struct(gscreen_t *s, const char *title)
     /* ViewPort + ColorMap */
     uint32_t vp = sc + S_VIEWPORT;
     uint32_t cm = mem_alloc(52, MEMF_PUBLIC | MEMF_CLEAR);
-    uint32_t tab = mem_alloc(512, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t tab = mem_alloc(512, MEMF_PUBLIC | MEMF_CLEAR), low = mem_alloc(512, MEMF_PUBLIC | MEMF_CLEAR);
+    wr8(cm + 1, 1);                                                         /* COLORMAP_TYPE_V39 */
     wr16(cm + 2, 256);
     wr32(cm + 4, tab);
+    wr32(cm + 12, low);                                                     /* LowColorBits */
     wr32(vp + 4, cm);
     wr16(vp + 24, (uint32_t)s->w);
     wr16(vp + 26, (uint32_t)s->h);
@@ -288,6 +295,7 @@ static void screen_struct(gscreen_t *s, const char *title)
     for (int i = 0; i < 256; i++) {
         uint32_t c = s->pal[i];
         wr16(tab + 2 * (uint32_t)i, ((c >> 12) & 0xF00) | ((c >> 8) & 0xF0) | ((c >> 4) & 0xF));
+        wr16(low + 2 * (uint32_t)i, ((c >> 8) & 0xF00) | ((c >> 4) & 0xF0) | (c & 0xF));
     }
     /* BitMap (no planes: drawing goes to the canvas) and RastPort */
     uint32_t bm = sc + S_BITMAP;
@@ -875,6 +883,15 @@ static void set_geometry(iwin_t *iw)
     wr16(win + W_HEIGHT, (uint32_t)iw->h);
     wr16(win + W_GZZWIDTH, (uint32_t)(iw->w - iw->bl - iw->br));
     wr16(win + W_GZZHEIGHT, (uint32_t)(iw->h - iw->bt - iw->bb));
+    uint32_t l = iw->layer;                             /* struct Layer: what programs read from it */
+    if (l) {
+        wr32(l + 12, iw->rp);                           /* rp */
+        wr16(l + 16, (uint32_t)iw->x); wr16(l + 18, (uint32_t)iw->y);   /* bounds, on the screen */
+        wr16(l + 20, (uint32_t)(iw->x + iw->w - 1)); wr16(l + 22, (uint32_t)(iw->y + iw->h - 1));
+        wr32(l + 40, win);                              /* Window */
+        if (iw->scr && iw->scr->guest) wr32(l + 68, iw->scr->guest + 224);   /* LayerInfo */
+        wr16(l + 134, (uint32_t)iw->w); wr16(l + 136, (uint32_t)iw->h);   /* Width, Height */
+    }
 }
 
 static void set_active(iwin_t *iw, int on)
@@ -1071,7 +1088,11 @@ NATIVE(i_OpenWindowTagList)
         iw->own = 1;
         iw->cv = canvas_new(w, h, s);
         char *t = guest_title(title);
-        iw->cv->disp = disp_open(*t ? t : "Amiga", x + 16, y + 16, w, h, (flags & WFLG_SIZEGADGET) != 0);
+        /* no host frame: the Amiga one moves and sizes it (AMI68X_HOSTFRAME=1: the host's frame) */
+        static int hostframe = -1;
+        if (hostframe < 0) hostframe = getenv("AMI68X_HOSTFRAME") && *getenv("AMI68X_HOSTFRAME") == '1';
+        iw->cv->disp = disp_open(*t ? t : "Amiga", x + 16, y + 16, w, h,
+                                 hostframe ? ((flags & WFLG_SIZEGADGET) ? DISP_RESIZABLE : 0) : DISP_BORDERLESS);
         free(t);
         if (!iw->cv->disp) {
             canvas_free(iw->cv);
@@ -1660,8 +1681,75 @@ static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by
                   i == hl, enabled && (rd16(it + MI_FLAGS) & ITEMENABLED));
 }
 
-/* menus are drawn on what is shown: the native window, or the composed screen */
-static canvas_t *menu_cv(iwin_t *iw) { return iw->layered ? iw->scr->cv : iw->cv; }
+/* The menus of a Workbench window (a native window of its own) are drawn on a
+ * canvas as big as the screen and shown in two overlays where the screen is on
+ * the desktop: the bar along its top and the open menu below it, as on an Amiga */
+#define MENU_UNDRAWN 255                               /* canvas pen: not drawn (see-through) */
+static struct { canvas_t *cv; disp_t *bar, *list; int lx, ly, lw, lh; } mo;
+
+/* menus are drawn on what is shown: the native window, the composed screen, or the overlays' canvas */
+static canvas_t *menu_cv(iwin_t *iw) { return ms.ov ? mo.cv : iw->layered ? iw->scr->cv : iw->cv; }
+
+static uint32_t *menu_rgb(int x0, int y0, int w, int h)
+{
+    canvas_t *cv = mo.cv;
+    uint32_t key = disp_overlay_keyed() ? DISP_KEY : cv->scr->pal[pen(cv->scr, P_BACKGROUND)] & 0xFFFFFF;
+    uint32_t *px = malloc((size_t)w * (size_t)h * 4);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int cx = x0 + x, cy = y0 + y;
+            uint32_t c = key;
+            if (cx >= 0 && cy >= 0 && cx < cv->w && cy < cv->h) {
+                size_t o = (size_t)cy * cv->w + cx;
+                if (cv->pix[o] != MENU_UNDRAWN) c = cv->rgb ? cv->rgb[o] & 0xFFFFFF : cv->scr->pal[cv->pix[o]] & 0xFFFFFF;
+                if (c == DISP_KEY && cv->pix[o] != MENU_UNDRAWN) c ^= 0x010000;
+            }
+            px[(size_t)y * w + x] = c;
+        }
+    return px;
+}
+
+static void menu_overlays(void)
+{
+    canvas_t *cv = mo.cv;
+    int ox = 16, oy = 16;                               /* the screen on the desktop (see OpenWindow) */
+    if (!mo.bar) mo.bar = disp_overlay(ox, oy, cv->w, MENU_BAR);
+    uint32_t *px = menu_rgb(0, 0, cv->w, MENU_BAR);
+    disp_present_rgb(mo.bar, px, cv->w, MENU_BAR);
+    free(px);
+    /* the open menu and submenu */
+    uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP), menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
+    int x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
+    if (menu) {
+        int a, b, c2, d;
+        list_box(rd32(menu + MN_FIRSTITEM), (int16_t)rd16(menu + MN_LEFT), MENU_BAR, &a, &b, &c2, &d);
+        if (c2 >= a) { x0 = a - 2; y0 = b - 1; x1 = c2 + 2; y1 = d + 1; }
+        uint32_t item = ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
+        if (item && rd32(item + MI_SUBITEM)) {
+            int ix, iy;
+            item_pos(menu, item, &ix, &iy);
+            list_box(rd32(item + MI_SUBITEM), ix, iy, &a, &b, &c2, &d);
+            if (c2 >= a) {
+                if (a - 2 < x0) x0 = a - 2;
+                if (b - 1 < y0) y0 = b - 1;
+                if (c2 + 2 > x1) x1 = c2 + 2;
+                if (d + 1 > y1) y1 = d + 1;
+            }
+        }
+    }
+    if (x1 < x0) {
+        if (mo.list) { disp_close(mo.list); mo.list = NULL; }
+        return;
+    }
+    if (y0 < MENU_BAR) y0 = MENU_BAR;
+    int w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (mo.list && (w != mo.lw || h != mo.lh)) { disp_close(mo.list); mo.list = NULL; }
+    if (!mo.list) { mo.list = disp_overlay(ox + x0, oy + y0, w, h); mo.lx = x0; mo.ly = y0; mo.lw = w; mo.lh = h; }
+    if (x0 != mo.lx || y0 != mo.ly) { disp_move(mo.list, ox + x0, oy + y0); mo.lx = x0; mo.ly = y0; }
+    px = menu_rgb(x0, y0, w, h);
+    disp_present_rgb(mo.list, px, w, h);
+    free(px);
+}
 
 static void menu_render(void)
 {
@@ -1699,6 +1787,7 @@ static void menu_render(void)
         }
     }
     cv->dirty = 1;
+    if (ms.ov) menu_overlays();
 }
 
 static int hit_list(uint32_t first, int bx, int by, int x, int y)
@@ -1753,6 +1842,11 @@ static void menu_track(int x, int y)
 static void menu_begin(iwin_t *iw, int x, int y)
 {
     ms.iw = iw;
+    ms.ov = iw->own && !iw->layered;
+    if (ms.ov) {                                       /* nothing drawn yet: all see-through */
+        mo.cv = canvas_new(iw->scr->w, iw->scr->h, iw->scr);
+        memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);
+    }
     if (iw->layered) gfx_present_all();                /* compose the screen first */
     canvas_t *mc = menu_cv(iw);
     ms.saved = canvas_new(mc->w, mc->h, mc->scr);
@@ -1766,8 +1860,16 @@ static void menu_cancel(void)
 {
     if (!ms.iw) return;
     canvas_t *mc = menu_cv(ms.iw);
-    cv_copy(mc, 0, 0, ms.saved, 0, 0, mc->w, mc->h);
-    mc->dirty = 1;
+    if (ms.ov) {
+        if (mo.bar) disp_close(mo.bar);
+        if (mo.list) disp_close(mo.list);
+        canvas_free(mo.cv);
+        memset(&mo, 0, sizeof mo);
+        ms.ov = 0;
+    } else {
+        cv_copy(mc, 0, 0, ms.saved, 0, 0, mc->w, mc->h);
+        mc->dirty = 1;
+    }
     if (ms.iw->layered) ms.iw->scr->zdirty = 1;
     canvas_free(ms.saved);
     ms.saved = NULL;
@@ -2189,6 +2291,10 @@ static void set_mouse(iwin_t *iw, int x, int y)
     wr16(iw->win + W_GZZMOUSEX, (uint32_t)(x - iw->bl));
     wr16(iw->win + W_GZZMOUSEY, (uint32_t)(y - iw->bt));
     if (ibase) { wr16(ibase + IB_MOUSEX, (uint32_t)(x + iw->x)); wr16(ibase + IB_MOUSEY, (uint32_t)(y + iw->y)); }
+    if (iw->scr && iw->scr->guest) {                   /* Screen.MouseX/Y (the Workbench drags icons with them) */
+        wr16(iw->scr->guest + S_MOUSEX, (uint32_t)(x + iw->x));
+        wr16(iw->scr->guest + S_MOUSEY, (uint32_t)(y + iw->y));
+    }
 }
 
 static void string_key(iwin_t *iw, int ch, int raw)
@@ -2236,9 +2342,15 @@ static void handle(const disp_event_t *ev)
 {
     int wx = ev->x, wy = ev->y;
     if (ms.iw) {                                     /* menus are showing */
-        if (ev->type == DE_MOTION) menu_track(ev->x, ev->y);
+        int mx = ev->x, my = ev->y;
+        if (ms.ov) {                                   /* screen coordinates: where the pointer is on the desktop */
+            int gx, gy;
+            disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
+            mx = gx - 16; my = gy - 16;
+        }
+        if (ev->type == DE_MOTION) menu_track(mx, my);
         else if (ev->type == DE_BUTTON && ev->button == 3 && !ev->down) menu_finish();
-        else if ((ev->type == DE_FOCUS && !ev->gained) || ev->type == DE_CLOSE) { iwin_t *mw = ms.iw; menu_cancel(); post(mw, IDCMP_MENUPICK, MENUNULL, 0, 0); }
+        else if ((ev->type == DE_FOCUS && !ev->gained && !ms.ov) || ev->type == DE_CLOSE) { iwin_t *mw = ms.iw; menu_cancel(); post(mw, IDCMP_MENUPICK, MENUNULL, 0, 0); }
         return;
     }
     iwin_t *iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
@@ -2250,7 +2362,10 @@ static void handle(const disp_event_t *ev)
         post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0);
         break;
     case DE_FOCUS:
-        if (iw->own) { if (ev->gained) activate(iw); else set_active(iw, 0); }
+        if (iw->own) {
+            if (ev->gained) { iw->focus_ms = now_ms(); activate(iw); }
+            else if (!gel_shown()) set_active(iw, 0);   /* a dragged icon's overlay takes no focus away */
+        }
         break;
     case DE_EXPOSE:
         iw->cv->dirty = 1;
@@ -2262,7 +2377,18 @@ static void handle(const disp_event_t *ev)
         set_mouse(iw, wx, wy);
         if (iw->pressed == 4 && gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 1, (uint32_t)ev->qual);
         if (iw->pressed == 5 && bo_input(iw, iw->pgad, wx, wy, 1, (uint32_t)ev->qual, 0) != 1) iw->pressed = 0;
-        if (iw->pressed == 7) {                          /* dragging by the title bar */
+        if (iw->pressed == 7 && iw->own) {               /* own window: it moves on the desktop */
+            int gx, gy;
+            disp_mouse_global(iw->cv->disp, wx, wy, &gx, &gy);
+            int nx = iw->x0 + gx - iw->gx0, ny = iw->y0 + gy - iw->gy0;
+            if (ny < -16) ny = -16;                      /* the title bar stays reachable */
+            if (nx != iw->x || ny != iw->y) {
+                iw->x = nx; iw->y = ny;
+                disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
+                set_geometry(iw);
+            }
+            set_mouse(iw, iw->dragx, iw->dragy);
+        } else if (iw->pressed == 7) {                   /* dragging by the title bar */
             iw->x += wx - iw->dragx;
             iw->y += wy - iw->dragy;
             clamp_layered(iw);
@@ -2277,8 +2403,10 @@ static void handle(const disp_event_t *ev)
             if (nh < minh) nh = minh;
             if (maxw && nw > maxw) nw = maxw;
             if (maxh && nh > maxh) nh = maxh;
-            if (iw->x + nw > iw->scr->w) nw = iw->scr->w - iw->x;
-            if (iw->y + nh > iw->scr->h) nh = iw->scr->h - iw->y;
+            if (!iw->own && iw->x + nw > iw->scr->w) nw = iw->scr->w - iw->x;
+            if (!iw->own && iw->y + nh > iw->scr->h) nh = iw->scr->h - iw->y;
+            if (nw < 40) nw = 40;
+            if (nh < iw->bt + iw->bb + 4) nh = iw->bt + iw->bb + 4;
             if (nw != iw->w || nh != iw->h) resize_window(iw, nw, nh, 0);
         }
         if (iw->pressed == 6 && prop_track(iw, iw->pgad, wx, wy, 1, &iw->pgrab, &iw->pdrag)) {
@@ -2308,6 +2436,7 @@ static void handle(const disp_event_t *ev)
             if (r != 2) break;                           /* GMR_REUSE: the click goes on */
         }
         if (ev->button == 1 && ev->down) {
+            iw->was_active = iw->active && now_ms() - iw->focus_ms > 150;   /* not just focused by this click */
             if (!iw->active) activate(iw);
             if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_CLOSEGADGET) && wx < 20 && wy < iw->bt) { iw->pressed = 1; break; }
             if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_DEPTHGADGET) && wx >= iw->w - 23 && wy < iw->bt) { iw->pressed = 3; break; }
@@ -2359,7 +2488,7 @@ static void handle(const disp_event_t *ev)
                 if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, (uint32_t)ev->qual, g);
                 break;
             }
-            if (iw->layered && !(fl & WFLG_BORDERLESS)) {   /* custom screen: Intuition moves and sizes it */
+            if ((iw->layered || iw->own) && !(fl & WFLG_BORDERLESS)) {   /* Intuition moves and sizes it */
                 int sb = iw->bb > 2 ? iw->bb : 10;
                 if ((fl & WFLG_SIZEGADGET) && wx >= iw->w - 18 && wy >= iw->h - sb) {
                     iw->pressed = 8; iw->dragx = iw->w - wx; iw->dragy = iw->h - wy;
@@ -2367,6 +2496,7 @@ static void handle(const disp_event_t *ev)
                 }
                 if ((fl & WFLG_DRAGBAR) && wy < iw->bt) {
                     iw->pressed = 7; iw->dragx = wx; iw->dragy = wy;
+                    if (iw->own) { disp_mouse_global(iw->cv->disp, wx, wy, &iw->gx0, &iw->gy0); iw->x0 = iw->x; iw->y0 = iw->y; }
                     break;
                 }
             }
@@ -2376,7 +2506,10 @@ static void handle(const disp_event_t *ev)
             iw->pressed = 0;
             if (p == 1) { if (wx < 20 && wy < iw->bt) post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0); break; }
             if (p == 3) {
-                if (iw->own) disp_raise(iw->cv->disp);
+                if (iw->own && wx >= iw->w - 23 && wx < iw->w && wy >= 0 && wy < iw->bt) {
+                    if (iw->was_active) disp_lower(iw->cv->disp);   /* the active one is in front: to the back */
+                    else disp_raise(iw->cv->disp);
+                }
                 if (iw->layered && wx >= iw->w - 23 && wx < iw->w && wy >= 0 && wy < iw->bt) restack(iw, !is_frontmost(iw));
                 break;
             }
@@ -2404,7 +2537,8 @@ static void handle(const disp_event_t *ev)
                 post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x69 : 0xE9, (uint32_t)ev->qual, 0);
             else if (ev->down) {
                 if (!iw->active) activate(iw);
-                menu_begin(iw, ev->x, ev->y);
+                if (iw->own) { int gx, gy; disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy); menu_begin(iw, gx - 16, gy - 16); }
+                else menu_begin(iw, ev->x, ev->y);
             }
         } else {
             post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x6A : 0xEA, (uint32_t)ev->qual, 0);
@@ -2511,6 +2645,7 @@ static void scripted(void)
         } else if (!strcmp(f[1], "snap") && nf > 2) {
             gfx_present_all();
             snapshot(iw->own ? iw->cv : iw->scr->cv, f[2]);
+            if (ms.ov && mo.cv) { char mn[96]; snprintf(mn, sizeof mn, "%.80s-menu", f[2]); snapshot(mo.cv, mn); }
         }
     }
     busy = 0;
@@ -2567,6 +2702,7 @@ void intui_shutdown(void)
 #include "console.inc"
 #include "datatypes.inc"
 #include "colorwheel.inc"
+#include "gels.inc"
 
 /* ------------------------------------------------------------------ */
 
@@ -2612,6 +2748,7 @@ void intui_init(void)
     cw_lib_register();
     static const native_def_t ly_natives[] = { { "WhichLayer", ly_WhichLayer }, { 0, 0 } };
     hle_register("layers.library", ly_natives);
+    hle_register("graphics.library", gel_natives);
     g_compose_hook = compose_all;
     g_screen_writeback = screen_writeback;
 }

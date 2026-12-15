@@ -608,6 +608,15 @@ static int mode_info(uint32_t id, int *w, int *h, int *depth)
             *depth = 8;                                       /* AGA */
             return 1;
         }
+    /* a chipset mode on another monitor (NTSC, DBLPAL, Multiscan...): as the PAL one */
+    uint32_t mon = id & 0xFFFF1000u;
+    if (id != INVALID_ID && (mon == 0 || ((mon & 0x1000) && (mon >> 16) <= 0xA))) {
+        uint32_t m = id & 0x8024u;
+        *w = (m & 0x8020) == 0x8020 ? 1280 : (m & 0x8000) ? 640 : 320;
+        *h = (m & 4) ? 512 : 256;
+        *depth = 8;
+        return 1;
+    }
     return 0;
 }
 
