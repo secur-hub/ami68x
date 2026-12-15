@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -139,6 +139,21 @@ for e in "or: area 17500, limiti 0,0-149,149" "and: area 8750, limiti 25,25-124,
          "dentro la regione: 3 3, fuori: 0 0" "linea solo nella regione: 2 0 2" "senza regione si disegna ovunque: 1"; do
     check regioni "$e" ""
 done
+
+# icon.library and the Workbench start (ami68x -w): icons made by tools/gen_icon.py
+python3 "$OLDPWD/tools/gen_icon.py" icone --stack 20000 --tt "COLORE=rosso|verde" --tt "VELOCE" --tt "(DISATTIVO=1)"
+echo testo > lettera.txt
+python3 "$OLDPWD/tools/gen_icon.py" lettera.txt --type project --tool "SYS:Utilities/MultiView"
+out=$(timeout 30 "$A" -w icone lettera.txt 2>&1)
+for e in "avviato da Workbench con 2 argomenti" "argomento 0: SYS:icone" "argomento 1: SYS:lettera.txt" \
+         "icona: tipo 3, stack 20000, 32x12" "tooltype COLORE = \"rosso|verde\"" "tooltype VELOCE = \"\"" \
+         "tooltype ASSENTE assente" "MatchToolValue rosso: si" "MatchToolValue giallo: no" \
+         "progetto: tipo 4, default tool \"SYS:Utilities/MultiView\"" "copia: letta, tooltype conservati" \
+         "DeleteDiskObject: ok" "icona predefinita: tipo 2" "GetDiskObjectNew di un cassetto: tipo 2" \
+         "GetDiskObjectNew di un volume: tipo 1"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    icone -w: $e"; else echo "FAIL  icone -w: expected \"$e\""; echo "$out"; status=1; fi
+done
+check icone "avviato da CLI" ""
 
 # diskfont.library: Amiga fonts made from the X11 "Clean" fonts
 X=/usr/share/fonts/X11/misc

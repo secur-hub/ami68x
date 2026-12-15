@@ -2997,6 +2997,39 @@ void dos_init(void)
 /* ------------------------------------------------------------------ */
 /* The CLI process our program runs in                                 */
 
+/* Started from Workbench (ami68x -w): no CLI, and a WBStartup message waits
+ * on pr_MsgPort with one WBArg for the tool and one per project file. */
+void dos_wb_start(uint32_t seglist, const char *progpath, int nfiles, char **files)
+{
+    uint32_t pr = cur_proc();
+    wr32(pr + PR_CLI, 0);
+    uint32_t n = 1 + (uint32_t)nfiles;
+    uint32_t msg = mem_alloc(40 + 8 * n, MEMF_PUBLIC | MEMF_CLEAR);
+    uint32_t rp = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);   /* Workbench's reply port */
+    wr8(rp + LN_TYPE, NT_MSGPORT);
+    wr8(rp + MP_FLAGS, 2);                                  /* PA_IGNORE */
+    list_init(rp + MP_MSGLIST);
+    wr8(msg + LN_TYPE, NT_MESSAGE);
+    wr32(msg + MN_REPLYPORT, rp);
+    wr16(msg + MN_LENGTH, 40);
+    wr32(msg + 20, pr + PR_MSGPORT);                        /* sm_Process */
+    wr32(msg + 24, seglist);                                /* sm_Segment */
+    wr32(msg + 28, n);                                      /* sm_NumArgs */
+    wr32(msg + 36, msg + 40);                               /* sm_ArgList */
+    for (uint32_t k = 0; k < n; k++) {
+        char full[PATH_MAX];
+        const char *src = k ? files[k - 1] : progpath;
+        if (!realpath(src, full)) snprintf(full, sizeof full, "%s", src);
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof dir, "%s", full);
+        path_pop(dir);
+        const char *base = strrchr(full, '/') ? strrchr(full, '/') + 1 : full;
+        wr32(msg + 40 + 8 * k, lk_new(dir, SHARED_LOCK));
+        wr32(msg + 44 + 8 * k, guest_strdup(base));
+    }
+    exec_put_msg(pr + PR_MSGPORT, msg);
+}
+
 void dos_setup_process(const char *progname, const char *args, uint32_t seglist,
                        uint32_t stacksize, const char *progdir)
 {

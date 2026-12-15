@@ -169,6 +169,9 @@ extern volatile int g_sigint;
 void exec_init(void);
 void dos_init(void);
 void misc_init(void);
+void icon_init(void);
+uint32_t icon_get(const char *amiga_name);           /* GetDiskObject, or 0 */
+void dos_wb_start(uint32_t seglist, const char *progpath, int nfiles, char **files);
 void gfx_init(void);
 void gfx_lib_init(uint32_t base);
 uint32_t gfx_ensure_font(void);
