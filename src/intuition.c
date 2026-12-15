@@ -194,7 +194,7 @@ static void menu_cancel(void);
 /* menus currently shown (see "Menus" below) */
 static struct {
     iwin_t *iw;
-    uint8_t *saved;
+    canvas_t *saved;
     int menu, item, sub;
 } ms;
 
@@ -290,7 +290,8 @@ static void screen_struct(gscreen_t *s, const char *title)
     uint32_t bm = sc + S_BITMAP;
     wr16(bm, (uint32_t)(s->w + 15) / 16 * 2);
     wr16(bm + 2, (uint32_t)s->h);
-    wr8(bm + 5, (uint32_t)s->depth);
+    wr8(bm + 5, (uint32_t)(s->truecolor ? s->truecolor : s->depth));
+    if (s->truecolor) wr16(bm, (uint32_t)s->w * 4);
     gfx_init_rastport(sc + S_RASTPORT);
     wr32(sc + S_RASTPORT + RP_BITMAP, bm);
     /* DrawInfo */
@@ -372,10 +373,20 @@ NATIVE(i_OpenScreenTagList)
     for (si = 0; si < 8; si++) if (!cscreens[si]) break;
     if (si == 8) { D(0) = 0; return 0; }
     gscreen_t *s = calloc(1, sizeof *s);
+    int mdepth = rtg_mode_depth(modes);
+    if (mdepth) {                                        /* an RTG display mode */
+        int mw, mh;
+        rtg_mode_size(modes, &mw, &mh);
+        if (w <= 0) w = mw;
+        if (h <= 0) h = mh;
+        if (depth <= 8 && mdepth > 8) depth = mdepth;
+    }
     if (w <= 0) w = (modes & 0x8000) ? 640 : 320;
     if (h <= 0) h = (modes & 0x4) ? 512 : 256;
     if (like_wb) { w = wb.w ? wb.w : 640; h = wb.h ? wb.h : 480; depth = 3; }
     s->w = w; s->h = h;
+    s->modeid = modes;
+    if (depth > 8) s->truecolor = depth > 24 ? 32 : depth;
     s->depth = depth < 1 ? 1 : depth > 8 ? 8 : depth;
     for (int i = 0; i < 8; i++) s->pal[i] = g_wb_palette[i];
     memcpy(s->pens, wb_pens, sizeof wb_pens);
@@ -427,7 +438,7 @@ static void snapshot(canvas_t *cv, const char *name)
     if (!dir || !cv || !cv->scr) return;
     char path[1024];
     snprintf(path, sizeof path, "%s/%s.bmp", dir, name);
-    if (disp_save_bmp(path, cv->pix, cv->w, cv->h, cv->scr->pal) && g_verbose) warn("saved %s", path);
+    if (cv_save_bmp(cv, path) && g_verbose) warn("saved %s", path);
 }
 
 NATIVE(i_CloseScreen)
@@ -1541,7 +1552,7 @@ static void menu_render(void)
     iwin_t *iw = ms.iw;
     canvas_t *cv = menu_cv(iw);
     gscreen_t *s = iw->scr;
-    memcpy(cv->pix, ms.saved, (size_t)cv->w * cv->h);
+    cv_copy(cv, 0, 0, ms.saved, 0, 0, cv->w, cv->h);
     gfx_bind(scratch_rp, cv, 0, 0, 0, 0, cv->w - 1, cv->h - 1);
     uint32_t strip = rd32(iw->win + W_MENUSTRIP);
     cv_fill(cv, 0, 0, cv->w - 1, MENU_BAR - 2, pen(s, P_BARBLOCK));
@@ -1628,8 +1639,8 @@ static void menu_begin(iwin_t *iw, int x, int y)
     ms.iw = iw;
     if (iw->layered) gfx_present_all();                /* compose the screen first */
     canvas_t *mc = menu_cv(iw);
-    ms.saved = malloc((size_t)mc->w * mc->h);
-    memcpy(ms.saved, mc->pix, (size_t)mc->w * mc->h);
+    ms.saved = canvas_new(mc->w, mc->h, mc->scr);
+    cv_copy(ms.saved, 0, 0, mc, 0, 0, mc->w, mc->h);
     ms.menu = ms.item = ms.sub = -1;
     menu_render();
     menu_track(x, y);
@@ -1639,10 +1650,10 @@ static void menu_cancel(void)
 {
     if (!ms.iw) return;
     canvas_t *mc = menu_cv(ms.iw);
-    memcpy(mc->pix, ms.saved, (size_t)mc->w * mc->h);
+    cv_copy(mc, 0, 0, ms.saved, 0, 0, mc->w, mc->h);
     mc->dirty = 1;
     if (ms.iw->layered) ms.iw->scr->zdirty = 1;
-    free(ms.saved);
+    canvas_free(ms.saved);
     ms.saved = NULL;
     ms.iw = NULL;
 }
@@ -1946,26 +1957,45 @@ static void compose_screen(gscreen_t *s)
     int n = screen_windows(s, list), dirty = s->zdirty || s->bg->dirty;
     for (int i = 0; i < n; i++) if (list[i]->cv->dirty) dirty = 1;
     if (!dirty) return;
-    memcpy(s->cv->pix, s->bg->pix, (size_t)s->w * s->h);
+    cv_copy(s->cv, 0, 0, s->bg, 0, 0, s->w, s->h);
     for (int i = 0; i < n; i++) {
         iwin_t *w = list[i];
         canvas_t *wc = w->cv;
-        for (int y = 0; y < wc->h; y++) {
-            int sy = w->y + y;
-            if (sy < 0 || sy >= s->h) continue;
-            int x0 = w->x < 0 ? -w->x : 0, x1 = wc->w;
-            if (w->x + x1 > s->w) x1 = s->w - w->x;
-            if (x1 > x0) memcpy(s->cv->pix + (size_t)sy * s->w + w->x + x0, wc->pix + (size_t)y * wc->w + x0, (size_t)(x1 - x0));
-        }
+        cv_copy(s->cv, w->x, w->y, wc, 0, 0, wc->w, wc->h);
         wc->dirty = 0;
     }
     s->bg->dirty = 0;
     s->zdirty = 0;
     if (ms.iw && ms.iw->layered && ms.iw->scr == s) {  /* menus stay on top */
-        memcpy(ms.saved, s->cv->pix, (size_t)s->w * s->h);
+        cv_copy(ms.saved, 0, 0, s->cv, 0, 0, s->w, s->h);
         menu_render();
     }
     s->cv->dirty = 1;
+}
+
+/* UnLockBitMap() on a truecolor screen: each changed pixel lands in the topmost layer there */
+static void screen_writeback(gscreen_t *s, const uint32_t *before, const uint32_t *after, int w, int h)
+{
+    iwin_t *list[MAXWIN];
+    int n = s->bg ? screen_windows(s, list) : 0;
+    canvas_t *base = s->bg ? s->bg : s->cv;
+    for (int y = 0; y < h && y < s->h; y++)
+        for (int x = 0; x < w && x < s->w; x++) {
+            size_t o = (size_t)y * w + x;
+            if (before[o] == after[o]) continue;
+            canvas_t *cv = base;
+            int lx = x, ly = y;
+            for (int i = n - 1; i >= 0; i--) {
+                iwin_t *iw = list[i];
+                if (x >= iw->x && y >= iw->y && x < iw->x + iw->cv->w && y < iw->y + iw->cv->h) {
+                    cv = iw->cv; lx = x - iw->x; ly = y - iw->y;
+                    break;
+                }
+            }
+            if (cv->rgb) cv->rgb[(size_t)ly * cv->w + lx] = after[o];
+            cv->dirty = 1;
+        }
+    s->zdirty = 1;
 }
 
 static void compose_all(void)
@@ -2276,15 +2306,17 @@ static void handle(const disp_event_t *ev)
 static void scripted(void)
 {
     static const char *p;
-    static int started;
+    static int started, busy;
     if (!started) { p = getenv("AMI68X_EVENTS"); started = 1; }
+    if (busy) return;              /* a gadget dispatcher drawing re-enters the pump: events stay in order */
+    busy = 1;
     while (p && *p) {
         char cmd[256];
         size_t n = strcspn(p, ";");
         if (n >= sizeof cmd) n = sizeof cmd - 1;
         memcpy(cmd, p, n); cmd[n] = 0;
         int t = atoi(cmd);
-        if (now_ms() - t0_ms < (uint64_t)t) return;
+        if (now_ms() - t0_ms < (uint64_t)t) break;
         p += n + (p[n] == ';');
         iwin_t *iw = NULL;
         for (int i = 0; i < MAXWIN; i++) if (wins[i] && (!iw || wins[i]->serial > iw->serial)) iw = wins[i];
@@ -2328,7 +2360,7 @@ static void scripted(void)
                 }
             if (!done) { ev.type = DE_TEXT; snprintf(ev.text, sizeof ev.text, "%s", f[2]); handle(&ev); }
         } else if (!strcmp(f[1], "close")) {
-            ev.type = DE_CLOSE; handle(&ev);
+            ev.type = DE_CLOSE; ev.x = ax; ev.y = ay; handle(&ev);   /* on a custom screen: the window there */
         } else if (!strcmp(f[1], "resize") && nf > 3 && iw->own) {
             disp_resize(iw->cv->disp, atoi(f[2]), atoi(f[3]));
             ev.type = DE_RESIZE; ev.w = atoi(f[2]); ev.h = atoi(f[3]); handle(&ev);
@@ -2337,6 +2369,7 @@ static void scripted(void)
             snapshot(iw->own ? iw->cv : iw->scr->cv, f[2]);
         }
     }
+    busy = 0;
 }
 
 static void intui_pump(int timeout_ms)
@@ -2427,6 +2460,7 @@ void intui_init(void)
     hle_register("asl.library", asl_natives);
     hle_register("intuition.library", boopsi_natives);
     g_compose_hook = compose_all;
+    g_screen_writeback = screen_writeback;
 }
 
 void intui_lib_init(uint32_t base)

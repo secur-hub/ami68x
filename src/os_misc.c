@@ -693,6 +693,7 @@ static const libspec_t known[] = {
     { "diskfont.library", 64, 40, NULL },
     { "icon.library", 64, 40, NULL },
     { "workbench.library", 64, 40, NULL },
+    { "cybergraphics.library", 64, 41, NULL },
     { 0, 0, 0, NULL }
 };
 

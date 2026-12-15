@@ -26,12 +26,20 @@ const uint32_t g_wb_palette[8] = {
 #define MAXCV 64
 static canvas_t *canvases[MAXCV];
 
+static uint32_t *rgb_new(int w, int h, uint32_t fill)
+{
+    uint32_t *p = malloc((size_t)w * h * 4);
+    for (size_t i = 0; i < (size_t)w * h; i++) p[i] = fill;
+    return p;
+}
+
 canvas_t *canvas_new(int w, int h, gscreen_t *scr)
 {
     canvas_t *cv = calloc(1, sizeof *cv);
     cv->w = w > 0 ? w : 1;
     cv->h = h > 0 ? h : 1;
     cv->pix = calloc((size_t)cv->w * cv->h, 1);
+    if (scr && scr->truecolor) cv->rgb = rgb_new(cv->w, cv->h, scr->pal[0]);
     cv->scr = scr;
     cv->dirty = 1;
     for (int i = 0; i < MAXCV; i++) if (!canvases[i]) { canvases[i] = cv; break; }
@@ -42,6 +50,7 @@ void canvas_free(canvas_t *cv)
 {
     for (int i = 0; i < MAXCV; i++) if (canvases[i] == cv) canvases[i] = NULL;
     free(cv->pix);
+    free(cv->rgb);
     free(cv);
 }
 
@@ -50,13 +59,54 @@ void canvas_resize(canvas_t *cv, int w, int h)
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     uint8_t *n = calloc((size_t)w * h, 1);
+    int cw = w < cv->w ? w : cv->w;
     for (int y = 0; y < h && y < cv->h; y++)
-        memcpy(n + (size_t)y * w, cv->pix + (size_t)y * cv->w, (size_t)(w < cv->w ? w : cv->w));
+        memcpy(n + (size_t)y * w, cv->pix + (size_t)y * cv->w, (size_t)cw);
     free(cv->pix);
     cv->pix = n;
+    if (cv->rgb) {
+        uint32_t *r = rgb_new(w, h, cv->scr ? cv->scr->pal[0] : 0);
+        for (int y = 0; y < h && y < cv->h; y++)
+            memcpy(r + (size_t)y * w, cv->rgb + (size_t)y * cv->w, (size_t)cw * 4);
+        free(cv->rgb);
+        cv->rgb = r;
+    }
     cv->w = w;
     cv->h = h;
     cv->dirty = 1;
+}
+
+/* copy a rectangle between canvases of the same kind (no clipping beyond the bounds) */
+void cv_copy(canvas_t *dst, int dx, int dy, const canvas_t *src, int sx, int sy, int w, int h)
+{
+    if (sx < 0) { w += sx; dx -= sx; sx = 0; }
+    if (sy < 0) { h += sy; dy -= sy; sy = 0; }
+    if (dx < 0) { w += dx; sx -= dx; dx = 0; }
+    if (dy < 0) { h += dy; sy -= dy; dy = 0; }
+    if (sx + w > src->w) w = src->w - sx;
+    if (sy + h > src->h) h = src->h - sy;
+    if (dx + w > dst->w) w = dst->w - dx;
+    if (dy + h > dst->h) h = dst->h - dy;
+    if (w <= 0 || h <= 0) return;
+    for (int y = 0; y < h; y++) {
+        memcpy(dst->pix + (size_t)(dy + y) * dst->w + dx, src->pix + (size_t)(sy + y) * src->w + sx, (size_t)w);
+        if (dst->rgb && src->rgb)
+            memcpy(dst->rgb + (size_t)(dy + y) * dst->w + dx, src->rgb + (size_t)(sy + y) * src->w + sx, (size_t)w * 4);
+    }
+    dst->dirty = 1;
+}
+
+void cv_present(canvas_t *cv)
+{
+    if (!cv->disp || !cv->scr) return;
+    if (cv->rgb) disp_present_rgb(cv->disp, cv->rgb, cv->w, cv->h);
+    else disp_present(cv->disp, cv->pix, cv->w, cv->h, cv->scr->pal);
+}
+
+int cv_save_bmp(canvas_t *cv, const char *path)
+{
+    if (cv->rgb) return disp_save_bmp_rgb(path, cv->rgb, cv->w, cv->h);
+    return cv->scr ? disp_save_bmp(path, cv->pix, cv->w, cv->h, cv->scr->pal) : 0;
 }
 
 static uint64_t now_ms(void)
@@ -74,7 +124,7 @@ void gfx_present_all(void)
     for (int i = 0; i < MAXCV; i++) {
         canvas_t *cv = canvases[i];
         if (cv && cv->dirty && cv->disp && cv->scr) {
-            disp_present(cv->disp, cv->pix, cv->w, cv->h, cv->scr->pal);
+            cv_present(cv);
             cv->dirty = 0;
         }
     }
@@ -98,7 +148,13 @@ void cv_fill(canvas_t *cv, int x0, int y0, int x1, int y1, int pen)
     if (x1 >= cv->w) x1 = cv->w - 1;
     if (y1 >= cv->h) y1 = cv->h - 1;
     for (int y = y0; y <= y1; y++)
-        if (x1 >= x0) memset(cv->pix + (size_t)y * cv->w + x0, pen, (size_t)(x1 - x0 + 1));
+        if (x1 >= x0) {
+            memset(cv->pix + (size_t)y * cv->w + x0, pen, (size_t)(x1 - x0 + 1));
+            if (cv->rgb) {
+                uint32_t c = cv->scr->pal[pen & 255], *r = cv->rgb + (size_t)y * cv->w;
+                for (int x = x0; x <= x1; x++) r[x] = c;
+            }
+        }
     cv->dirty = 1;
 }
 
@@ -106,13 +162,19 @@ void cv_xor_rect(canvas_t *cv, int x0, int y0, int x1, int y1, int mask)
 {
     for (int y = y0 < 0 ? 0 : y0; y <= y1 && y < cv->h; y++)
         for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < cv->w; x++)
+        {
             cv->pix[(size_t)y * cv->w + x] ^= (uint8_t)mask;
+            if (cv->rgb) cv->rgb[(size_t)y * cv->w + x] ^= 0xFFFFFF;
+        }
     cv->dirty = 1;
 }
 
 static inline void cv_plot(canvas_t *cv, int x, int y, int pen)
 {
-    if (x >= 0 && y >= 0 && x < cv->w && y < cv->h) cv->pix[(size_t)y * cv->w + x] = (uint8_t)pen;
+    if (x >= 0 && y >= 0 && x < cv->w && y < cv->h) {
+        cv->pix[(size_t)y * cv->w + x] = (uint8_t)pen;
+        if (cv->rgb) cv->rgb[(size_t)y * cv->w + x] = cv->scr->pal[pen & 255];
+    }
 }
 
 void cv_line(canvas_t *cv, int x0, int y0, int x1, int y1, int pen)
@@ -198,7 +260,51 @@ typedef struct {
     uint8_t mask;
     int nclip;                       /* InstallClipRegion(): visible rectangles */
     const int (*clip)[4];
+    int tc;                          /* truecolor: canvas with rgb, or a chunky RTG bitmap */
+    uint32_t cbuf, cbpr;             /* chunky RTG bitmap: ARGB32 pixels in guest memory */
+    const uint32_t *pal;             /* pen -> RGB for truecolor targets */
 } tgt_t;
+
+/* RTG bitmaps (AllocBitMap deeper than 8 bits): one ARGB32 buffer each */
+typedef struct { uint32_t bm, buf, w, h, bpr, depth; gscreen_t *scr; } rtgbm_t;
+#define MAXRTGBM 256
+static rtgbm_t rtgbms[MAXRTGBM];
+static gscreen_t *screens[16];
+
+static rtgbm_t *rtg_bm(uint32_t bm)
+{
+    if (!bm) return NULL;
+    for (int i = 0; i < MAXRTGBM; i++) if (rtgbms[i].bm == bm) return &rtgbms[i];
+    return NULL;
+}
+
+/* the screen whose struct Screen embeds this BitMap */
+static gscreen_t *screen_of_bm(uint32_t bm)
+{
+    for (int i = 0; i < 16; i++) if (screens[i] && screens[i]->guest + 184 == bm) return screens[i];
+    return NULL;
+}
+
+static const uint32_t *default_pal(void)
+{
+    static uint32_t p[256];
+    if (!p[1]) for (int i = 0; i < 256; i++) p[i] = g_wb_palette[i & 7];
+    return p;
+}
+
+static int nearest_pen(const uint32_t *pal, int npens, uint32_t c)
+{
+    int best = 0;
+    long bd = 1L << 30;
+    for (int i = 0; i < npens; i++) {
+        long dr = (long)((pal[i] >> 16) & 255) - ((c >> 16) & 255);
+        long dg = (long)((pal[i] >> 8) & 255) - ((c >> 8) & 255);
+        long db = (long)(pal[i] & 255) - (c & 255);
+        long d = dr * dr + dg * dg + db * db;
+        if (d < bd) { bd = d; best = i; if (!d) break; }
+    }
+    return best;
+}
 
 /* ------------------------------------------------------------------ */
 /* Regions: struct Region { Rectangle bounds; RegionRectangle *rr }   */
@@ -389,6 +495,8 @@ static int tgt_get(uint32_t rp, tgt_t *t)
         t->y1 = b->y1 >= b->cv->h ? b->cv->h - 1 : b->y1;
         int d = b->cv->scr ? b->cv->scr->depth : 8;
         t->mask = (uint8_t)(rd8(rp + RP_MASK) & ((1u << d) - 1));
+        t->tc = b->cv->rgb != NULL;
+        t->pal = b->cv->scr ? b->cv->scr->pal : default_pal();
         uint32_t rg = layer_region(rd32(rp + RP_LAYER));
         if (rg) {                                       /* region coordinates are the layer's */
             static rect_t rr[MAXRR];
@@ -404,6 +512,16 @@ static int tgt_get(uint32_t rp, tgt_t *t)
     }
     uint32_t bm = rd32(rp + RP_BITMAP);
     if (!bm || !mem_valid(bm, 40)) return 0;
+    rtgbm_t *rb = rtg_bm(bm);
+    if (rb) {
+        t->tc = 1;
+        t->cbuf = rb->buf; t->cbpr = rb->bpr;
+        t->x1 = (int)rb->w - 1; t->y1 = (int)rb->h - 1;
+        t->mask = rd8(rp + RP_MASK);
+        t->depth = 8;
+        t->pal = rb->scr ? rb->scr->pal : default_pal();
+        return 1;
+    }
     t->bpr = rd16(bm);
     t->depth = rd8(bm + 5);
     if (t->depth > 8) t->depth = 8;
@@ -431,6 +549,7 @@ static inline int tread(tgt_t *t, int x, int y)
         return t->cv->pix[(size_t)y * t->cv->w + x];
     }
     if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
+    if (t->cbuf) return nearest_pen(t->pal, 256, rd32(t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4) & 0xFFFFFF);
     int pen = 0;
     for (int i = 0; i < t->depth; i++) {
         uint32_t pl = t->planes[i];
@@ -449,12 +568,19 @@ static inline void tput(tgt_t *t, int x, int y, int pen, int compl)
         x += t->ox; y += t->oy;
         if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
         if (t->nclip && !in_clip(t, x, y)) return;
-        uint8_t *p = &t->cv->pix[(size_t)y * t->cv->w + x];
+        size_t o = (size_t)y * t->cv->w + x;
+        uint8_t *p = &t->cv->pix[o];
         *p = compl ? (uint8_t)(*p ^ t->mask) : (uint8_t)((*p & ~t->mask) | (pen & t->mask));
+        if (t->tc) t->cv->rgb[o] = compl ? t->cv->rgb[o] ^ 0xFFFFFF : t->pal[*p];
         t->cv->dirty = 1;
         return;
     }
     if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
+    if (t->cbuf) {
+        uint32_t a = t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4;
+        wr32(a, compl ? rd32(a) ^ 0xFFFFFF : 0xFF000000u | t->pal[pen & 255]);
+        return;
+    }
     for (int i = 0; i < t->depth; i++) {
         uint32_t pl = t->planes[i];
         if (!pl || pl == 0xFFFFFFFFu || !(t->mask & (1 << i))) continue;
@@ -466,6 +592,41 @@ static inline void tput(tgt_t *t, int x, int y, int pen, int compl)
         else v &= ~bit;
         wr8(a, v);
     }
+}
+
+/* truecolor pixel access: every kind of target, colours as 0x00RRGGBB */
+static inline uint32_t tget_rgb(tgt_t *t, int x, int y)
+{
+    if (t->cv) {
+        int ax = x + t->ox, ay = y + t->oy;
+        if (ax < t->x0 || ay < t->y0 || ax > t->x1 || ay > t->y1) return 0;
+        size_t o = (size_t)ay * t->cv->w + ax;
+        return t->cv->rgb ? t->cv->rgb[o] : (t->pal ? t->pal : default_pal())[t->cv->pix[o]];
+    }
+    if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
+    if (t->cbuf) return rd32(t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4) & 0xFFFFFF;
+    return (t->pal ? t->pal : default_pal())[tread(t, x, y)];
+}
+
+static inline void tput_rgb(tgt_t *t, int x, int y, uint32_t c)
+{
+    c &= 0xFFFFFF;
+    if (t->cv) {
+        int ax = x + t->ox, ay = y + t->oy;
+        if (ax < t->x0 || ay < t->y0 || ax > t->x1 || ay > t->y1) return;
+        if (t->nclip && !in_clip(t, ax, ay)) return;
+        size_t o = (size_t)ay * t->cv->w + ax;
+        if (t->cv->rgb) t->cv->rgb[o] = c;
+        else {
+            int d = t->cv->scr ? t->cv->scr->depth : 8;
+            t->cv->pix[o] = (uint8_t)nearest_pen(t->pal ? t->pal : default_pal(), 1 << d, c);
+        }
+        t->cv->dirty = 1;
+        return;
+    }
+    if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
+    if (t->cbuf) { wr32(t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4, 0xFF000000u | c); return; }
+    tput(t, x, y, nearest_pen(t->pal ? t->pal : default_pal(), 1 << t->depth, c), 0);
 }
 
 static void t_line(tgt_t *t, int x0, int y0, int x1, int y1, int pen, int compl, uint16_t pat)
@@ -492,7 +653,13 @@ static void t_fill(tgt_t *t, int x0, int y0, int x1, int y1, int pen, int compl)
         if (ax1 > t->x1) ax1 = t->x1;
         if (ay1 > t->y1) ay1 = t->y1;
         for (int y = ay0; y <= ay1; y++)
-            if (ax1 >= ax0) memset(t->cv->pix + (size_t)y * t->cv->w + ax0, pen & t->mask, (size_t)(ax1 - ax0 + 1));
+            if (ax1 >= ax0) {
+                memset(t->cv->pix + (size_t)y * t->cv->w + ax0, pen & t->mask, (size_t)(ax1 - ax0 + 1));
+                if (t->tc) {
+                    uint32_t c = t->pal[pen & t->mask], *r = t->cv->rgb + (size_t)y * t->cv->w;
+                    for (int x = ax0; x <= ax1; x++) r[x] = c;
+                }
+            }
         t->cv->dirty = 1;
         return;
     }
@@ -699,8 +866,6 @@ void gfx_rp_image(uint32_t rp, uint32_t img, int x, int y)
 /* ------------------------------------------------------------------ */
 /* Screens and palettes                                                */
 
-static gscreen_t *screens[16];
-
 void gfx_register_screen(gscreen_t *s)
 {
     for (int i = 0; i < 16; i++) if (!screens[i]) { screens[i] = s; return; }
@@ -848,7 +1013,12 @@ NATIVE(g_ObtainPen)
 NATIVE(g_Nop)  { return 0; }
 NATIVE(g_Zero) { D(0) = 0; return 0; }
 
-NATIVE(g_GetVPModeID) { D(0) = 0x00029004; return 0; }   /* PAL hires interlaced */
+NATIVE(g_GetVPModeID)
+{
+    gscreen_t *s = screen_by_vp(A(0));
+    D(0) = s && s->modeid && rtg_mode_depth(s->modeid) ? s->modeid : 0x00029004;   /* else PAL hires interlaced */
+    return 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* RastPort state                                                      */
@@ -1394,6 +1564,19 @@ NATIVE(g_ScrollRaster)
     tgt_t t;
     if (x1 < x0 || y1 < y0 || !tgt_get(rp, &t)) return 0;
     int w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (t.tc) {
+        uint32_t *cb = malloc((size_t)w * h * 4), bgc = t.pal[rd8(rp + RP_BGPEN)];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int sx = x + dx, sy = y + dy;
+                cb[(size_t)y * w + x] = (sx >= 0 && sy >= 0 && sx < w && sy < h) ? tget_rgb(&t, x0 + sx, y0 + sy) : bgc;
+            }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) tput_rgb(&t, x0 + x, y0 + y, cb[(size_t)y * w + x]);
+        free(cb);
+        gfx_after_draw();
+        return 0;
+    }
     uint8_t *buf = malloc((size_t)w * h);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
@@ -1421,9 +1604,36 @@ NATIVE(g_InitBitMap)
     return 0;
 }
 
+/* an ARGB32 chunky bitmap, as cybergraphics allocates them for deep or RTG-friend bitmaps */
+static uint32_t rtg_alloc_bitmap(uint32_t w, uint32_t h, uint32_t depth, gscreen_t *scr)
+{
+    int slot = -1;
+    for (int i = 0; i < MAXRTGBM; i++) if (!rtgbms[i].bm) { slot = i; break; }
+    if (slot < 0 || !w || !h || w > 16383) return 0;
+    uint32_t bpr = w * 4;
+    uint32_t buf = mem_alloc(bpr * h, MEMF_PUBLIC);
+    uint32_t bm = mem_alloc(40, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!buf || !bm) { if (buf) mem_free(buf, bpr * h); if (bm) mem_free(bm, 40); return 0; }
+    uint32_t fill = 0xFF000000u | (scr ? scr->pal[0] : 0);
+    for (uint32_t i = 0; i < w * h; i++) wr32(buf + 4 * i, fill);
+    wr16(bm, bpr);
+    wr16(bm + 2, h);
+    wr8(bm + 5, depth);
+    wr32(bm + 8, buf);
+    rtgbms[slot] = (rtgbm_t){ bm, buf, w, h, bpr, depth, scr };
+    return bm;
+}
+
 NATIVE(g_AllocBitMap)
 {
-    uint32_t w = D(0), h = D(1), depth = D(2) > 8 ? 8 : D(2), flags = D(3);
+    uint32_t w = D(0), h = D(1), depth = D(2) > 8 ? 8 : D(2), flags = D(3), friend_bm = A(0);
+    gscreen_t *fs = friend_bm ? screen_of_bm(friend_bm) : NULL;
+    rtgbm_t *fr = rtg_bm(friend_bm);
+    int rtg_depth = D(2) > 8 ? (int)D(2) : (flags & 0x80) ? 24 : fr ? (int)fr->depth : (fs && fs->truecolor) ? fs->truecolor : 0;
+    if (rtg_depth) {
+        D(0) = rtg_alloc_bitmap(w, h, rtg_depth > 24 ? 32 : 24, fs ? fs : fr ? fr->scr : NULL);
+        return 0;
+    }
     uint32_t bpr = (w + 15) / 16 * 2;
     uint32_t bm = mem_alloc(40, MEMF_PUBLIC | MEMF_CLEAR);
     if (!bm) { D(0) = 0; return 0; }
@@ -1443,6 +1653,13 @@ NATIVE(g_FreeBitMap)
 {
     uint32_t bm = A(0);
     if (!bm) return 0;
+    rtgbm_t *rb = rtg_bm(bm);
+    if (rb) {
+        mem_free(rb->buf, rb->bpr * rb->h);
+        mem_free(bm, 40);
+        memset(rb, 0, sizeof *rb);
+        return 0;
+    }
     uint32_t sz = rd16(bm) * rd16(bm + 2);
     for (uint32_t i = 0; i < rd8(bm + 5); i++) {
         uint32_t p = rd32(bm + 8 + 4 * i);
@@ -1455,10 +1672,22 @@ NATIVE(g_FreeBitMap)
 NATIVE(g_GetBitMapAttr)
 {
     uint32_t bm = A(0);
+    rtgbm_t *rb = rtg_bm(bm);
+    if (rb) {
+        switch (D(1)) {
+        case 0: D(0) = rb->h; break;
+        case 4: D(0) = rb->depth; break;
+        case 8: D(0) = rb->w; break;
+        case 12: D(0) = 0; break;                /* BMA_FLAGS: not interleaved, not standard */
+        default: D(0) = 0;
+        }
+        return 0;
+    }
     switch (D(1)) {
     case 0: D(0) = rd16(bm + 2); break;          /* BMA_HEIGHT */
     case 4: D(0) = rd8(bm + 5); break;           /* BMA_DEPTH */
     case 8: D(0) = rd16(bm) * 8; break;          /* BMA_WIDTH */
+    case 12: D(0) = 8; break;                    /* BMA_FLAGS: BMF_STANDARD */
     default: D(0) = 0;
     }
     return 0;
@@ -1480,6 +1709,26 @@ NATIVE(g_BltClear)
 static void bm_tgt(uint32_t bm, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
+    rtgbm_t *rb = rtg_bm(bm);
+    if (rb) {
+        t->tc = 1;
+        t->cbuf = rb->buf; t->cbpr = rb->bpr;
+        t->x1 = (int)rb->w - 1; t->y1 = (int)rb->h - 1;
+        t->mask = 0xFF;
+        t->depth = 8;
+        t->pal = rb->scr ? rb->scr->pal : default_pal();
+        return;
+    }
+    gscreen_t *sc = screen_of_bm(bm);
+    if (sc && (sc->bg || sc->cv)) {                  /* a screen's own BitMap: its layer */
+        canvas_t *cv = sc->bg ? sc->bg : sc->cv;
+        t->cv = cv;
+        t->x1 = cv->w - 1; t->y1 = cv->h - 1;
+        t->mask = 0xFF;
+        t->tc = cv->rgb != NULL;
+        t->pal = sc->pal;
+        return;
+    }
     t->bpr = rd16(bm);
     t->depth = rd8(bm + 5) > 8 ? 8 : rd8(bm + 5);
     for (int i = 0; i < t->depth; i++) t->planes[i] = rd32(bm + 8 + 4 * i);
@@ -1489,25 +1738,40 @@ static void bm_tgt(uint32_t bm, tgt_t *t)
 }
 
 /* minterm: result bit = minterm bit (4 + 2*src + dst) */
+static uint32_t minterm_op(uint32_t m, uint32_t sv, uint32_t dv)
+{
+    uint32_t r = 0;
+    if (m & 0x10) r |= ~sv & ~dv;
+    if (m & 0x20) r |= ~sv & dv;
+    if (m & 0x40) r |= sv & ~dv;
+    if (m & 0x80) r |= sv & dv;
+    return r;
+}
+
 static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint32_t minterm)
 {
     if (w <= 0 || h <= 0) return;
+    uint8_t m = (uint8_t)minterm;
+    if (s->tc || d->tc) {                       /* RTG: copy colours, not pens */
+        uint32_t *cb = malloc((size_t)w * h * 4);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) cb[(size_t)y * w + x] = tget_rgb(s, xs + x, ys + y);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                uint32_t c = cb[(size_t)y * w + x];
+                if (m != 0xC0) c = minterm_op(m, c, tget_rgb(d, xd + x, yd + y));
+                tput_rgb(d, xd + x, yd + y, c);
+            }
+        free(cb);
+        return;
+    }
     uint8_t *buf = malloc((size_t)w * h);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) buf[(size_t)y * w + x] = (uint8_t)tread(s, xs + x, ys + y);
-    uint8_t m = (uint8_t)minterm;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            int sp = buf[(size_t)y * w + x], pen;
-            if (m == 0xC0) pen = sp;
-            else {
-                int dp = tread(d, xd + x, yd + y);
-                pen = 0;
-                for (int b = 0; b < 8; b++) {
-                    int sb = (sp >> b) & 1, db = (dp >> b) & 1;
-                    if ((m >> (4 + 2 * sb + db)) & 1) pen |= 1 << b;
-                }
-            }
+            int sp = buf[(size_t)y * w + x];
+            int pen = m == 0xC0 ? sp : (int)minterm_op(m, (uint32_t)sp, (uint32_t)tread(d, xd + x, yd + y)) & 0xFF;
             tput(d, xd + x, yd + y, pen, 0);
         }
     free(buf);
@@ -1685,6 +1949,7 @@ void gfx_init(void)
     hle_register("diskfont.library", diskfont_natives);
     static const native_def_t gfx_layers_natives[] = { { "InstallClipRegion", ly_InstallClipRegion }, { 0, 0 } };
     hle_register("layers.library", gfx_layers_natives);
+    rtg_init();
     if (!default_font) default_font = 0;      /* created when graphics.library opens */
 }
 
@@ -1693,3 +1958,5 @@ uint32_t gfx_ensure_font(void)
     if (!default_font) default_font = make_font();
     return default_font;
 }
+
+#include "rtg.inc"

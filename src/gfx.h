@@ -15,6 +15,7 @@ typedef struct gscreen gscreen_t;
 typedef struct canvas {
     int w, h;
     uint8_t *pix;
+    uint32_t *rgb;      /* truecolor (RTG) screens: 0x00RRGGBB per pixel, what is shown; pix keeps the pens */
     int dirty;
     gscreen_t *scr;     /* palette */
     disp_t *disp;       /* native window, or NULL */
@@ -31,6 +32,8 @@ struct gscreen {
     uint32_t drawinfo;
     uint16_t pens[13];
     int is_wb;
+    int truecolor;      /* RTG screen: 15, 16, 24 or 32 bits (0 = palette-mapped) */
+    uint32_t modeid;    /* display mode ID */
 };
 
 /* RastPort / BitMap / font field offsets (NDK 3.2) */
@@ -65,6 +68,14 @@ void      cv_fill(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
 void      cv_line(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
 void      cv_text(canvas_t *cv, int x, int ytop, const char *s, int n, int fg, int bg, int jam2);
 void      cv_xor_rect(canvas_t *cv, int x0, int y0, int x1, int y1, int mask);
+void      cv_copy(canvas_t *dst, int dx, int dy, const canvas_t *src, int sx, int sy, int w, int h);
+void      cv_present(canvas_t *cv);
+int       cv_save_bmp(canvas_t *cv, const char *path);
+
+/* RTG (cybergraphics.library): rtg.c */
+void      rtg_init(void);
+int       rtg_mode_depth(uint32_t modeid);     /* 0 = not an RTG mode */
+void      rtg_mode_size(uint32_t modeid, int *w, int *h);
 
 void      gfx_bind(uint32_t rp, canvas_t *cv, int ox, int oy, int cx0, int cy0, int cx1, int cy1);
 void      gfx_unbind(uint32_t rp);
@@ -89,6 +100,8 @@ extern const uint32_t g_wb_palette[8];
 
 void      gfx_present_all(void);
 extern void (*g_compose_hook)(void);              /* intuition: compose custom screens */
+/* intuition: pixels written into a locked truecolor screen go to the layer shown there */
+extern void (*g_screen_writeback)(gscreen_t *s, const uint32_t *before, const uint32_t *after, int w, int h);
 void      gfx_after_draw(void);                   /* rate-limited present + event poll */
 void      gfx_lib_init(uint32_t base);
 
