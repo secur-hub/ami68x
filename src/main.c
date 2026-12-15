@@ -64,6 +64,7 @@ static void on_segv(int sig, siginfo_t *si, void *ucv)
         fprintf(stderr, "\n*** ami68x internal error: signal %d at host address %p\n", sig, si->si_addr);
         if (c->cur) cpu_dump(c);
     }
+    audio_shutdown();          /* close a WAV capture properly */
     _exit(20);
 }
 
