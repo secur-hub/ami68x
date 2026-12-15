@@ -46,6 +46,10 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|---|
 | ![font](docs/font.png) | ![livelli](docs/livelli.png) |
 
+| Finestra console `CON:` (`tests/vbcc/console.c`) |
+|---|
+| ![console](docs/console.png) |
+
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
   ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
@@ -119,6 +123,18 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   `GM_HANDLEINPUT` (mouse, tasti ed eventi timer finché sono attivi, con
   `GMR_REUSE`) e `GM_GOINACTIVE`; `DrawImage`/`DrawImageState` disegnano
   anche le immagini BOOPSI. Prova: `tests/vbcc/boopsi.c`.
+* **Finestre console**: `CON:` e `RAW:` aprono una vera finestra
+  (`CON:x/y/larghezza/altezza/titolo/opzioni`, con `CLOSE`, `WAIT`, `NOSIZE`)
+  che capisce i codici di controllo della console Amiga: CR, LF, BS, TAB, FF,
+  i movimenti del cursore e le cancellazioni CSI, colori e stili SGR
+  (grassetto, corsivo, sottolineato, inverso, penne 0-7), la richiesta di stato
+  della finestra (`CSI 0 q`) e della posizione del cursore (`CSI 6 n`). In
+  `CON:` la riga si scrive e si corregge nella finestra e arriva al programma
+  con Return; in `RAW:` o dopo `SetMode(fh, 1)` arrivano i singoli tasti, le
+  frecce e i tasti funzione come sequenze CSI. Ctrl-C manda il segnale di
+  interruzione, Ctrl-\ e il gadget di chiusura danno fine file; funziona
+  anche `WaitForChar`. Con `AMI68X_CONSOLE=terminal` (o senza display) `CON:`
+  resta il terminale. Prova: `tests/vbcc/console.c`.
 * **console.device come libreria** (`OpenDevice` con unità `CONU_LIBRARY`):
   `RawKeyConvert` con keymap USA (Shift, Caps Lock, Ctrl, sequenze CSI per
   frecce, tasti funzione e Help) e `CDInputHandler`; `layers.library` (le

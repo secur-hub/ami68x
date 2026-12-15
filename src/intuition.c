@@ -167,6 +167,11 @@ static void prop_render(iwin_t *iw, uint32_t rp, uint32_t g, int x, int y, int w
 static void bo_string_done(iwin_t *iw, uint32_t g);
 static uint32_t bo_do_n(uint32_t obj, int n, const uint32_t *w);
 static void restack(iwin_t *iw, int front);
+typedef struct console console_t;                    /* console.inc */
+static console_t *con_of(iwin_t *iw);
+static void con_key(console_t *c, int vanilla, int rawkey, uint32_t qual);
+static void con_window_gone(console_t *c);
+static void con_resized(console_t *c);
 static void clamp_layered(iwin_t *iw);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
@@ -1149,6 +1154,7 @@ static void resize_window(iwin_t *iw, int w, int h, int from_host)
     set_geometry(iw);
     bind_rps(iw);
     draw_frame(iw);
+    if (con_of(iw)) con_resized(con_of(iw));
     post(iw, IDCMP_NEWSIZE, 0, 0, 0);
     post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
     post(iw, IDCMP_REFRESHWINDOW, 0, 0, 0);
@@ -2066,6 +2072,7 @@ static void handle(const disp_event_t *ev)
     uint32_t fl = rd32(iw->win + W_FLAGS);
     switch (ev->type) {
     case DE_CLOSE:
+        if (con_of(iw)) { con_window_gone(con_of(iw)); break; }
         post(iw, IDCMP_CLOSEWINDOW, 0, (uint32_t)ev->qual, 0);
         break;
     case DE_FOCUS:
@@ -2231,6 +2238,7 @@ static void handle(const disp_event_t *ev)
         break;
     case DE_KEY: {
         uint32_t idcmp = rd32(iw->win + W_IDCMPFLAGS);
+        if (con_of(iw)) { if (ev->down) con_key(con_of(iw), ev->vanilla, ev->rawkey, (uint32_t)ev->qual); break; }
         /* Right-Amiga (host: Win/Cmd key, or AltGr) + key: menu shortcut */
         if (ev->down && (ev->qual & 0xA0) && ev->key && rd32(iw->win + W_MENUSTRIP) && menu_shortcut(iw, ev->key)) break;
         if (iw->pressed == 5 && ev->rawkey >= 0) {     /* an active custom gadget gets the keys */
@@ -2254,6 +2262,7 @@ static void handle(const disp_event_t *ev)
         break;
     }
     case DE_TEXT:
+        if (con_of(iw)) { for (const char *p = ev->text; *p; p++) con_key(con_of(iw), (unsigned char)*p, -1, (uint32_t)ev->qual); break; }
         for (const char *p = ev->text; *p; p++) {
             if (iw->strgad) string_key(iw, (unsigned char)*p, -1);
             else post(iw, IDCMP_VANILLAKEY, (unsigned char)*p, (uint32_t)ev->qual, 0);
@@ -2377,6 +2386,7 @@ void intui_shutdown(void)
 }
 
 #include "asl.inc"
+#include "console.inc"
 
 /* ------------------------------------------------------------------ */
 

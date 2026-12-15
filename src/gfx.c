@@ -528,8 +528,11 @@ typedef struct {
     int lo, hi, ysize, xsize, base, mod, smear;
 } fontinfo_t;
 
+static uint32_t make_font(void);
+
 static int font_info(uint32_t tf, fontinfo_t *f)
 {
+    if (!default_font) default_font = make_font();   /* nobody opened graphics.library yet */
     if (!tf || !mem_valid(tf, 52)) tf = default_font;
     if (!tf) return 0;
     f->tf = tf;
@@ -627,7 +630,9 @@ void gfx_rp_text_font(uint32_t rp, uint32_t tf, int x, int ytop, const uint8_t *
 {
     tgt_t t;
     fontinfo_t f;
-    if (tgt_get(rp, &t) && font_info(tf, &f)) t_text_font(&t, &f, x, ytop, s, n, fg, bg, mode, style, 0);
+    int ok1 = tgt_get(rp, &t), ok2 = ok1 && font_info(tf, &f);
+    if (getenv("CONDBG")) fprintf(stderr, "rp_text_font tgt %d font %d cv %p clip %d,%d-%d,%d ox %d oy %d nclip %d x %d y %d ys %d\n", ok1, ok2, (void*)t.cv, t.x0, t.y0, t.x1, t.y1, t.ox, t.oy, t.nclip, x, ytop, ok2 ? f.ysize : -1);
+    if (ok2) t_text_font(&t, &f, x, ytop, s, n, fg, bg, mode, style, 0);
 }
 
 int gfx_text_width(uint32_t tf, const uint8_t *s, int n)

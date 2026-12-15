@@ -262,6 +262,7 @@ typedef struct {
     uint32_t wlen;
     char *path;
     int last_ch;               /* for UnGetC(-1) */
+    void *con;                 /* a console window (CON:/RAW:) */
 } hfile_t;
 
 static hfile_t *files[MAXF];
@@ -304,6 +305,7 @@ static uint32_t hf_new(int rfd, int wfd, int own, const char *path)
  * CSI = $9B) for a UTF-8 ANSI terminal. */
 static void host_write(hfile_t *h, const uint8_t *p, size_t n)
 {
+    if (h->con) { con_write(h->con, p, n); return; }
     if (h->wfd < 0) return;
     if (!h->tty_out) {
         while (n) {
@@ -352,6 +354,17 @@ static void hf_putc(hfile_t *h, int ch)
  * interactive handle (a line), or until 'n' bytes / EOF for a file. */
 static int32_t hf_read(hfile_t *h, uint8_t *dst, uint32_t n)
 {
+    if (h->con) {
+        hf_flush(h);
+        if (h->rpos < h->rlen) {
+            uint32_t k = h->rlen - h->rpos;
+            if (k > n) k = n;
+            memcpy(dst, h->rbuf + h->rpos, k);
+            h->rpos += k;
+            return (int32_t)k;
+        }
+        return con_read(h->con, dst, (int)n);
+    }
     if (h->rfd < 0) return h->nil ? 0 : -1;
     if (h->interactive) dos_flush_all();
     uint32_t got = 0;
@@ -375,6 +388,13 @@ static int32_t hf_read(hfile_t *h, uint8_t *dst, uint32_t n)
 
 static int hf_getc(hfile_t *h)
 {
+    if (h->rpos >= h->rlen && h->con) {
+        hf_flush(h);
+        int r = con_read(h->con, h->rbuf, BUFSZ);
+        if (r <= 0) return -1;
+        h->rpos = 0;
+        h->rlen = (uint32_t)r;
+    }
     if (h->rpos >= h->rlen) {
         if (h->rfd < 0) return -1;
         if (h->interactive) dos_flush_all();
@@ -390,6 +410,7 @@ static int hf_getc(hfile_t *h)
 static void hf_close(hfile_t *h)
 {
     hf_flush(h);
+    if (h->con) { con_close(h->con); h->con = NULL; }
     if (h->own) {
         if (h->rfd >= 0) close(h->rfd);
         if (h->wfd >= 0 && h->wfd != h->rfd) close(h->wfd);
@@ -575,6 +596,16 @@ static uint32_t open_special(const char *name, int mode)
         hfile_t *h = hf_get(b);
         if (h) { h->nil = 1; wr32(h->fh + 8, 0); }
         return b;
+    }
+    if (!strncasecmp(name, "CON:", 4) || !strncasecmp(name, "RAW:", 4)) {   /* a console window, if possible */
+        const char *mode_env = getenv("AMI68X_CONSOLE");
+        void *con = mode_env && !strcasecmp(mode_env, "terminal") ? NULL : con_open(name + 4, !strncasecmp(name, "RAW:", 4));
+        if (con) {
+            uint32_t b = hf_new(-1, -1, 0, NULL);
+            hfile_t *h = hf_get(b);
+            if (h) { h->con = con; h->interactive = 1; wr32(h->fh + 4, DOSTRUE); }
+            return b;
+        }
     }
     if (!strcmp(name, "*") || !strcasecmp(name, "CONSOLE:") ||
         !strncasecmp(name, "CON:", 4) || !strncasecmp(name, "RAW:", 4)) {
@@ -1278,6 +1309,7 @@ NATIVE(dos_Delay)
 NATIVE(dos_WaitForChar)
 {
     hfile_t *h = hf_get(D(1));
+    if (h && h->con) { hf_flush(h); D(0) = (h->rpos < h->rlen || con_wait_char(h->con, D(2))) ? DOSTRUE : 0; return 0; }
     if (!h || h->rfd < 0) { D(0) = 0; return 0; }
     if (h->rpos < h->rlen) { D(0) = DOSTRUE; return 0; }
     dos_flush_all();
@@ -1286,6 +1318,15 @@ NATIVE(dos_WaitForChar)
     FD_SET(h->rfd, &fs);
     struct timeval tv = { (time_t)(D(2) / 1000000), (suseconds_t)(D(2) % 1000000) };
     D(0) = select(h->rfd + 1, &fs, NULL, NULL, &tv) > 0 ? DOSTRUE : 0;
+    return 0;
+}
+
+/* SetMode(fh, 1): a console in raw mode, 0: back to line editing */
+NATIVE(dos_SetMode)
+{
+    hfile_t *h = hf_get(D(1));
+    if (h && h->con) con_set_raw(h->con, D(2) != 0);
+    D(0) = DOSTRUE;
     return 0;
 }
 
@@ -2957,7 +2998,7 @@ static const native_def_t dos_natives[] = {
     { "VFPrintf", dos_VFPrintf }, { "Flush", dos_Flush }, { "SetVBuf", dos_SetVBuf },
     { "DupLockFromFH", dos_DupLockFromFH }, { "OpenFromLock", dos_OpenFromLock }, { "ParentOfFH", dos_ParentOfFH },
     { "ExamineFH", dos_ExamineFH }, { "SetFileDate", dos_SetFileDate }, { "NameFromLock", dos_NameFromLock },
-    { "NameFromFH", dos_NameFromFH }, { "SameLock", dos_SameLock }, { "SetMode", dos_True },
+    { "NameFromFH", dos_NameFromFH }, { "SameLock", dos_SameLock }, { "SetMode", dos_SetMode },
     { "ExAll", dos_ExAll }, { "ExAllEnd", dos_ExAllEnd }, { "SetFileSize", dos_SetFileSize },
     { "SetIoErr", dos_SetIoErr }, { "Fault", dos_Fault }, { "PrintFault", dos_PrintFault },
     { "Cli", dos_Cli }, { "CreateNewProc", dos_CreateNewProc }, { "CreateProc", dos_CreateProc },
