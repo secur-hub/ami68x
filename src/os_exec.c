@@ -724,14 +724,21 @@ static uint32_t load_disk_module(cpu_t *c, const char *name, int device)
     }
     for (int i = 0; i < nc; i++) {
         uint32_t saved = rd32(g_this_task + PR_RESULT2);
-        char *h = dos_to_host(cand[i]);
-        wr32(g_this_task + PR_RESULT2, saved);
-        if (!h) continue;
-        if (access(h, R_OK) != 0) { free(h); continue; }
-        int err = 0;
-        uint32_t seg = load_seg(h, &err);
-        if (g_verbose) warn("%s: loading %s from %s", device ? "OpenDevice" : "OpenLibrary", name, h);
-        free(h);
+        int err = 0, handled = 0;
+        uint32_t seg = dos_load_seg_handler(cand[i], &err, &handled);   /* on a disk image, say */
+        if (handled) {
+            wr32(g_this_task + PR_RESULT2, saved);
+            if (!seg) continue;
+            if (g_verbose) warn("%s: loading %s from %s", device ? "OpenDevice" : "OpenLibrary", name, cand[i]);
+        } else {
+            char *h = dos_to_host(cand[i]);
+            wr32(g_this_task + PR_RESULT2, saved);
+            if (!h) continue;
+            if (access(h, R_OK) != 0) { free(h); continue; }
+            seg = load_seg(h, &err);
+            if (g_verbose) warn("%s: loading %s from %s", device ? "OpenDevice" : "OpenLibrary", name, h);
+            free(h);
+        }
         if (!seg) continue;
         uint32_t rt = find_romtag(seg);
         if (!rt) { warn("%s: no RomTag", cand[i]); unload_seg(seg); continue; }

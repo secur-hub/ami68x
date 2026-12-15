@@ -511,10 +511,35 @@ static void fr_fill(asls_t *S)
     if (lv && (S->r->fl1 & FRF_DOMULTISELECT)) { lv->marks = S->marks; lv->nmarks = S->nents; gad_redraw(S, AG_LIST); }
 }
 
+/* an entry of the drawer, if the requester's filters let it through */
+typedef struct { asls_t *S; int cap; } frscan_t;
+
+static void fr_consider(void *ud, const char *nm, int dir, long long size)
+{
+    frscan_t *x = ud;
+    asls_t *S = x->S;
+    aslreq_t *r = S->r;
+    if (nm[0] == '.' || strlen(nm) > 107) return;
+    if (!dir && (r->fl2 & FRF_DRAWERSONLY)) return;
+    size_t l = strlen(nm);
+    if ((r->fl2 & FRF_REJECTICONS) && l > 5 && !strcasecmp(nm + l - 5, ".info")) return;
+    if (!dir || (r->fl2 & FRF_FILTERDRAWERS)) {
+        if (r->accept && !amiga_match(r->accept, nm, 1)) return;
+        if (r->reject && amiga_match(r->reject, nm, 1)) return;
+        if ((r->fl1 & FRF_DOPATTERNS) && r->pattern[0] && !amiga_match(r->pattern, nm, 1)) return;
+    }
+    if (S->nents == x->cap) { x->cap = x->cap ? x->cap * 2 : 64; S->ents = realloc(S->ents, (size_t)x->cap * sizeof *S->ents); }
+    aslent_t *e = &S->ents[S->nents++];
+    snprintf(e->name, sizeof e->name, "%s", nm);
+    e->dir = dir;
+    e->size = size;
+}
+
 static void fr_scan(asls_t *S)
 {
     aslreq_t *r = S->r;
     free(S->ents); S->ents = NULL; S->nents = 0;
+    frscan_t fx = { S, 0 };
     int cap = 0;
 #define ADD_ENT(nm, d, sz) do { \
         if (S->nents == cap) { cap = cap ? cap * 2 : 64; S->ents = realloc(S->ents, (size_t)cap * sizeof *S->ents); } \
@@ -527,6 +552,14 @@ static void fr_scan(asls_t *S)
             snprintf(v, sizeof v, "%s:", name);
             ADD_ENT(v, 2, 0);
         }
+        const char *vn;
+        for (int i = 0; (vn = dos_handler_volume(i)); i++) {     /* mounted disks and handlers */
+            char v[40];
+            snprintf(v, sizeof v, "%.30s:", vn);
+            ADD_ENT(v, 2, 0);
+        }
+    } else if (dos_handler_list(r->drawer, fr_consider, &fx) >= 0) {
+        cap = fx.cap;                              /* a drawer on a disk image or a handler's device */
     } else {
         char *h = dos_to_host(r->drawer);
         DIR *d = h ? opendir(h) : NULL;
@@ -538,16 +571,9 @@ static void fr_scan(asls_t *S)
             struct stat st;
             snprintf(full, sizeof full, "%s/%s", h, nm);
             if (stat(full, &st) != 0) continue;
-            int dir = S_ISDIR(st.st_mode);
-            if (!dir && (r->fl2 & FRF_DRAWERSONLY)) continue;
-            size_t l = strlen(nm);
-            if ((r->fl2 & FRF_REJECTICONS) && l > 5 && !strcasecmp(nm + l - 5, ".info")) continue;
-            if (!dir || (r->fl2 & FRF_FILTERDRAWERS)) {
-                if (r->accept && !amiga_match(r->accept, nm, 1)) continue;
-                if (r->reject && amiga_match(r->reject, nm, 1)) continue;
-                if ((r->fl1 & FRF_DOPATTERNS) && r->pattern[0] && !amiga_match(r->pattern, nm, 1)) continue;
-            }
-            ADD_ENT(nm, dir, (long long)st.st_size);
+            fx.cap = cap;
+            fr_consider(&fx, nm, S_ISDIR(st.st_mode), (long long)st.st_size);
+            cap = fx.cap;
         }
         if (d) closedir(d);
         free(h);
@@ -627,22 +653,21 @@ static void fr_read_strings(asls_t *S)
 static void fr_set_args(aslreq_t *r, const char **names, int n)
 {
     free_args(r);
-    char *h = dos_to_host(r->drawer);
-    if (n && h) {
+    uint32_t first = n ? dos_lock_amiga(r->drawer) : 0;   /* on the host or a handler's device */
+    if (n && first) {
         uint32_t sz = 8 * (uint32_t)n;
         for (int i = 0; i < n; i++) sz += ((uint32_t)strlen(names[i]) + 4) & ~3u;
         r->g_args = mem_alloc(sz, MEMF_PUBLIC | MEMF_CLEAR);
         r->g_argsz = sz;
         uint32_t s = r->g_args + 8 * (uint32_t)n;
         for (int i = 0; i < n; i++) {
-            wr32(r->g_args + 8 * (uint32_t)i, dos_lock_host(h));
+            wr32(r->g_args + 8 * (uint32_t)i, i ? dos_lock_amiga(r->drawer) : first);
             wr32(r->g_args + 8 * (uint32_t)i + 4, s);
             guest_strncpy(s, names[i], (uint32_t)strlen(names[i]) + 1);
             s += ((uint32_t)strlen(names[i]) + 4) & ~3u;
         }
         r->nargs = n;
     }
-    free(h);
 }
 
 static void fr_accept(asls_t *S)

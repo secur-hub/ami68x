@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -410,6 +410,35 @@ fi
 for m in "" "-i"; do
     "$A" $m smcflag; r=$?
     if [ $r = 0 ]; then echo "ok    smcflag ${m:-JIT}: codice automodificante e flag"; else echo "FAIL  smcflag ${m:-JIT}: exit $r"; status=1; fi
+done
+
+# disk images: an ADF made by tools/mkadf.py, served by ami68x's own OFS/FFS
+# handler; then a program started from the disk itself
+MK="$OLDPWD/tools/mkadf.py"
+printf 'Questo e'"'"' un dischetto di prova.\nseconda riga\n' > leggimi
+for fs in "" "--ofs"; do
+    python3 "$MK" prova.adf -n Prova $fs eco=Dir1/eco leggimi >/dev/null || { echo "FAIL: mkadf $fs"; status=1; continue; }
+    out=$(timeout 60 "$A" -M DF0=prova.adf disco 2>&1)
+    for e in "Prova: blocchi 1758 usati 22" "Prova:Dir1 e' \"Dir1\" (tipo 2): eco(" "prima riga di leggimi: Questo e' un dischetto di prova." \
+             "lunghezza di leggimi: 46" "nuovo.txt: scritti 3000, riletti 3000, uguali: si" "grande: scritti 200000, riletti 200000, uguali: si" \
+             "blocchi in piu': si" "in coda: Write 4, lunghezza 3004" "dopo SetFileSize: 100 byte" "CreateDir: si" "Rename: si" \
+             "Delete di una cartella piena: 0, errore 216" "Rename in se stessa: 0" "spostato.txt: 100 byte, commento \"un commento\", protezione 1" \
+             "NameFromLock: Prova:Cartella/spostato.txt" "Delete di un file in uso: 0, errore 202" "Delete di un file protetto: 0, errore 222" \
+             "Delete: -1" "Lock senza maiuscole: si" "Delete della cartella vuota: -1" "Dir1: 101 voci, F57: file 57" \
+             "disco pieno: 400000 -221" "enorme: 400000 byte, uguale: si"; do
+        if echo "$out" | grep -qF "$e"; then echo "ok    disco ${fs:---ffs}: $e"; else echo "FAIL  disco ${fs:---ffs}: expected \"$e\""; echo "$out"; status=1; fi
+    done
+    if command -v xdftool >/dev/null 2>&1; then
+        if xdftool prova.adf fsck 2>&1 | grep -q "Filesystem is clean"; then echo "ok    disco ${fs:---ffs}: xdftool lo trova integro"
+        else echo "FAIL  disco ${fs:---ffs}: xdftool fsck"; status=1; fi
+    fi
+done
+python3 "$MK" programmi.adf -n Programmi eco=c/eco sudisco=c/sudisco libs/prova.library=libs/prova.library leggimi >/dev/null
+out=$(timeout 60 "$A" -M DF0=programmi.adf DF0:c/sudisco 2>&1)
+for e in "PROGDIR: Programmi:c" "PROGDIR:/leggimi: Questo e' un dischetto di prova." "eco: dal disco" "SystemTags DF0:c/eco: 0" \
+         "eco: nella cartella corrente" "dalla cartella corrente: 0" "eco: da C:" "da C:: 0" "prova.library dal disco: si" \
+         "versione 2.1" "PutDiskObject sul disco: -1, riletta: si, tipo 3"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    sudisco: $e"; else echo "FAIL  sudisco: expected \"$e\""; echo "$out"; status=1; fi
 done
 
 # diskfont.library: Amiga fonts made from the X11 "Clean" fonts

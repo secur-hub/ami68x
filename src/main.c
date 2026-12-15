@@ -88,7 +88,8 @@ static void usage(void)
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n"
         "  -P dir        add a directory to the command search path (for child programs)\n"
         "  -M NAME=file  mount a device served by an AmigaDOS handler: file is a\n"
-        "                DOSDrivers entry, a MountList or the handler itself\n"
+        "                DOSDrivers entry, a MountList, the handler itself or a\n"
+        "                disk image (ADF/HDF), e.g. -M DF0=disk.adf\n"
         "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n");
     exit(10);
 }
@@ -151,10 +152,18 @@ int main(int argc, char **argv)
 
     const char *prog = argv[i];
     char progpath[PATH_MAX], progdir[PATH_MAX];
-    if (!realpath(prog, progpath)) { fprintf(stderr, "ami68x: %s: not found\n", prog); return 20; }
-    snprintf(progdir, sizeof progdir, "%s", progpath);
-    *strrchr(progdir, '/') = 0;
-    if (!*progdir) snprintf(progdir, sizeof progdir, "/");
+    int on_device = 0;                            /* the program is on a mounted device: DF0:c/Dir */
+    if (!realpath(prog, progpath)) {
+        if (!nmount || !strchr(prog, ':')) { fprintf(stderr, "ami68x: %s: not found\n", prog); return 20; }
+        on_device = 1;
+        snprintf(progpath, sizeof progpath, "%s", prog);
+        if (!getcwd(progdir, sizeof progdir)) snprintf(progdir, sizeof progdir, "/");
+    } else {
+        snprintf(progdir, sizeof progdir, "%s", progpath);
+        *strrchr(progdir, '/') = 0;
+        if (!*progdir) snprintf(progdir, sizeof progdir, "/");
+    }
+    if (on_device && wb) { fprintf(stderr, "ami68x: -w: the program must be a host file\n"); return 20; }
 
     struct sigaction sa = { 0 };
     sa.sa_sigaction = on_segv;
@@ -222,7 +231,7 @@ int main(int argc, char **argv)
     g_ret_stub = stubs;
 
     int err = 0;
-    uint32_t seglist = load_seg(progpath, &err);
+    uint32_t seglist = on_device ? dos_boot_seglist(prog) : load_seg(progpath, &err);
     if (!seglist) {
         fprintf(stderr, "ami68x: %s: %s (error %d)\n", prog,
                 err == 121 ? "not an AmigaOS executable" : err == 103 ? "out of memory" : "cannot load", err);
