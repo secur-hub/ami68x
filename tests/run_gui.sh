@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -26,7 +26,7 @@ mkdir -p dati/Documenti dati/Immagini
 printf 'ciao\n' > dati/leggimi.txt; printf '12345678901234567890' > dati/note.txt
 head -c 3000 /dev/zero > dati/programma; : > dati/programma.info; : > dati/Documenti/lettera.txt
 check() {   # program, expected output line, events
-    out=$(SDL_VIDEODRIVER=dummy AMI68X_REQUEST=0 AMI68X_EVENTS="$3" timeout 30 "$A" -A dati="$W/dati" -A LIBS="$W/libs" -A DEVS="$W/devs" "$1" 2>/dev/null)
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_REQUEST=0 AMI68X_EVENTS="$3" timeout 30 "$A" -A dati="$W/dati" -A LIBS="$W/libs" -A DEVS="$W/devs" "$1" 2>/dev/null)
     if echo "$out" | grep -qF "$2"; then echo "ok    $1: $2"; else echo "FAIL  $1: expected \"$2\""; echo "$out"; status=1; fi
 }
 EV1="300:click:60:125;500:key:x;700:click:45:146;900:click:45:146;1100:close"
@@ -193,6 +193,77 @@ for name, ok in tests:
     bad += not ok
 sys.exit(1 if bad else 0)
 PY
+fi
+
+# sound: one run each, the mixer output captured as WAV and analysed
+# (dominant frequency of each 50 ms on the left and right channels)
+outcheck() {   # name, output, expected line
+    if echo "$2" | grep -qF "$3"; then echo "ok    $1: $3"; else echo "FAIL  $1: expected \"$3\""; echo "$2"; status=1; fi
+}
+wavcheck() {   # name, wav, expected (left,right) segments in order
+    python3 - "$@" <<'PY' || status=1
+import sys, wave
+import numpy as np
+name, path, exp = sys.argv[1], sys.argv[2], [tuple(e.split(",")) for e in sys.argv[3:]]
+w = wave.open(path); r = w.getframerate()
+a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, 2).astype(float)
+win = r // 20
+def dom(x):
+    if np.sqrt((x ** 2).mean()) < 300: return None
+    f = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    return np.fft.rfftfreq(len(x), 1 / r)[f.argmax()]
+seq = [(dom(a[i:i + win, 0]), dom(a[i:i + win, 1])) for i in range(0, len(a) - win, win)]
+def match(got, want):
+    return all((g is None) if v == "-" else (g is not None and abs(g - float(v)) <= 25) for g, v in zip(got, want))
+k = 0
+for got in seq:
+    if k < len(exp) and match(got, exp[k]) and sum(match(g, exp[k]) for g in seq) >= 2: k += 1
+ok = k == len(exp)
+print("%s %s: suono nel WAV %s" % ("ok   " if ok else "FAIL ", name, " ".join("/".join(e) for e in exp)))
+sys.exit(0 if ok else 1)
+PY
+}
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO_WAV="$W/suono.wav" timeout 30 "$A" suono 2>/dev/null)
+for e in "audio.device: errore 0, canali 1" "scrittura sincrona: errore 0" "secondo canale: errore 0, canali 2" \
+         "in corso: si" "due canali: errori 0 0" "waitcycle: errore 0" "scrittura infinita interrotta: errore -2" \
+         "ahi.device: errore 0" "prima finita, seconda in corso: si" "ahi collegate: errori 0 0, attuali 8820" \
+         "modo AHI: ami68x: host audio, stereo, 16 bit, 16 bit" "AllocAudio ok, LoadSound 0" \
+         "hook del suono: molti, tick del player: circa 25" "fine"; do
+    outcheck suono "$out" "$e"
+done
+wavcheck suono "$W/suono.wav" 440,- 440,880 220,- 1000,1000 660,660
+
+# iffparse.library and datatypes: media made with PIL; the window is checked through ReadRGBPixel
+if python3 -c "import PIL" 2>/dev/null; then
+    mkdir -p media
+    python3 - media <<'PY'
+import sys, wave, struct, math
+from PIL import Image
+d = sys.argv[1] + "/"
+im = Image.new("RGB", (48, 32))
+for y in range(32):
+    for x in range(48): im.putpixel((x, y), (x * 5, y * 8, 200))
+im.save(d + "prova.png"); im.save(d + "prova.bmp")
+g = Image.new("P", (48, 32)); g.putpalette([0, 0, 0, 255, 128, 0, 0, 128, 255] + [0] * 759)
+for y in range(32):
+    for x in range(48): g.putpixel((x, y), 1 if x < 24 else 2)
+g.save(d + "prova.gif")
+w = wave.open(d + "prova.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
+w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 550 * i / 22050))) for i in range(11025)))
+w.close()
+PY
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO_WAV="$W/dt.wav" AMI68X_EVENTS="1300:close" timeout 30 "$A" datatipi 2>/dev/null)
+    for e in "ParseIFF 0, BMHD 64x32 profondita' 3, CMAP 24 byte" "fermo su BODY, 768 byte; prima riga: 24 byte letti, ff ff ff" \
+             "passo passo: FORM BMHD CMAP BODY (fine -1)" "barre.ilbm: ILBM, 64x32, 3 bit, 8 colori, pixel (5,5) 000000" \
+             "prova.png: PNG, 48x32, 24 bit, 0 colori, pixel (5,5) 1928c8" "prova.gif: GIF, 48x32, 2 bit, 4 colori, pixel (5,5) ff8000" \
+             "prova.bmp: BMP, 48x32, 24 bit, 0 colori, pixel (5,5) 1928c8" "png come suono: rifiutato (IoErr 212)" \
+             "finestra: barre in (35,25) ffff00, png in (95,25) 1928c8, gif in (155,25) ff8000" \
+             "8svx: 8000 campioni, periodo 443" "wav: 11025 campioni, periodo 160, 16 bit" "suono finito: si" "fine"; do
+        outcheck datatipi "$out" "$e"
+    done
+    wavcheck datatipi "$W/dt.wav" 400,400 550,550
+else
+    echo "skip: datatipi (needs Python PIL)"
 fi
 
 # the JIT drops condition codes its successor overwrites: patching that

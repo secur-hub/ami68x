@@ -181,6 +181,22 @@ void  con_close(void *con);
 int   con_rawkey(int code, int qual, uint8_t *out);   /* os_misc.c: keymap */
 void dos_wb_start(uint32_t seglist, const char *progpath, int nfiles, char **files);
 void gfx_init(void);
+/* audio.c: audio.device, ahi.device, one-shot samples */
+void     audio_init(void);
+void     iffparse_init(void);
+void     audio_shutdown(void);
+int      audio_owns(uint32_t dev);
+uint32_t audio_open(const char *name, uint32_t unit, uint32_t io);
+void     audio_close(uint32_t io);
+int      audio_beginio(uint32_t io);                  /* 1 = pending */
+int      audio_pending(uint32_t io);
+int      audio_abort(uint32_t io);
+int      audio_play(uint32_t addr, uint32_t frames, int type, uint32_t freq, int32_t vol, int32_t pan, int cycles,
+                    uint32_t task, uint32_t sigmask);  /* handle or -1 */
+void     audio_stop(int h);
+int      audio_playing(int h);
+extern volatile int g_audio_active;
+extern void (*g_audio_poll)(void);
 void gfx_lib_init(uint32_t base);
 uint32_t gfx_ensure_font(void);
 void intui_init(void);
@@ -203,6 +219,10 @@ char    *dos_to_host(const char *apath);           /* Amiga path (current dir) -
 void     dos_to_amiga(const char *host, char *out, size_t max);
 uint32_t dos_lock_host(const char *host);          /* shared lock BPTR */
 void     dos_unlock(uint32_t bptr);
+int32_t  dos_fh_read(uint32_t fh, uint32_t buf, int32_t n);     /* Read()/Write()/Seek() on a BPTR */
+const char *dos_lock_path(uint32_t bptr);              /* host path of a lock, or NULL */
+int32_t  dos_fh_write(uint32_t fh, uint32_t buf, int32_t n);
+int32_t  dos_fh_seek(uint32_t fh, int32_t off, int32_t mode);
 int      dos_assign_get(int i, const char **name, const char **host);
 int      amiga_match(const char *pat, const char *s, int nocase);
 

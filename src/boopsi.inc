@@ -155,7 +155,8 @@
 
 /* the system classes */
 enum { BC_ROOT = 1, BC_IMAGE, BC_FRAMEI, BC_SYSI, BC_FILLRECT, BC_ITEXTI, BC_GADGET, BC_BUTTONG,
-       BC_FRBUTTON, BC_PROPG, BC_STRG, BC_IC, BC_MODEL, BC_GROUPG, BC_MAX };
+       BC_FRBUTTON, BC_PROPG, BC_STRG, BC_IC, BC_MODEL, BC_GROUPG,
+       BC_DT, BC_PICDT, BC_SNDDT, BC_ILBMDT, BC_PNGDT, BC_GIFDT, BC_BMPDT, BC_8SVXDT, BC_WAVEDT, BC_MAX };
 
 /* instance layout: offsets from the object pointer */
 #define IMG_PRIV 20                     /* after struct Image */
@@ -859,6 +860,8 @@ static void group_bounds(uint32_t o)
     wr16(o + G_WIDTH, (uint32_t)(gx1 - gx)); wr16(o + G_HEIGHT, (uint32_t)(gy1 - gy));
 }
 
+static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg);
+
 static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
 {
     int id = bo_builtin(cl);
@@ -1444,6 +1447,9 @@ static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
         default: return bo_super(cl, o, msg);
         }
     }
+    case BC_DT: case BC_PICDT: case BC_SNDDT: case BC_ILBMDT: case BC_PNGDT: case BC_GIFDT: case BC_BMPDT:
+    case BC_8SVXDT: case BC_WAVEDT:
+        return dt_dispatch(id, cl, o, msg);
     default:
         return 0;
     }
@@ -1464,6 +1470,11 @@ static void bo_init(void)
         { BC_STRG, BC_GADGET, "strgclass", ST_SIZE }, { BC_IC, BC_ROOT, "icclass", 12 },
         { BC_MODEL, BC_IC, "modelclass", 12 },
         { BC_GROUPG, BC_GADGET, "groupgclass", GR_SIZE },
+        { BC_DT, BC_GADGET, "datatypesclass", 0 }, { BC_PICDT, BC_DT, "picture.datatype", 0 },
+        { BC_SNDDT, BC_DT, "sound.datatype", 0 }, { BC_ILBMDT, BC_PICDT, "ilbm.datatype", 0 },
+        { BC_PNGDT, BC_PICDT, "png.datatype", 0 }, { BC_GIFDT, BC_PICDT, "gif.datatype", 0 },
+        { BC_BMPDT, BC_PICDT, "bmp.datatype", 0 }, { BC_8SVXDT, BC_SNDDT, "8svx.datatype", 0 },
+        { BC_WAVEDT, BC_SNDDT, "wave.datatype", 0 },
     };
     for (unsigned i = 0; i < sizeof defs / sizeof *defs; i++) {
         uint32_t cl = make_class(guest_strdup(defs[i].name), 0, defs[i].super ? bo_class[defs[i].super] : 0, (uint32_t)defs[i].isize);

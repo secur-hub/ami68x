@@ -50,6 +50,10 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
 |---|---|
 | ![console](docs/console.png) | ![rtg](docs/rtg.png) |
 
+| Immagini ILBM, PNG e GIF e un suono 8SVX con datatypes.library (`tests/vbcc/datatipi.c`) |
+|---|
+| ![datatypes](docs/datatypes.png) |
+
 * **Finestre Workbench → finestre native.** Ogni finestra ha la propria
   superficie, la cornice e i gadget di sistema (chiusura, profondità,
   ridimensionamento) disegnati da ami68x; il titolo e la "X" della finestra
@@ -169,6 +173,50 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   non apre un requester: sceglie il primo modo adatto o quello indicato da
   `AMI68X_CGX_MODE` (es. `800x600x24`). Le bitmap RTG sono sempre ARGB32,
   anche nei modi a 15/16 bit.
+* **Suono**: un mixer sull'host (SDL, 16 bit stereo, ricampionamento
+  lineare) suona tutto ciò che segue, insieme.
+  * `audio.device`: i quattro canali di Paula (0 e 3 a sinistra, 1 e 2 a
+    destra) con periodo e volume veri. Allocazione dei canali (anche
+    all'`OpenDevice` e con precedenza), `CMD_WRITE` con cicli (anche
+    infiniti), `ADIOF_PERVOL`, `ADIOF_WRITEMESSAGE`, `ADCMD_PERVOL`,
+    `ADCMD_FINISH`, `ADCMD_WAITCYCLE`, `CMD_STOP`/`CMD_START`/`CMD_FLUSH`/
+    `CMD_RESET`, `ADCMD_FREE`, `AbortIO`. Le richieste si completano quando il
+    suono è davvero finito: `DoIO` aspetta, `SendIO`/`BeginIO` rispondono
+    sulla porta.
+  * `ahi.device` come device (`CMD_WRITE` a 8/16/32 bit mono e stereo,
+    frequenza, volume, posizione, `ahir_Link` per il doppio buffer senza
+    buchi) e come libreria: `AHI_AllocAudioA` con canali, suoni, hook del
+    suono e del player, `AHI_LoadSound`, `AHI_SetSound`/`SetFreq`/`SetVol`
+    immediati o al giro successivo, `AHI_PlayA`, `AHI_ControlAudioA`,
+    `AHI_GetAudioAttrsA`, `AHI_BestAudioIDA`, il requester del modo audio.
+    Gli hook girano nel task del programma quando questo chiama il sistema
+    (su un Amiga vero girano in interrupt).
+  * Senza scheda audio il mixer va a tempo reale su un suo thread;
+    `AMI68X_AUDIO_WAV=file.wav` salva l'uscita (così la verificano i test),
+    `AMI68X_AUDIO=none` la scarta.
+* **iffparse.library** nativa: lettura con `ParseIFF` in modalità SCAN e
+  STEP, `PropChunk`, `StopChunk`, `CollectionChunk`, `StopOnExit`,
+  `FindProp`, `FindCollection`, `CurrentChunk`, `ParentChunk`,
+  `ReadChunkBytes`/`Records`; scrittura con `PushChunk` (anche a dimensione
+  ignota, corretta alla chiusura), `WriteChunkBytes`, `PopChunk`; stream DOS
+  (`InitIFFasDOS`) o hook del programma (`InitIFF`); local item. Niente
+  clipboard.
+* **datatypes.library**: `picture.datatype` e `sound.datatype` sono
+  sottoclassi BOOPSI di `datatypesclass` (che è un gadget), con una
+  sottoclasse per formato: ILBM (ByteRun1, EHB, HAM6/HAM8, ILBM profondi a
+  24 bit), PNG (con libpng), GIF, BMP; 8SVX (anche delta di Fibonacci) e
+  WAV. I file sono decodificati sull'host. `NewDTObjectA` (da file, da
+  memoria o vuoto), `GetDTAttrsA`/`SetDTAttrsA` (`PDTA_BitMapHeader`,
+  `PDTA_ColorRegisters`, `PDTA_CRegs`, `PDTA_NumColors`, `PDTA_BitMap`,
+  `PDTA_DestBitMap` per lo schermo dopo `DTM_PROCLAYOUT`, `SDTA_Sample`,
+  `SDTA_Period`, `SDTA_VoiceHeader`...), `AddDTObject` e
+  `RefreshDTObjects` (l'immagine si disegna nella finestra, scorrevole con
+  `DTA_TopVert`/`TopHoriz`; un suono mostra la forma d'onda e suona col
+  clic), `DTM_TRIGGER` con `STM_PLAY`/`STM_STOP` e segnale di fine,
+  `DTM_DRAW`, `PDTM_READPIXELARRAY`/`WRITEPIXELARRAY`, `ObtainDataTypeA`,
+  `GetDTMethods`, `GetDTTriggerMethods`, `GetDTString`. Sugli schermi a
+  palette i colori vanno alla penna più vicina; sugli schermi RTG restano
+  a 24 bit.
 * **Regioni e ritaglio**: `NewRegion`, `OrRectRegion`, `AndRectRegion`,
   `XorRectRegion`, `ClearRectRegion`, le operazioni tra regioni, e
   `InstallClipRegion` di layers.library con ritaglio vero di tutto il disegno.
@@ -423,6 +471,11 @@ tradotta inline.
   cede il processore. Le priorità dei task sono ignorate (round-robin). Se
   tutti i task aspettano segnali che nessuno può inviare, ami68x lo segnala
   come errore.
+* **Suono:** niente accesso diretto a Paula (registri `$DFF0A0`...) né
+  registrazione; gli hook AHI e i messaggi di audio.device arrivano quando il
+  programma chiama il sistema, quindi un programma che calcola senza mai
+  chiamarlo li riceve in ritardo. I datatypes non salvano (`SaveDTObjectA`),
+  niente animazioni né testo.
 * La mini-shell non ha script, variabili, alias né altri comandi integrati oltre
   a `Delete`.
 * FPU in doppia precisione IEEE invece che a 80 bit.
@@ -453,6 +506,10 @@ src/boopsi.inc       BOOPSI: classi, oggetti, classi di sistema
 src/asl.inc          asl.library: requester di file, font e modo schermo
 src/console.inc      finestre console CON:/RAW:
 src/rtg.inc          cybergraphics.library: modi RTG, pixel array, bitmap chunky
+src/audio.c          mixer, audio.device, ahi.device
+src/iffparse.c       iffparse.library
+src/datatypes.inc    datatypes.library: classi picture e sound
+src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
