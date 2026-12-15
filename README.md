@@ -135,6 +135,14 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   `InstallClipRegion` di layers.library con ritaglio vero di tutto il disegno.
 * **Gadget proporzionali classici** (`PROPGADGET` con `PropInfo`, knob
   automatico o immagine, `ModifyProp`/`NewModifyProp`).
+* **Workbench e icone**: `ami68x -w programma [file...]` avvia il programma
+  come con un doppio clic sull'icona (nessuna CLI, messaggio `WBStartup` sulla
+  porta del processo con una `WBArg` per il programma e una per ogni file,
+  stack preso dall'icona). icon.library legge e scrive i veri file `.info`
+  (immagini, default tool, tooltype, dati del cassetto): `GetDiskObject`,
+  `GetDiskObjectNew` (icona predefinita del tipo giusto se manca),
+  `PutDiskObject`, `DeleteDiskObject`, `GetDefDiskObject`, `FindToolType`,
+  `MatchToolValue`. `tools/gen_icon.py` crea file `.info` per le prove.
 * **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e
   le vecchie `AllocFileRequest`/`RequestFile`): sono vere finestre Intuition
   costruite con i gadget GadTools, ridimensionabili.
@@ -263,6 +271,8 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -t           traccia ogni chiamata di libreria (stile strace)
   -v           statistiche di traduzione/JIT all'uscita
   -i           solo interprete (senza JIT)
+  -w           avvia come da Workbench: niente CLI, messaggio WBStartup con il
+               programma e i file che seguono come WBArg (progetti)
   -s           fermati alla prima funzione di libreria non implementata
   -m <MB>      fast RAM (default 64)
   -S <KB>      stack (default 256)

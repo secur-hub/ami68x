@@ -79,6 +79,8 @@ static void usage(void)
         "  -s            stop at the first unimplemented library function\n"
         "  -v            print translation statistics at exit\n"
         "  -i            interpret pre-decoded blocks only (no x86-64 JIT)\n"
+        "  -w            start it as from Workbench: no CLI, a WBStartup message with\n"
+        "                the program and the files that follow as WBArgs\n"
         "  -m <MB>       fast RAM size (default 64)\n"
         "  -S <KB>       stack size (default 256)\n"
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga\n"
@@ -121,7 +123,7 @@ int main(int argc, char **argv)
 {
     uint32_t fast_mb = 64, stack_kb = 256;
     const char *extra_assigns[32];
-    int nextra = 0;
+    int nextra = 0, wb = 0;
     int i;
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
@@ -130,6 +132,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-s")) g_strict = 1;
         else if (!strcmp(o, "-v")) { g_verbose = 1; show_stats = 1; }
         else if (!strcmp(o, "-i")) g_use_jit = 0;
+        else if (!strcmp(o, "-w")) wb = 1;
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
@@ -188,6 +191,7 @@ int main(int argc, char **argv)
     exec_init();
     dos_init();
     misc_init();
+    icon_init();
     gfx_init();
     intui_init();
     g_dosbase = os_open_library("dos.library", 0);
@@ -209,7 +213,14 @@ int main(int argc, char **argv)
     const char *pname = strrchr(prog, '/') ? strrchr(prog, '/') + 1 : prog;
     char *args = join_args(argc - i - 1, argv + i + 1);
     uint32_t stacksize = stack_kb * 1024;
-    dos_setup_process(pname, args, seglist, stacksize, progdir);
+    if (wb) {                                     /* the stack size in the program's icon */
+        char aname[PATH_MAX];
+        dos_to_amiga(progpath, aname, sizeof aname);
+        uint32_t dob = icon_get(aname);
+        if (dob && rd32(dob + 74) > stacksize) stacksize = (rd32(dob + 74) + 3) & ~3u;
+    }
+    dos_setup_process(pname, wb ? "" : args, seglist, stacksize, progdir);
+    if (wb) dos_wb_start(seglist, progpath, argc - i - 1, argv + i + 1);
 
     uint32_t stack = mem_alloc(stacksize, MEMF_PUBLIC);
     if (!stack) fatal("cannot allocate %u KB of stack", stack_kb);
