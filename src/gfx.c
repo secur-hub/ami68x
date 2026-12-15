@@ -1203,6 +1203,45 @@ NATIVE(g_ReadPixel)
     return 0;
 }
 
+/* Flood(rp, mode, x, y): mode 0 fills up to the outline pen, mode 1 the
+ * area of the colour at (x, y); with the foreground pen */
+NATIVE(g_Flood)
+{
+    tgt_t t;
+    uint32_t rp = A(1);
+    D(0) = 0;
+    if (!tgt_get(rp, &t)) return 0;
+    int mode = (int)D(2), sx = (int16_t)D(0), sy = (int16_t)D(1);
+    int bx0 = t.x0 - t.ox, by0 = t.y0 - t.oy, bx1 = t.x1 - t.ox, by1 = t.y1 - t.oy;
+    if (sx < bx0 || sx > bx1 || sy < by0 || sy > by1) return 0;
+    int w = bx1 - bx0 + 1, h = by1 - by0 + 1, pen = rd8(rp + RP_FGPEN), ol = rd8(rp + RP_AOLPEN);
+    int ref = tread(&t, sx, sy);
+    uint8_t *seen = calloc((size_t)w * (size_t)h, 1);
+    int *stk = malloc(sizeof(int) * 2 * 65536), n = 0;
+    if (!seen || !stk) { free(seen); free(stk); return 0; }
+#define FLOOD_IN(x, y) ((x) >= bx0 && (x) <= bx1 && (y) >= by0 && (y) <= by1 && !seen[((y) - by0) * w + (x) - bx0] && \
+                        (mode ? tread(&t, x, y) == ref : tread(&t, x, y) != ol))
+    stk[n++] = sx; stk[n++] = sy;
+    while (n) {
+        int y = stk[--n], x = stk[--n];
+        if (!FLOOD_IN(x, y)) continue;
+        int l = x, r = x;
+        while (FLOOD_IN(l - 1, y)) l--;
+        while (r + 1 <= bx1 && !seen[(y - by0) * w + r + 1 - bx0] && (mode ? tread(&t, r + 1, y) == ref : tread(&t, r + 1, y) != ol)) r++;
+        for (int i = l; i <= r; i++) { seen[(y - by0) * w + i - bx0] = 1; tput(&t, i, y, pen, 0); }
+        for (int i = l; i <= r && n < 2 * 65536 - 4; i++) {
+            if (FLOOD_IN(i, y - 1)) { stk[n++] = i; stk[n++] = y - 1; }
+            if (FLOOD_IN(i, y + 1)) { stk[n++] = i; stk[n++] = y + 1; }
+        }
+    }
+#undef FLOOD_IN
+    free(seen);
+    free(stk);
+    gfx_after_draw();
+    D(0) = DOSTRUE;
+    return 0;
+}
+
 NATIVE(g_Text)
 {
     uint32_t rp = A(1), s = A(0), n = D(0) & 0xFFFF;
@@ -2053,7 +2092,8 @@ static const native_def_t gfx_natives[] = {
     { "SetOutlinePen", g_SetOutlinePen }, { "SetWriteMask", g_SetWriteMask }, { "SetMaxPen", g_Nop },
     { "GetAPen", g_GetAPen }, { "GetBPen", g_GetBPen }, { "GetDrMd", g_GetDrMd },
     { "Move", g_Move }, { "Draw", g_Draw }, { "PolyDraw", g_PolyDraw }, { "RectFill", g_RectFill },
-    { "EraseRect", g_EraseRect }, { "SetRast", g_SetRast }, { "WritePixel", g_WritePixel }, { "ReadPixel", g_ReadPixel },
+    { "EraseRect", g_EraseRect }, { "SetRast", g_SetRast }, { "WritePixel", g_WritePixel }, { "ReadPixel", g_ReadPixel }, { "Flood", g_Flood },
+    { "LockLayerRom", g_Nop }, { "UnlockLayerRom", g_Nop },
     { "Text", g_Text }, { "TextLength", g_TextLength }, { "TextExtent", g_TextExtent }, { "TextFit", g_TextFit },
     { "OpenFont", g_OpenFont }, { "CloseFont", g_CloseFont }, { "SetFont", g_SetFont }, { "AskFont", g_AskFont },
     { "AddFont", g_AddFont }, { "RemFont", g_RemFont },

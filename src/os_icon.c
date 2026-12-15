@@ -387,7 +387,68 @@ NATIVE(ic_NewDiskObject) { D(0) = default_icon((int)D(0)); return 0; }
 NATIVE(ic_True) { D(0) = DOSTRUE; return 0; }
 NATIVE(ic_Zero) { D(0) = 0; return 0; }
 
+/* AddFreeList(freelist, mem, len) and FreeFreeList(freelist): a FreeList
+ * { WORD fl_NumFree; struct List fl_MemList; } of one-entry MemLists, as
+ * Workbench keeps the memory of its objects */
+static int fl_add(uint32_t fl, uint32_t mem, uint32_t len)
+{
+    uint32_t ml = mem_alloc(24, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ml) return 0;
+    wr8(ml + LN_TYPE, 10);                         /* NT_MEMORY */
+    wr16(ml + 14, 1);                              /* ml_NumEntries */
+    wr32(ml + 16, mem);
+    wr32(ml + 20, len);
+    list_addhead(fl + 2, ml);
+    wr16(fl, rd16(fl) + 1);
+    return 1;
+}
+
+NATIVE(ic_AddFreeList) { D(0) = fl_add(A(0), A(1), A(2)) ? DOSTRUE : 0; return 0; }
+
+/* GetIcon(name, icon, freelist): the 1.x call Workbench still uses: the
+ * .info read into its own DiskObject, the memory behind it on the freelist */
+NATIVE(ic_GetIcon)
+{
+    char *n = host_str(A(0));
+    uint32_t d = icon_get(n);
+    free(n);
+    D(0) = 0;
+    if (!d) return 0;
+    for (uint32_t i = 0; i < DO_SIZE; i++) wr8(A(1) + i, rd8(d + i));
+    for (int i = 0; i < 256; i++)
+        if (dobjs[i].addr == d) {
+            if (A(2)) fl_add(A(2), dobjs[i].addr, dobjs[i].size);   /* FreeFreeList frees it */
+            dobjs[i].addr = 0;
+            break;
+        }
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(ic_PutIcon)
+{
+    char *n = host_str(A(0));
+    D(0) = icon_put(n, A(1)) ? DOSTRUE : 0;
+    free(n);
+    return 0;
+}
+
+NATIVE(ic_FreeFreeList)
+{
+    uint32_t fl = A(0), ml;
+    if (!fl) return 0;
+    while ((ml = list_remhead(fl + 2))) {
+        for (uint32_t i = 0, n = rd16(ml + 14); i < n; i++)
+            if (rd32(ml + 16 + 8 * i)) mem_free(rd32(ml + 16 + 8 * i), rd32(ml + 20 + 8 * i));
+        mem_free(ml, 16 + 8 * (rd16(ml + 14) ? rd16(ml + 14) : 1));
+    }
+    wr16(fl, 0);
+    return 0;
+}
+
 static const native_def_t icon_natives[] = {
+    { "AddFreeList", ic_AddFreeList }, { "FreeFreeList", ic_FreeFreeList },
+    { "iconPrivate3", ic_GetIcon }, { "iconPrivate4", ic_PutIcon },   /* GetIcon, PutIcon */
     { "GetDiskObject", ic_GetDiskObject }, { "GetDiskObjectNew", ic_GetDiskObjectNew },
     { "FreeDiskObject", ic_FreeDiskObject }, { "PutDiskObject", ic_PutDiskObject },
     { "DeleteDiskObject", ic_DeleteDiskObject }, { "GetDefDiskObject", ic_GetDefDiskObject },
@@ -396,5 +457,126 @@ static const native_def_t icon_natives[] = {
     { "LayoutIconA", ic_True }, { "IconControlA", ic_Zero },
     { 0, 0 }
 };
+
+/* --- the icons of the volumes ami68x serves itself (SYS:, RAM:) ---
+ * On an Amiga the RAM disk has its own Disk.info, made by ram-handler; here
+ * SYS: and RAM: get one when the directory has none: a memory chip and a
+ * hard disk, drawn for ami68x in the four Workbench pens
+ * ('.' grey, '#' black, 'o' white, '+' blue). */
+static const char *const ram_art[] = {
+    "................................................",
+    ".......oo..oo..oo..oo..oo..oo..oo..oo..oo.......",
+    ".......oo..oo..oo..oo..oo..oo..oo..oo..oo.......",
+    ".......oo..oo..oo..oo..oo..oo..oo..oo..oo.......",
+    ".......o#..o#..o#..o#..o#..o#..o#..o#..o#.......",
+    "...ooooooooooooooooooooooooooooooooooooooooo#...",
+    "...o#########################################...",
+    "...o#########################################...",
+    "...o###########ooo###oo##o###o###############...",
+    "...o###########o##o#o##o#oo#oo###############...",
+    "....###########ooo##oooo#o#o#o###############...",
+    "....###########o#o##o##o#o###o###############...",
+    "...o###########o##o#o##o#o###o###############...",
+    "...o###############################++########...",
+    "...o###############################++########...",
+    "...o#########################################...",
+    "...##########################################...",
+    ".......oo..oo..oo..oo..oo..oo..oo..oo..oo.......",
+    ".......oo..oo..oo..oo..oo..oo..oo..oo..oo.......",
+    ".......oo..oo..oo..oo..oo..oo..oo..oo..oo.......",
+    ".......o#..o#..o#..o#..o#..o#..o#..o#..o#.......",
+    "................................................",
+};
+static const char *const hd_art[] = {
+    "................................................",
+    "................................................",
+    "......########################################..",
+    "......#oooooooooooooooooooooooooooooooooooooo#..",
+    ".....#oooooooooooooooooooooooooooooooooooooo##..",
+    "....#oooooooooooooooooooooooooooooooooooooo#+#..",
+    "...#oooooooooooooooooooooooooooooooooooooo#++#..",
+    "..#oooooooooooooooooooooooooooooooooooooo#+++#..",
+    ".#########################################+++#..",
+    ".#ooooooooooooooooooooooooooooooooooooooo#+++#..",
+    ".#o......................................#+++#..",
+    ".#o......................................#+++#..",
+    ".#o......................................#+++#..",
+    ".#o...#####################......++++....#+++#..",
+    ".#o...#ooooooooooooooooooo#......++++....#+++#..",
+    ".#o......................................#++##..",
+    ".#o......................................#+##...",
+    ".#o......................................###....",
+    ".#o......................................##.....",
+    ".#########################################......",
+    "................................................",
+    "................................................",
+};
+
+static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+
+/* a .info file for a disk: DiskObject, DrawerData, one 2-plane Image */
+static uint8_t *disk_info(const char *const *art, size_t *len)
+{
+    int h = 0, w = (int)strlen(art[0]);
+    while (art[h]) h++;
+    int bpr = (w + 15) / 16 * 2, d = 2;
+    size_t n = DO_SIZE + 56 + 20 + (size_t)(bpr * h * d);
+    uint8_t *b = calloc(1, n);
+    if (!b) return NULL;
+    put16(b, DO_MAGIC);
+    put16(b + 2, 1);
+    put16(b + 4 + 8, (uint32_t)w);                 /* do_Gadget: Width, Height */
+    put16(b + 4 + 10, (uint32_t)h);
+    put16(b + 4 + 12, 4);                          /* GFLG_GADGIMAGE, selected: complemented */
+    put16(b + 4 + 14, 3);                          /* RELVERIFY | GADGIMMEDIATE */
+    put16(b + 4 + 16, 1);                          /* BOOLGADGET */
+    put32(b + 4 + G_RENDER, 1);                    /* an image follows */
+    b[DO_TYPE] = 1;                                /* WBDISK */
+    put32(b + DO_CURRENTX, NO_ICON_POSITION);
+    put32(b + DO_CURRENTY, NO_ICON_POSITION);
+    put32(b + DO_DRAWERDATA, 1);
+    uint8_t *dd = b + DO_SIZE;                     /* the drawer's NewWindow */
+    put16(dd, 60); put16(dd + 2, 40); put16(dd + 4, 400); put16(dd + 6, 120);
+    dd[8] = dd[9] = 255;
+    put16(dd + 38, 90); put16(dd + 40, 40); put16(dd + 42, 0xFFFF); put16(dd + 44, 0xFFFF);
+    put16(dd + 46, 1);                             /* WBENCHSCREEN */
+    uint8_t *im = dd + 56, *data = im + 20;
+    put16(im + 4, (uint32_t)w); put16(im + 6, (uint32_t)h); put16(im + 8, (uint32_t)d);
+    put32(im + 10, 1);
+    im[14] = 3;                                    /* PlanePick */
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            char c = art[y][x];
+            int pen = c == '#' ? 1 : c == 'o' ? 2 : c == '+' ? 3 : 0;
+            for (int pl = 0; pl < d; pl++)
+                if (pen & (1 << pl)) data[pl * bpr * h + y * bpr + x / 8] |= (uint8_t)(0x80 >> (x & 7));
+        }
+    *len = n;
+    return b;
+}
+
+/* ~/.ami68x/icons/ram.info or sys.info, written the first time: kept after
+ * that, so a Snapshot of the disk icon stays */
+const char *icon_volume_path(int ram)
+{
+    static char path[2][1024];
+    char *p = path[ram ? 1 : 0];
+    if (!*p) {
+        const char *home = getenv("HOME");
+        snprintf(p, 1024, "%s/.ami68x/icons", home ? home : "/tmp");
+        mkdir(p, 0755);
+        snprintf(p + strlen(p), 1024 - strlen(p), "/%s.info", ram ? "ram" : "sys");
+    }
+    if (access(p, R_OK) != 0) {
+        size_t n = 0;
+        uint8_t *b = disk_info(ram ? ram_art : hd_art, &n);
+        FILE *f = b ? fopen(p, "wb") : NULL;
+        if (f) { fwrite(b, 1, n, f); fclose(f); }
+        free(b);
+        if (!f) return NULL;
+    }
+    return p;
+}
 
 void icon_init(void) { hle_register("icon.library", icon_natives); }

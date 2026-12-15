@@ -944,6 +944,8 @@ NATIVE(dos_RemDosEntry)
     return 0;
 }
 
+static uint32_t hd_mount_dn(int i) { return mounts[i].dn; }
+
 /* AssignLock() to a lock of a handler */
 static int hd_assign_lock(const char *name, uint32_t lock)
 {

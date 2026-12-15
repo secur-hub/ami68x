@@ -405,7 +405,7 @@ NATIVE(ex_RemTask)
 
 static void put_msg(uint32_t port, uint32_t msg, int type)
 {
-    if (port && port == g_dos_handler_port && type == NT_MESSAGE) { dos_packet(msg); return; }   /* a DOS packet */
+    if (port && (port == g_dos_handler_port || port == g_dos_ram_port) && type == NT_MESSAGE) { dos_packet(port, msg); return; }   /* a DOS packet */
     wr8(msg + LN_TYPE, type);
     list_addtail(port + MP_MSGLIST, msg);
     if ((rd8(port + MP_FLAGS) & 3) == 0)   /* PA_SIGNAL */
@@ -568,6 +568,7 @@ NATIVE(ex_FindSemaphore) { D(0) = find_name(g_execbase + EB_SEMLIST, A(1)); retu
 #define RT_VERSION 11
 #define RT_TYPE 12
 #define RT_NAME 14
+#define RT_IDSTRING 18
 #define RT_INIT 22
 #define RTF_AUTOINIT 0x80
 
@@ -662,7 +663,15 @@ static uint32_t init_resident(cpu_t *c, uint32_t rt, uint32_t seg)
 {
     uint32_t init = rd32(rt + RT_INIT);
     if (!(rd8(rt + RT_FLAGS) & RTF_AUTOINIT)) return init ? call68k(c, init, 0, 0, seg, 0, g_execbase) : 0;
-    uint32_t lib = make_library68k(c, rd32(init + 4), rd32(init + 8), rd32(init + 12), rd32(init), seg);
+    uint32_t lib = make_library68k(c, rd32(init + 4), rd32(init + 8), 0, rd32(init), seg);
+    if (lib) {                               /* as exec does: the node from the RomTag, then its init */
+        wr8(lib + LN_TYPE, rd8(rt + RT_TYPE));
+        wr32(lib + LN_NAME, rd32(rt + RT_NAME));
+        wr16(lib + LIB_VERSION, rd8(rt + RT_VERSION));
+        wr32(lib + LIB_IDSTRING, rd32(rt + RT_IDSTRING));
+        wr8(lib + LIB_FLAGS, 6);             /* LIBF_SUMUSED | LIBF_CHANGED */
+        if (rd32(init + 12)) lib = call68k(c, rd32(init + 12), lib, 0, seg, 0, g_execbase);
+    }
     if (lib) {
         int dev = rd8(rt + RT_TYPE) == NT_DEVICE;
         list_addtail(g_execbase + (dev ? EB_DEVICELIST : EB_LIBLIST), lib);
@@ -775,6 +784,29 @@ static uint32_t open_library(cpu_t *c, uint32_t namep, uint32_t version)
 NATIVE(ex_OpenLibrary) { D(0) = open_library(c, A(1), D(0)); return 0; }
 NATIVE(ex_OldOpenLibrary) { D(0) = open_library(c, A(1), 0); return 0; }
 
+/* TaggedOpenLibrary(tag): exec V39 private, the ROM libraries by number */
+NATIVE(ex_TaggedOpenLibrary)
+{
+    static const char *const names[] = { "graphics.library", "layers.library", "intuition.library", "dos.library",
+        "icon.library", "expansion.library", "utility.library", "keymap.library", "gadtools.library", "workbench.library" };
+    static const char *const strs[] = { "ami68x ROM Operating System and Libraries", "Copyright \xa9 1985-1994 ",
+        "Commodore-Amiga, Inc. ", "All Rights Reserved.", "ami68x" };
+    static uint32_t gstr[5];
+    int32_t tag = (int32_t)D(0);
+    D(0) = 0;
+    if (tag <= -1 && tag >= -5) {                  /* negative tags: strings for About requesters */
+        if (!gstr[-tag - 1]) gstr[-tag - 1] = guest_strdup(strs[-tag - 1]);
+        D(0) = gstr[-tag - 1];
+        return 0;
+    }
+    if (tag >= 1 && tag <= 10) {
+        uint32_t n = guest_strdup(names[tag - 1]);
+        D(0) = open_library(c, n, 0);
+        mem_free(n, (uint32_t)strlen(names[tag - 1]) + 1);
+    }
+    return 0;
+}
+
 NATIVE(ex_CloseLibrary)
 {
     uint32_t b = A(1);
@@ -811,7 +843,8 @@ void     dev_beginio(cpu_t *c, uint32_t io);
 
 NATIVE(ex_OpenDevice)
 {
-    char *name = host_str(A(0));
+    /* the ROM's workbench.library opens timer.device with a NULL name */
+    char *name = A(0) ? host_str(A(0)) : strdup("timer.device");
     uint32_t unit = D(0), io = A(1), flags = D(1);
     D(0) = dev_open(name, unit, io, flags);
     if (D(0) == (uint32_t)-1) {
@@ -972,6 +1005,7 @@ static const native_def_t exec_natives[] = {
     { "AddPort", ex_AddPort }, { "RemPort", ex_RemPort }, { "PutMsg", ex_PutMsg }, { "GetMsg", ex_GetMsg },
     { "ReplyMsg", ex_ReplyMsg }, { "WaitPort", ex_WaitPort }, { "FindPort", ex_FindPort },
     { "AddLibrary", ex_AddLibrary }, { "RemLibrary", ex_Zero }, { "OldOpenLibrary", ex_OldOpenLibrary },
+    { "TaggedOpenLibrary", ex_TaggedOpenLibrary },
     { "CloseLibrary", ex_CloseLibrary }, { "SetFunction", ex_SetFunction }, { "SumLibrary", ex_Nop },
     { "AddDevice", ex_AddDevice }, { "RemDevice", ex_Zero }, { "OpenDevice", ex_OpenDevice }, { "CloseDevice", ex_CloseDevice },
     { "DoIO", ex_DoIO }, { "SendIO", ex_SendIO }, { "CheckIO", ex_CheckIO }, { "WaitIO", ex_WaitIO }, { "AbortIO", ex_AbortIO },

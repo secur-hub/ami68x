@@ -276,9 +276,35 @@ uint32_t exec_spawn(uint32_t task, const cpu_t *init, void *dosctx)
     return t->task;
 }
 
+/* the main program ended while the Workbench runs: ami68x stays until the
+ * Workbench quits, as an Amiga does after LoadWB */
+static uint32_t linger_task;
+static int linger_rc;
+
+int exec_linger_for(const char *name, int rc)
+{
+    if (linger_task) return 0;
+    for (int i = 0; i < ntasks; i++) {
+        htask_t *t = tasks[i];
+        if (t == cur || t->state == T_DEAD || !rd32(t->task + LN_NAME)) continue;
+        char *n = host_str(rd32(t->task + LN_NAME));
+        int eq = !strcmp(n, name);
+        free(n);
+        if (!eq) continue;
+        linger_task = t->task;
+        linger_rc = rc;
+        cur->state = T_WAIT;                       /* never woken: only the others run */
+        cur->waitmask = 0;
+        schedule();
+        return 1;                                  /* not reached */
+    }
+    return 0;
+}
+
 void exec_task_exit(void)
 {
     if (exec_is_main_task()) os_exit((int)g_cpu.d[0]);
+    if (linger_task && cur->task == linger_task) os_shutdown(linger_rc);
     cur->state = T_DEAD;
     wr8(cur->task + TC_STATE, TS_REMOVED);
     schedule();

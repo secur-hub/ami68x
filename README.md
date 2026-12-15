@@ -468,6 +468,29 @@ così: `Dir` (anche `ALL`), `List`, `Copy ... ALL`, `Delete ... ALL`,
 (`AddSegment`/`FindSegment`/`RemSegment` e il comando interno `Resident`).
 Con `-A C=DF0:C` un assign può puntare a una cartella di un disco montato.
 
+### Il Workbench vero
+
+La `workbench.library` di AmigaOS 3.1 sta nella ROM, ma esiste anche su disco
+(la 40.5 di Aminet, o quella estratta da una Kickstart propria). Messa in una
+cartella LIBS, con `-L workbench.library` ami68x usa quella da disco invece
+della sua, e `LoadWB` dal dischetto apre il Workbench vero:
+
+```
+$ ami68x -L workbench.library -M DF0=wb.adf -A LIBS=libs DF0:C/LoadWB
+```
+
+Ogni finestra del Workbench è una finestra nativa: la finestra di sfondo con le
+icone dei volumi (SYS: con un disco fisso, RAM: con un chip di memoria, il
+dischetto con la sua `Disk.info`), i cassetti con le icone vere del dischetto
+("Workbench3.1 97% full"), e i programmi avviati col doppio clic (Clock,
+MultiView). Per farlo girare ci sono `InitResident` che riempie il nodo dalla
+RomTag, `TaggedOpenLibrary`, le funzioni private di icon.library (`GetIcon`,
+`PutIcon`, le FreeList), i pacchetti di lock e cartelle alla porta dei volumi
+dell'host, `Flood` in graphics, e il processo Workbench resta vivo dopo che
+`LoadWB` è uscito. SYS: e RAM: senza `Disk.info` ricevono un'icona generata da
+ami68x (in `~/.ami68x/icons`, sostituibile). Le icone ancora non si
+trascinano: mancano i GEL (`AddBob`, `DrawGList`).
+
 Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
 a programma avviato, il `Delete` integrato della mini-shell lavora solo
 sull'host.
@@ -578,6 +601,8 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -m <MB>      fast RAM (default 64)
   -S <KB>      stack (default 256)
   -A NOME=dir  aggiungi un assign (anche verso un disco montato: -A C=DF0:C)
+  -L nome      usa la libreria nome da disco (LIBS:), non quella di ami68x,
+               es. -L workbench.library
   -P dir       aggiungi una directory al path dei comandi (processi figli)
   -M NOME=file monta un device servito da un handler AmigaDOS: file è una
                voce DOSDrivers, una MountList, l'handler stesso o
@@ -700,8 +725,9 @@ tradotta inline.
   a `Delete`, `Mount` e `Resident`: la `Startup-Sequence` di un dischetto
   ancora non gira.
 * `workbench.library` e `icon.library` di AmigaOS 3.1 stanno nella ROM
-  Kickstart, non sui dischetti: al loro posto c'è l'icon.library nativa di
-  ami68x, e un desktop Workbench ancora non c'è.
+  Kickstart, non sui dischetti: di serie ami68x usa le sue; la
+  `workbench.library` da disco gira con `-L`, ma le icone non si trascinano
+  ancora (mancano i GEL di graphics).
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
   richiede un emulatore completo: ami68x lo riconosce e lo dice.
@@ -710,8 +736,8 @@ tradotta inline.
 
 1. Una shell con script (`Execute`, `If`, `Skip`, variabili) per far girare la
    `Startup-Sequence` di un dischetto.
-2. Un desktop in stile Workbench sui dischi montati (o la `workbench.library`
-   di AmigaOS 3.1.4/3.2, che non sta in ROM).
+2. I GEL di graphics (`AddBob`, `DrawGList`) per trascinare le icone del
+   Workbench vero.
 3. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
 
 ## Struttura

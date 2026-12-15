@@ -204,6 +204,9 @@ void intui_init(void);
 void intui_lib_init(uint32_t base);
 void intui_class_library_init(uint32_t base);
 void intui_shutdown(void);
+void     os_prefer_disk(const char *name);
+const char *icon_volume_path(int ram);       /* the Disk.info of RAM: (1) or SYS: (0) */
+int      exec_linger_for(const char *name, int rc);
 uint32_t os_open_library(const char *name, uint32_t version);
 
 /* dos / process */
@@ -214,6 +217,7 @@ void     dos_flush_all(void);
 void     dos_add_cmd_path(const char *hostdir);
 void     dos_child_exit(int code);            /* longjmps out of a child program */
 __attribute__((noreturn)) void os_exit(int code);
+__attribute__((noreturn)) void os_shutdown(int code);
 int      dos_mount(const char *dev, const char *hostfile);  /* dos_handler.inc: 0 or an error code */
 uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist BPTR */
 uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err);
@@ -240,8 +244,8 @@ int32_t  dos_fh_read(uint32_t fh, uint32_t buf, int32_t n);     /* Read()/Write(
 const char *dos_lock_path(uint32_t bptr);              /* host path of a lock, or NULL */
 int32_t  dos_fh_write(uint32_t fh, uint32_t buf, int32_t n);
 int32_t  dos_fh_seek(uint32_t fh, int32_t off, int32_t mode);
-extern uint32_t g_dos_handler_port;
-void     dos_packet(uint32_t msg);                 /* PutMsg() to the handler port */
+extern uint32_t g_dos_handler_port, g_dos_ram_port;
+void     dos_packet(uint32_t port, uint32_t msg);               /* PutMsg() to the handler port */
 int      dos_assign_get(int i, const char **name, const char **host);
 int      amiga_match(const char *pat, const char *s, int nocase);
 

@@ -902,11 +902,17 @@ static const libspec_t known[] = {
     { 0, 0, 0, NULL }
 };
 
+/* -L name: the library comes from disk (LIBS:), not from ami68x */
+static char *prefer_disk[16];
+static int nprefer_disk;
+void os_prefer_disk(const char *name) { if (nprefer_disk < 16) prefer_disk[nprefer_disk++] = strdup(name); }
+
 uint32_t os_open_library(const char *name, uint32_t version)
 {
     const char *base = strrchr(name, '/');
     base = base ? base + 1 : name;
     if (strchr(base, ':')) base = strchr(base, ':') + 1;
+    for (int i = 0; i < nprefer_disk; i++) if (!strcasecmp(prefer_disk[i], base)) return 0;
     uint32_t b = lib_base(base);
     if (!b) {
         for (int i = 0; known[i].name; i++) {
