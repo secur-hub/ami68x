@@ -12,11 +12,11 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
-        "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
+        "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
 status=0
 mkdir -p libs devs
@@ -76,6 +76,17 @@ done
 for e in "unita' 1 rifiutata" "device: prova.device v1, aperture 1" "DoIO: errore 0, letti 20: dati dal device 68k" \
          "CMD_WRITE: errore -3" "SendIO+WaitIO: dati"; do
     check provadev "$e" ""
+done
+# BOOPSI: frbuttonclass, toggle buttongclass with a sysiclass image, a class
+# written in C (68k dispatcher), propgclass -> modelclass -> icclass ->
+# strgclass and IDCMP_IDCMPUPDATE, strgclass editing, a classic PROPGADGET
+EV6="300:click:65:27;400:click:142:27;500:click:142:27;600:click:210:27;650:click:210:27"
+EV6="$EV6;700:down:30:75;750:move:90:75;800:move:140:75;850:up:140:75"
+EV6="$EV6;900:click:300:75;910:key:bs;920:key:bs;930:key:bs;940:key:77;950:key:return;1000:down:428:30;1050:move:428:60;1100:up:428:60;1200:close"
+for e in "classe creata, istanza a 72" "premi" "toggle -> 1 (codice 1)" "toggle -> 0 (codice 0)" "contatore -> 41 (attributo 41)" \
+         "contatore -> 42 (attributo 42)" "prop -> 46" "stringa -> 77" "prop classico -> 8" \
+         "aggiornamenti idcmp: si, ultimo top 46, stringa 77" "dopo SetGadgetAttrs: stringa 50" "FreeClass: ok"; do
+    check boopsi "$e" "$EV6"
 done
 rm -rf "$W"
 exit $status

@@ -90,6 +90,21 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   purché il device completi le richieste senza un proprio task. Prove:
   `tests/vbcc/provalib.s` e `provadev.s`, scritti in assembler 68k e
   assemblati con vasm sotto ami68x.
+* **BOOPSI**: `MakeClass`/`AddClass`/`FreeClass`, `NewObjectA`,
+  `DisposeObject`, `SetAttrsA`, `GetAttr`, `SetGadgetAttrsA`,
+  `DoGadgetMethodA`, `NextObject`, `ObtainGIRPort`, `PointInImage`. Classi e
+  oggetti hanno in memoria le strutture vere (`IClass`, `_Object`), quindi il
+  codice 68k può creare sottoclassi con un proprio dispatcher e usare
+  `DoMethod`/`DoSuperMethod` di amiga.lib. Le classi di sistema sono scritte
+  in C: `rootclass`, `imageclass`, `frameiclass`, `sysiclass`,
+  `fillrectclass`, `itexticlass`, `gadgetclass`, `buttongclass`,
+  `frbuttonclass`, `propgclass`, `strgclass`, `icclass`, `modelclass`, con
+  le notifiche `ICA_TARGET`/`ICA_MAP` e `IDCMP_IDCMPUPDATE`. I gadget custom
+  nelle finestre ricevono `GM_RENDER`, `GM_HITTEST`, `GM_GOACTIVE`,
+  `GM_HANDLEINPUT` e `GM_GOINACTIVE`; `DrawImage`/`DrawImageState` disegnano
+  anche le immagini BOOPSI. Prova: `tests/vbcc/boopsi.c`.
+* **Gadget proporzionali classici** (`PROPGADGET` con `PropInfo`, knob
+  automatico o immagine, `ModifyProp`/`NewModifyProp`).
 * **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e
   le vecchie `AllocFileRequest`/`RequestFile`): sono vere finestre Intuition
   costruite con i gadget GadTools, ridimensionabili.
@@ -294,8 +309,9 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 
 ## Limiti attuali
 
-* **Interfaccia grafica parziale:** niente gadget proporzionali di Intuition
-  scritti a mano (quelli GadTools sì), BOOPSI e font diversi dal 8×8 (il
+* **Interfaccia grafica parziale:** manca `groupgclass`; i gadget BOOPSI
+  scritti in 68k ricevono il mouse ma non i tasti né gli eventi timer; niente
+  font diversi dal 8×8 (il
   requester font elenca i font ma tutti vengono disegnati con l'8×8; gli hook
   `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati); sulle finestre Workbench piccole menu molto lunghi vengono tagliati al
   bordo della finestra; sugli schermi custom le finestre che si sovrappongono
@@ -313,8 +329,8 @@ i registri 68k nei registri x86 invece che in memoria (vedi sotto).
 ## Prossimi passi
 
 1. Task paralleli (`CreateNewProc`, `SYS_Asynch`) e `DoPkt`.
-2. Gadget proporzionali di Intuition, BOOPSI, layers.library per le finestre
-   sovrapposte sugli schermi custom, font Amiga su disco.
+2. layers.library per le finestre sovrapposte sugli schermi custom, font
+   Amiga su disco (diskfont.library), poi MUI e reqtools.
 3. Allocazione dei registri nel JIT (D0–D7/A0–A7 nei registri x86) e
    propagazione dei flag tra blocchi.
 4. Multitasking (task exec su thread o coroutine) per i programmi che lanciano
@@ -332,6 +348,9 @@ src/os*.c            exec, dos, utility, math, timer: AmigaOS nativo
 src/hunk.c           loader degli eseguibili (LoadSeg)
 src/gfx.c            graphics.library: disegno su canvas o BitMap planari
 src/intuition.c      intuition.library: schermi, finestre, IDCMP, gadget
+src/gadtools.inc     gadtools.library: gadget e menu
+src/boopsi.inc       BOOPSI: classi, oggetti, classi di sistema
+src/asl.inc          asl.library: requester di file, font e modo schermo
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
