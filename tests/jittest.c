@@ -182,11 +182,10 @@ int main(int argc, char **argv)
                        q->dst.mode, q->dst.reg, q->dst.xreg, q->dst.xlong, q->dst.scale, q->dst.disp);
             }
             if (failed == 1) {
-                FILE *f = fopen("/tmp/claude-0/s/478285294153/scratchpad/jitblock.bin", "wb");
+                FILE *f = fopen("jitblock.bin", "wb");      /* the first failing block's x86 code */
                 uint8_t *st = (uint8_t *)native, *en = st;
                 while (en < st + 4096 && !(en[0] == 0xCC && en[1] == 0xCC)) en++;
-                fwrite(st, 1, (size_t)(en - st) + 64, f);
-                fclose(f);
+                if (f) { fwrite(st, 1, (size_t)(en - st) + 64, f); fclose(f); }
             }
             printf("  init D:");
             for (int i = 0; i < 8; i++) printf(" %08x", init_regs[i]);
