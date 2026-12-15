@@ -1,0 +1,42 @@
+/* Host display: native windows showing 8-bit pen framebuffers.
+ * Implemented with SDL2 (display_sdl.c) or as a stub (display_none.c). */
+#ifndef AMI_DISPLAY_H
+#define AMI_DISPLAY_H
+
+#include <stdint.h>
+
+typedef struct disp disp_t;
+
+enum { DE_NONE, DE_CLOSE, DE_MOTION, DE_BUTTON, DE_KEY, DE_TEXT, DE_FOCUS, DE_RESIZE, DE_EXPOSE };
+
+typedef struct {
+    int type;
+    disp_t *d;
+    int x, y;            /* logical (Amiga) pixel coordinates */
+    int button, down;    /* 1 = left, 2 = middle, 3 = right */
+    int rawkey;          /* Amiga raw key code, -1 if none */
+    int vanilla;         /* character for control keys (Return, Esc...), -1 if none */
+    int qual;            /* Amiga qualifier bits */
+    char text[16];       /* DE_TEXT: ISO-8859-1 characters */
+    int w, h;            /* DE_RESIZE: new logical size */
+    int gained;          /* DE_FOCUS */
+} disp_event_t;
+
+extern int g_disp_scale;   /* host pixels per Amiga pixel */
+
+int     disp_init(void);   /* 0 = no display available */
+disp_t *disp_open(const char *title, int x, int y, int w, int h, int resizable);
+void    disp_close(disp_t *d);
+void    disp_title(disp_t *d, const char *title_latin1);
+void    disp_resize(disp_t *d, int w, int h);
+void    disp_move(disp_t *d, int x, int y);
+void    disp_raise(disp_t *d);
+void    disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
+int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
+void    disp_desktop_size(int *w, int *h);              /* in Amiga pixels */
+/* modal message box; returns the index of the chosen button, -1 if impossible */
+int     disp_message_box(const char *title, const char *text, const char **buttons, int nbuttons);
+int     disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint32_t *pal);
+void    disp_beep(void);
+
+#endif

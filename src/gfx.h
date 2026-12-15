@@ -1,0 +1,90 @@
+/* graphics.library model shared with intuition.library.
+ *
+ * A canvas is an 8-bit pen framebuffer (one per Workbench window, one per
+ * custom screen) shown through display.h.  A guest RastPort is "bound" to a
+ * canvas with an origin and a clip rectangle; RastPorts that are not bound
+ * but have a BitMap draw into the planar Amiga bitmap in guest memory. */
+#ifndef AMI_GFX_H
+#define AMI_GFX_H
+
+#include <stdint.h>
+#include "display.h"
+
+typedef struct gscreen gscreen_t;
+
+typedef struct canvas {
+    int w, h;
+    uint8_t *pix;
+    int dirty;
+    gscreen_t *scr;     /* palette */
+    disp_t *disp;       /* native window, or NULL */
+} canvas_t;
+
+struct gscreen {
+    uint32_t pal[256];  /* 0x00RRGGBB */
+    int depth, w, h;
+    uint32_t guest;     /* struct Screen */
+    uint32_t cmap;      /* struct ColorMap */
+    canvas_t *cv;       /* custom screen framebuffer; NULL for Workbench */
+    uint32_t drawinfo;
+    uint16_t pens[13];
+    int is_wb;
+};
+
+/* RastPort / BitMap / font field offsets (NDK 3.2) */
+#define RP_LAYER 0
+#define RP_BITMAP 4
+#define RP_MASK 24
+#define RP_FGPEN 25
+#define RP_BGPEN 26
+#define RP_AOLPEN 27
+#define RP_DRAWMODE 28
+#define RP_FLAGS 32
+#define RP_LINEPTRN 34
+#define RP_CPX 36
+#define RP_CPY 38
+#define RP_FONT 52
+#define RP_ALGOSTYLE 56
+#define RP_TXHEIGHT 58
+#define RP_TXWIDTH 60
+#define RP_TXBASELINE 62
+#define RP_TXSPACING 64
+#define RP_SIZE 100
+
+#define JAM1 0
+#define JAM2 1
+#define COMPLEMENT 2
+#define INVERSVID 4
+
+canvas_t *canvas_new(int w, int h, gscreen_t *scr);
+void      canvas_free(canvas_t *cv);
+void      canvas_resize(canvas_t *cv, int w, int h);
+void      cv_fill(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
+void      cv_line(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
+void      cv_text(canvas_t *cv, int x, int ytop, const char *s, int n, int fg, int bg, int jam2);
+void      cv_xor_rect(canvas_t *cv, int x0, int y0, int x1, int y1, int mask);
+
+void      gfx_bind(uint32_t rp, canvas_t *cv, int ox, int oy, int cx0, int cy0, int cx1, int cy1);
+void      gfx_unbind(uint32_t rp);
+void      gfx_init_rastport(uint32_t rp);
+uint32_t  gfx_default_font(void);
+
+/* drawing through a RastPort with explicit pens (for intuition) */
+void      gfx_rp_line(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode);
+void      gfx_rp_fill(uint32_t rp, int x0, int y0, int x1, int y1, int pen, int mode);
+void      gfx_rp_text(uint32_t rp, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode);
+void      gfx_rp_image(uint32_t rp, uint32_t image, int x, int y);
+
+void      gfx_register_screen(gscreen_t *s);
+void      gfx_unregister_screen(gscreen_t *s);
+void      gfx_screen_changed(gscreen_t *s);      /* palette changed: redraw */
+extern const uint32_t g_wb_palette[8];
+
+void      gfx_present_all(void);
+void      gfx_after_draw(void);                   /* rate-limited present + event poll */
+void      gfx_lib_init(uint32_t base);
+
+/* set by intuition when windows exist: process host events for up to ms */
+extern void (*g_gui_pump)(int timeout_ms);
+
+#endif

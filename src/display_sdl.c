@@ -1,0 +1,324 @@
+/* SDL2 implementation of the host display (see display.h).
+ *
+ * Each Amiga window (or custom screen) is a native window. Its contents are
+ * an 8-bit pen buffer drawn by graphics.library; presenting converts pens
+ * through the screen palette and scales by g_disp_scale into the window
+ * surface. Only SDL's surface API is used, so it also runs with the
+ * "dummy" video driver (headless tests). */
+#include "display.h"
+#include "util.h"
+#include <SDL2/SDL.h>
+#include <stdlib.h>
+#include <string.h>
+
+int g_disp_scale = 2;
+
+struct disp {
+    SDL_Window *win;
+    uint32_t id;
+    int w, h;          /* logical size */
+};
+
+static int inited, ok;
+
+int disp_init(void)
+{
+    if (inited) return ok;
+    inited = 1;
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        warn("no display available (%s): windows cannot be opened", SDL_GetError());
+        return ok = 0;
+    }
+    SDL_StartTextInput();
+    return ok = 1;
+}
+
+static void latin1_to_utf8(const char *in, char *out, size_t max)
+{
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p && o + 3 < max; p++) {
+        if (*p < 0x80) out[o++] = (char)*p;
+        else { out[o++] = (char)(0xC0 | (*p >> 6)); out[o++] = (char)(0x80 | (*p & 0x3F)); }
+    }
+    out[o] = 0;
+}
+
+disp_t *disp_open(const char *title, int x, int y, int w, int h, int resizable)
+{
+    if (!disp_init()) return NULL;
+    char t[512];
+    latin1_to_utf8(title ? title : "", t, sizeof t);
+    int s = g_disp_scale;
+    Uint32 fl = SDL_WINDOW_SHOWN | (resizable ? SDL_WINDOW_RESIZABLE : 0);
+    int px = x >= 0 ? x * s : (int)SDL_WINDOWPOS_UNDEFINED, py = y >= 0 ? y * s : (int)SDL_WINDOWPOS_UNDEFINED;
+    SDL_Window *win = SDL_CreateWindow(t, px, py, w * s, h * s, fl);
+    if (!win) { warn("cannot open window: %s", SDL_GetError()); return NULL; }
+    disp_t *d = calloc(1, sizeof *d);
+    d->win = win;
+    d->id = SDL_GetWindowID(win);
+    d->w = w;
+    d->h = h;
+    SDL_SetWindowData(win, "ami68x", d);
+    return d;
+}
+
+void disp_close(disp_t *d)
+{
+    if (!d) return;
+    SDL_DestroyWindow(d->win);
+    free(d);
+}
+
+void disp_title(disp_t *d, const char *title)
+{
+    char t[512];
+    latin1_to_utf8(title ? title : "", t, sizeof t);
+    if (d) SDL_SetWindowTitle(d->win, t);
+}
+
+void disp_resize(disp_t *d, int w, int h)
+{
+    if (!d) return;
+    d->w = w; d->h = h;
+    SDL_SetWindowSize(d->win, w * g_disp_scale, h * g_disp_scale);
+}
+
+void disp_move(disp_t *d, int x, int y) { if (d) SDL_SetWindowPosition(d->win, x * g_disp_scale, y * g_disp_scale); }
+void disp_raise(disp_t *d) { if (d) SDL_RaiseWindow(d->win); }
+
+void disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal)
+{
+    if (!d) return;
+    SDL_Surface *s = SDL_GetWindowSurface(d->win);
+    if (!s) return;
+    int sc = g_disp_scale;
+    SDL_LockSurface(s);
+    int sw = s->w, sh = s->h;
+    SDL_PixelFormat *f = s->format;
+    uint32_t map[256];
+    for (int i = 0; i < 256; i++)
+        map[i] = SDL_MapRGB(f, (pal[i] >> 16) & 0xFF, (pal[i] >> 8) & 0xFF, pal[i] & 0xFF);
+    if (f->BytesPerPixel == 4) {
+        for (int y = 0; y < sh; y++) {
+            uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
+            int sy = y / sc;
+            if (sy >= h) { memset(row, 0, (size_t)sw * 4); continue; }
+            const uint8_t *src = pix + (size_t)sy * w;
+            for (int x = 0; x < sw; x++) {
+                int sx = x / sc;
+                row[x] = sx < w ? map[src[sx]] : 0;
+            }
+        }
+    }
+    SDL_UnlockSurface(s);
+    SDL_UpdateWindowSurface(d->win);
+}
+
+static disp_t *from_id(uint32_t id)
+{
+    SDL_Window *w = SDL_GetWindowFromID(id);
+    return w ? SDL_GetWindowData(w, "ami68x") : NULL;
+}
+
+/* SDL scancode -> Amiga raw key code (US layout positions) */
+static int rawkey(SDL_Scancode sc)
+{
+    if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) {
+        static const uint8_t letters[26] = {
+            0x20, 0x35, 0x33, 0x22, 0x12, 0x23, 0x24, 0x25, 0x17, 0x26, 0x27, 0x28, 0x37,
+            0x36, 0x18, 0x19, 0x10, 0x13, 0x21, 0x14, 0x16, 0x34, 0x11, 0x32, 0x15, 0x31 };
+        return letters[sc - SDL_SCANCODE_A];
+    }
+    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return 0x01 + (sc - SDL_SCANCODE_1);
+    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F10) return 0x50 + (sc - SDL_SCANCODE_F1);
+    switch (sc) {
+    case SDL_SCANCODE_0: return 0x0A;
+    case SDL_SCANCODE_GRAVE: return 0x00;
+    case SDL_SCANCODE_MINUS: return 0x0B;
+    case SDL_SCANCODE_EQUALS: return 0x0C;
+    case SDL_SCANCODE_BACKSLASH: return 0x0D;
+    case SDL_SCANCODE_LEFTBRACKET: return 0x1A;
+    case SDL_SCANCODE_RIGHTBRACKET: return 0x1B;
+    case SDL_SCANCODE_SEMICOLON: return 0x29;
+    case SDL_SCANCODE_APOSTROPHE: return 0x2A;
+    case SDL_SCANCODE_NONUSBACKSLASH: return 0x30;
+    case SDL_SCANCODE_COMMA: return 0x38;
+    case SDL_SCANCODE_PERIOD: return 0x39;
+    case SDL_SCANCODE_SLASH: return 0x3A;
+    case SDL_SCANCODE_SPACE: return 0x40;
+    case SDL_SCANCODE_BACKSPACE: return 0x41;
+    case SDL_SCANCODE_TAB: return 0x42;
+    case SDL_SCANCODE_KP_ENTER: return 0x43;
+    case SDL_SCANCODE_RETURN: return 0x44;
+    case SDL_SCANCODE_ESCAPE: return 0x45;
+    case SDL_SCANCODE_DELETE: return 0x46;
+    case SDL_SCANCODE_KP_MINUS: return 0x4A;
+    case SDL_SCANCODE_UP: return 0x4C;
+    case SDL_SCANCODE_DOWN: return 0x4D;
+    case SDL_SCANCODE_RIGHT: return 0x4E;
+    case SDL_SCANCODE_LEFT: return 0x4F;
+    case SDL_SCANCODE_HELP: case SDL_SCANCODE_F11: return 0x5F;
+    case SDL_SCANCODE_KP_0: return 0x0F;
+    case SDL_SCANCODE_KP_1: return 0x1D;
+    case SDL_SCANCODE_KP_2: return 0x1E;
+    case SDL_SCANCODE_KP_3: return 0x1F;
+    case SDL_SCANCODE_KP_4: return 0x2D;
+    case SDL_SCANCODE_KP_5: return 0x2E;
+    case SDL_SCANCODE_KP_6: return 0x2F;
+    case SDL_SCANCODE_KP_7: return 0x3D;
+    case SDL_SCANCODE_KP_8: return 0x3E;
+    case SDL_SCANCODE_KP_9: return 0x3F;
+    case SDL_SCANCODE_KP_PERIOD: return 0x3C;
+    case SDL_SCANCODE_KP_DIVIDE: return 0x5C;
+    case SDL_SCANCODE_KP_MULTIPLY: return 0x5D;
+    case SDL_SCANCODE_KP_PLUS: return 0x5E;
+    case SDL_SCANCODE_LSHIFT: return 0x60;
+    case SDL_SCANCODE_RSHIFT: return 0x61;
+    case SDL_SCANCODE_CAPSLOCK: return 0x62;
+    case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return 0x63;
+    case SDL_SCANCODE_LALT: return 0x64;
+    case SDL_SCANCODE_RALT: return 0x65;
+    case SDL_SCANCODE_LGUI: return 0x66;
+    case SDL_SCANCODE_RGUI: return 0x67;
+    default: return -1;
+    }
+}
+
+static int qualifier(void)
+{
+    SDL_Keymod m = SDL_GetModState();
+    Uint32 b = SDL_GetMouseState(NULL, NULL);
+    int q = 0;
+    if (m & KMOD_LSHIFT) q |= 0x0001;
+    if (m & KMOD_RSHIFT) q |= 0x0002;
+    if (m & KMOD_CAPS) q |= 0x0004;
+    if (m & KMOD_CTRL) q |= 0x0008;
+    if (m & KMOD_LALT) q |= 0x0010;
+    if (m & KMOD_RALT) q |= 0x0020;
+    if (m & KMOD_LGUI) q |= 0x0040;
+    if (m & KMOD_RGUI) q |= 0x0080;
+    if (b & SDL_BUTTON_MMASK) q |= 0x1000;
+    if (b & SDL_BUTTON_RMASK) q |= 0x2000;
+    if (b & SDL_BUTTON_LMASK) q |= 0x4000;
+    return q;
+}
+
+int disp_poll(disp_event_t *ev, int timeout_ms)
+{
+    SDL_Event e;
+    memset(ev, 0, sizeof *ev);
+    ev->rawkey = ev->vanilla = -1;
+    if (!ok) return 0;
+    int got = timeout_ms > 0 ? SDL_WaitEventTimeout(&e, timeout_ms) : SDL_PollEvent(&e);
+    while (got) {
+        int s = g_disp_scale;
+        ev->qual = qualifier();
+        switch (e.type) {
+        case SDL_WINDOWEVENT:
+            ev->d = from_id(e.window.windowID);
+            switch (e.window.event) {
+            case SDL_WINDOWEVENT_CLOSE: ev->type = DE_CLOSE; return 1;
+            case SDL_WINDOWEVENT_FOCUS_GAINED: ev->type = DE_FOCUS; ev->gained = 1; return 1;
+            case SDL_WINDOWEVENT_FOCUS_LOST: ev->type = DE_FOCUS; ev->gained = 0; return 1;
+            case SDL_WINDOWEVENT_EXPOSED: ev->type = DE_EXPOSE; return 1;
+            case SDL_WINDOWEVENT_SIZE_CHANGED:
+                ev->type = DE_RESIZE;
+                ev->w = e.window.data1 / s; ev->h = e.window.data2 / s;
+                if (ev->d) { ev->d->w = ev->w; ev->d->h = ev->h; }
+                return 1;
+            }
+            break;
+        case SDL_MOUSEMOTION:
+            ev->type = DE_MOTION; ev->d = from_id(e.motion.windowID);
+            ev->x = e.motion.x / s; ev->y = e.motion.y / s;
+            return 1;
+        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
+            ev->type = DE_BUTTON; ev->d = from_id(e.button.windowID);
+            ev->x = e.button.x / s; ev->y = e.button.y / s;
+            ev->button = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
+            ev->down = e.type == SDL_MOUSEBUTTONDOWN;
+            return 1;
+        case SDL_KEYDOWN: case SDL_KEYUP:
+            ev->type = DE_KEY; ev->d = from_id(e.key.windowID);
+            ev->down = e.type == SDL_KEYDOWN;
+            ev->rawkey = rawkey(e.key.keysym.scancode);
+            if (e.key.repeat) ev->qual |= 0x0200;
+            switch (e.key.keysym.sym) {
+            case SDLK_RETURN: case SDLK_KP_ENTER: ev->vanilla = 13; break;
+            case SDLK_ESCAPE: ev->vanilla = 27; break;
+            case SDLK_BACKSPACE: ev->vanilla = 8; break;
+            case SDLK_TAB: ev->vanilla = 9; break;
+            case SDLK_DELETE: ev->vanilla = 127; break;
+            default:
+                /* Ctrl+letter has no text event: deliver the control code */
+                if ((SDL_GetModState() & KMOD_CTRL) && e.key.keysym.sym >= 'a' && e.key.keysym.sym <= 'z')
+                    ev->vanilla = e.key.keysym.sym - 'a' + 1;
+            }
+            return 1;
+        case SDL_TEXTINPUT: {
+            ev->type = DE_TEXT; ev->d = from_id(e.text.windowID);
+            /* UTF-8 -> ISO-8859-1 */
+            size_t o = 0;
+            for (const unsigned char *p = (const unsigned char *)e.text.text; *p && o < sizeof ev->text - 1; p++) {
+                if (*p < 0x80) ev->text[o++] = (char)*p;
+                else if ((*p & 0xE0) == 0xC0 && p[1]) { unsigned cp = ((*p & 0x1Fu) << 6) | (p[1] & 0x3Fu); p++; ev->text[o++] = cp < 256 ? (char)cp : '?'; }
+                else { while (p[1] && (p[1] & 0xC0) == 0x80) p++; ev->text[o++] = '?'; }
+            }
+            ev->text[o] = 0;
+            return 1;
+        }
+        case SDL_QUIT:
+            break;
+        }
+        got = SDL_PollEvent(&e);
+    }
+    return 0;
+}
+
+void disp_desktop_size(int *w, int *h)
+{
+    SDL_DisplayMode m;
+    *w = 640; *h = 480;
+    if (ok && SDL_GetDesktopDisplayMode(0, &m) == 0 && m.w > 0) {
+        *w = m.w / g_disp_scale;
+        *h = m.h / g_disp_scale;
+    }
+}
+
+int disp_message_box(const char *title, const char *text, const char **buttons, int n)
+{
+    if (!disp_init()) return -1;
+    char t[256], x[2048], b[8][128];
+    SDL_MessageBoxButtonData bd[8];
+    if (n > 8) n = 8;
+    latin1_to_utf8(title, t, sizeof t);
+    latin1_to_utf8(text, x, sizeof x);
+    for (int i = 0; i < n; i++) {
+        latin1_to_utf8(buttons[i], b[i], sizeof b[i]);
+        bd[i].flags = i == 0 ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT :
+                      i == n - 1 ? SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT : 0;
+        bd[i].buttonid = i;
+        bd[i].text = b[i];
+    }
+    SDL_MessageBoxData md = { SDL_MESSAGEBOX_INFORMATION, NULL, t, x, n, bd, NULL };
+    int hit = -1;
+    if (SDL_ShowMessageBox(&md, &hit) != 0) return -1;
+    return hit;
+}
+
+int disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint32_t *pal)
+{
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_XRGB8888);
+    if (!s) return 0;
+    for (int y = 0; y < h; y++) {
+        uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
+        for (int x = 0; x < w; x++) row[x] = pal[pix[(size_t)y * w + x]] & 0xFFFFFF;
+    }
+    int r = SDL_SaveBMP(s, path) == 0;
+    SDL_FreeSurface(s);
+    return r;
+}
+
+void disp_beep(void) { fputc('\a', stderr); }

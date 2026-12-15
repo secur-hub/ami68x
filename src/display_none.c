@@ -1,0 +1,27 @@
+/* Display stub for builds without SDL2: windows cannot be opened, so
+ * OpenWindow() fails cleanly and command-line programs work as before. */
+#include "display.h"
+#include "util.h"
+#include <stddef.h>
+
+int g_disp_scale = 2;
+
+int disp_init(void)
+{
+    static int warned;
+    if (!warned) warn("built without SDL2: windows cannot be opened");
+    warned = 1;
+    return 0;
+}
+disp_t *disp_open(const char *t, int x, int y, int w, int h, int r) { (void)t; (void)x; (void)y; (void)w; (void)h; (void)r; disp_init(); return NULL; }
+void disp_close(disp_t *d) { (void)d; }
+void disp_title(disp_t *d, const char *t) { (void)d; (void)t; }
+void disp_resize(disp_t *d, int w, int h) { (void)d; (void)w; (void)h; }
+void disp_move(disp_t *d, int x, int y) { (void)d; (void)x; (void)y; }
+void disp_raise(disp_t *d) { (void)d; }
+void disp_present(disp_t *d, const uint8_t *p, int w, int h, const uint32_t *pal) { (void)d; (void)p; (void)w; (void)h; (void)pal; }
+int disp_poll(disp_event_t *ev, int t) { (void)ev; (void)t; return 0; }
+void disp_desktop_size(int *w, int *h) { *w = 640; *h = 480; }
+int disp_message_box(const char *t, const char *x, const char **b, int n) { (void)t; (void)x; (void)b; (void)n; return -1; }
+int disp_save_bmp(const char *p, const uint8_t *x, int w, int h, const uint32_t *pal) { (void)p; (void)x; (void)w; (void)h; (void)pal; return 0; }
+void disp_beep(void) {}

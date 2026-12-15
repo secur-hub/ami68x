@@ -550,28 +550,27 @@ void dev_beginio(cpu_t *c, uint32_t io)
 /* ------------------------------------------------------------------ */
 /* Library opening                                                     */
 
-typedef struct { const char *name; uint32_t possize; int version; } libspec_t;
+typedef struct { const char *name; uint32_t possize; int version; void (*init)(uint32_t base); } libspec_t;
 
-/* Libraries a CLI program may open.  intuition, graphics, gadtools, asl,
- * icon and workbench are provided as stubs (every call returns 0, e.g.
- * OpenWindow fails cleanly) because many command-line tools open them just
- * in case. */
+/* Libraries a program may open.  intuition and graphics are implemented
+ * (intuition.c, gfx.c); gadtools, asl, icon and workbench are stubs (every
+ * call returns 0) because many tools open them just in case. */
 static const libspec_t known[] = {
-    { "dos.library", 70, 40 },
-    { "utility.library", 34, 40 },
-    { "mathieeedoubbas.library", 34, 40 },
-    { "mathieeedoubtrans.library", 34, 40 },
-    { "mathieeesingbas.library", 34, 40 },
-    { "mathieeesingtrans.library", 34, 40 },
-    { "mathffp.library", 34, 40 },
-    { "mathtrans.library", 34, 40 },
-    { "intuition.library", 1024, 40 },
-    { "graphics.library", 1024, 40 },
-    { "gadtools.library", 64, 40 },
-    { "asl.library", 64, 40 },
-    { "icon.library", 64, 40 },
-    { "workbench.library", 64, 40 },
-    { 0, 0, 0 }
+    { "dos.library", 70, 40, NULL },
+    { "utility.library", 34, 40, NULL },
+    { "mathieeedoubbas.library", 34, 40, NULL },
+    { "mathieeedoubtrans.library", 34, 40, NULL },
+    { "mathieeesingbas.library", 34, 40, NULL },
+    { "mathieeesingtrans.library", 34, 40, NULL },
+    { "mathffp.library", 34, 40, NULL },
+    { "mathtrans.library", 34, 40, NULL },
+    { "intuition.library", 80, 40, intui_lib_init },
+    { "graphics.library", 552, 40, gfx_lib_init },
+    { "gadtools.library", 64, 40, NULL },
+    { "asl.library", 64, 40, NULL },
+    { "icon.library", 64, 40, NULL },
+    { "workbench.library", 64, 40, NULL },
+    { 0, 0, 0, NULL }
 };
 
 uint32_t os_open_library(const char *name, uint32_t version)
@@ -585,6 +584,7 @@ uint32_t os_open_library(const char *name, uint32_t version)
             if (strcasecmp(known[i].name, base)) continue;
             b = make_library(known[i].name, known[i].possize, known[i].version, 0);
             if (!strcmp(known[i].name, "dos.library")) g_dosbase = b;
+            if (known[i].init) known[i].init(b);
             break;
         }
     }
