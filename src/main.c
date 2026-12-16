@@ -144,6 +144,8 @@ static void usage(void)
         "  -w            start it as from Workbench: no CLI, a WBStartup message with\n"
         "                the program and the files that follow as WBArgs\n"
         "  -m <MB>       fast RAM size (default 64)\n"
+        "  -a <MB>       AvailMem tells programs at most this much free memory: for\n"
+        "                old programs that miscount with more (Deluxe Paint IV: -a 30)\n"
         "  -S <KB>       stack size (default 256)\n"
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga or -A C=DF0:C\n"
         "  -L name       use the library name from disk (LIBS:), not ami68x's own,\n"
@@ -320,6 +322,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-p")) iprefs = 0;
         else if (!strcmp(o, "-b")) { extern int g_menu_bar; g_menu_bar = 1; }
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(o, "-a") && i + 1 < argc) { int mb = atoi(argv[++i]); g_avail_cap = mb > 0 && mb < 4096 ? (uint32_t)mb << 20 : 0; }
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
         else if (!strcmp(o, "-L") && i + 1 < argc) os_prefer_disk(argv[++i]);

@@ -883,14 +883,40 @@ serves them (`src/chip_custom.c`):
   sends `IDCMP_REQSET` and `IDCMP_REQCLEAR`; an `ENDGADGET` gadget ends it;
 * `DOSBase->dl_Root` with a `RootNode` and a `DosInfo`: programs written for
   1.3 walk `di_DevInfo` themselves to list disks and assigns, without
-  `LockDosList` (the "Disks" button of Deluxe Paint's requester).
+  `LockDosList` (the "Disks" button of Deluxe Paint's requester);
+* a View of the program's own (`InitView`, `MakeVPort`, `MrgCop`,
+  `LoadView`): that is how Deluxe Paint plays animations, with one copper
+  list per BitMap swapped in `LOFCprList`. Each copper list remembers its
+  ViewPort's BitMap, `LoadView` shows it on the screen in front and
+  `LoadView(GfxBase->ActiView)` gives the screen back;
+* printer.device prints to files, in the `AMI68X_PRINTDIR` folder (else the
+  current one): text (`CMD_WRITE`, `PRD_RAWWRITE`, without the ESC commands)
+  to `ami68x-print.txt`, a RastPort (`PRD_DUMPRPORT`, Deluxe Paint's
+  "Print") to `ami68x-print-001.png`, `-002`...; its PrinterData tells a
+  300 dpi colour printer, 8 by 11 inches;
+* `SetPrefs` keeps the preferences `GetPrefs` then gives back (Deluxe Paint
+  keeps its print settings there); a LONGINT gadget updates `si_LongInt`
+  also when it is left with a click rather than Return;
+* a screen with a `TopEdge` (Deluxe Paint's palette and "Ranges", short ones
+  at the bottom of the display) opens its window over the screen opened
+  last, as far down as its `TopEdge`.
+
+Deluxe Paint IV is from 1991 and multiplies the free memory in 32 bits: with
+more than about 32 MB the sum goes negative and it says "Not enough memory to
+animate", as on an Amiga expanded that far. `-a 30` has `AvailMem` tell at
+most 30 MB (all the memory is still there, `MEMF_TOTAL` tells the truth):
+
+```sh
+ami68x -a 30 DPaint
+```
 
 `AMI68X_CHIPLOG=1` prints every register access and every blit on stderr.
 Deluxe Paint IV now draws: lines, rectangles, filled circles, flood fill,
-airbrush, palette, brushes picked up from the screen and stamped, and an
-IFF picture loads from its "Load Picture" requester. The
-copper, sprites, Paula audio, the CIAs and chip interrupts are still left
-out: games need them, these programs do not.
+airbrush, palette, brushes picked up from the screen and stamped; IFF
+pictures and ANIM animations load and save from its requesters, it prints
+(to files), writes with the fonts on disk, and plays animations of several
+frames. The copper, sprites, Paula audio, the CIAs and chip interrupts are
+still left out: games need them, these programs do not.
 
 ## Why not like WinUAE
 
@@ -998,6 +1024,8 @@ make                  # with SDL2 (libsdl2-dev) the windows work
                program and the files that follow as WBArgs (projects)
   -s           stop at the first unimplemented library function
   -m <MB>      fast RAM (default 64)
+  -a <MB>      AvailMem tells at most this much free memory: for old
+               programs that miscount with more (Deluxe Paint IV: -a 30)
   -S <KB>      stack (default 256)
   -A NAME=dir  add an assign (also to a mounted disk: -A C=DF0:C)
   -L name      use the library name from disk (LIBS:), not ami68x's own,

@@ -882,12 +882,39 @@ blitter da sé, tra `OwnBlitter()` e `DisownBlitter()`. ami68x ora li serve
   manda `IDCMP_REQSET` e `IDCMP_REQCLEAR`; un gadget `ENDGADGET` lo chiude;
 * `DOSBase->dl_Root` con `RootNode` e `DosInfo`: i programmi scritti per
   l'1.3 scorrono da sé `di_DevInfo` per elencare dischi e assign, senza
-  `LockDosList` (il bottone "Disks" del requester di Deluxe Paint).
+  `LockDosList` (il bottone "Disks" del requester di Deluxe Paint);
+* una View propria del programma (`InitView`, `MakeVPort`, `MrgCop`,
+  `LoadView`): Deluxe Paint suona così le animazioni, con una copper list
+  per BitMap scambiate in `LOFCprList`. Ogni copper list ricorda la BitMap
+  del suo ViewPort, `LoadView` la mostra sullo schermo davanti e
+  `LoadView(GfxBase->ActiView)` restituisce lo schermo;
+* printer.device stampa su file, nella cartella `AMI68X_PRINTDIR` (se no in
+  quella corrente): il testo (`CMD_WRITE`, `PRD_RAWWRITE`, senza i comandi
+  ESC) in `ami68x-print.txt`, un RastPort (`PRD_DUMPRPORT`, il "Print" di
+  Deluxe Paint) in `ami68x-print-001.png`, `-002`...; la PrinterData dice
+  una stampante a colori da 300 dpi, 8 per 11 pollici;
+* `SetPrefs` conserva le preferenze che `GetPrefs` poi restituisce (Deluxe
+  Paint vi tiene le impostazioni di stampa); un gadget LONGINT aggiorna
+  `si_LongInt` anche se lo si lascia con un clic invece che con Invio;
+* uno schermo con `TopEdge` (la palette e i "Ranges" di Deluxe Paint, bassi
+  e in fondo allo schermo) apre la sua finestra sopra lo schermo aperto per
+  ultimo, scesa di tanto quanto il suo `TopEdge`.
+
+Deluxe Paint IV è del 1991 e moltiplica la memoria libera a 32 bit: con più
+di circa 32 MB il conto va in negativo e dice "Not enough memory to animate",
+come su un Amiga espanso così. `-a 30` fa dire ad `AvailMem` al massimo
+30 MB (la memoria resta tutta, `MEMF_TOTAL` dice il vero):
+
+```sh
+ami68x -a 30 DPaint
+```
 
 `AMI68X_CHIPLOG=1` scrive su stderr ogni accesso ai registri e ogni blit.
 Con Deluxe Paint IV ora si disegna: linee, rettangoli, cerchi pieni,
 riempimento, aerografo, palette, pennelli presi dallo schermo e stampati,
-e si carica un'immagine IFF dal suo requester "Load Picture".
+si caricano e si salvano immagini IFF e animazioni ANIM dai suoi requester,
+si stampa (su file), si scrive con i font del disco, e le animazioni a più
+fotogrammi si suonano.
 Restano fuori il copper, gli sprite, l'audio di Paula, i CIA e gli interrupt
 dei chip: servono ai giochi, non a questi programmi.
 
@@ -997,6 +1024,8 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
                programma e i file che seguono come WBArg (progetti)
   -s           fermati alla prima funzione di libreria non implementata
   -m <MB>      fast RAM (default 64)
+  -a <MB>      AvailMem dice al massimo tanta memoria libera: per i programmi
+               vecchi che sbagliano i conti con di più (Deluxe Paint IV: -a 30)
   -S <KB>      stack (default 256)
   -A NOME=dir  aggiungi un assign (anche verso un disco montato: -A C=DF0:C)
   -L nome      usa la libreria nome da disco (LIBS:), non quella di ami68x,

@@ -30,6 +30,7 @@ void mem_map(uint32_t start, uint32_t size);  /* make a region accessible */
 #define FAST_BASE   0x40000000u     /* big 32-bit fast RAM, like A3000/A4000 */
 
 extern uint32_t g_fast_size;
+extern uint32_t g_avail_cap;     /* -a: AvailMem tells at most this (0: all) */
 
 static inline uint8_t *H(uint32_t a) { return g_mem + a; }
 

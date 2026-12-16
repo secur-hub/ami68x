@@ -617,6 +617,7 @@ static int view_tgt(uint32_t bm, tgt_t *t, uint8_t mask, int any)
     for (int i = 0; i < 16 && g_screen_at && !sc; i++) {
         gscreen_t *c = screens[i];
         if (!c || !(c->bg || c->cv) || c->truecolor) continue;
+        if (c->view_bm) continue;                    /* showing a View: its BitMap is only memory now */
         if ((c->custom_bm && (c->custom_bm == bm || c->guest + 184 == bm)) || (any && c->guest + 184 == bm)) sc = c;
     }
     if (!sc) return 0;
@@ -1609,6 +1610,19 @@ NATIVE(g_ReadPixel)
     tgt_t t;
     D(0) = tgt_get(A(1), &t) ? (uint32_t)tread(&t, (int16_t)D(0), (int16_t)D(1)) : (uint32_t)-1;
     return 0;
+}
+
+/* the colours of a RastPort's pixels, through a ColorMap: what
+ * printer.device's PRD_DUMPRPORT prints */
+int gfx_rp_rgb(uint32_t rp, uint32_t cm, int x0, int y0, int w, int h, uint32_t *out)
+{
+    tgt_t t;
+    if (!tgt_get(rp, &t)) return 0;
+    uint32_t pal[256];
+    for (uint32_t i = 0; i < 256; i++) pal[i] = cm ? cm_get(cm, i) : g_wb_palette[i & 7];
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) out[(size_t)y * w + x] = pal[tread(&t, x0 + x, y0 + y) & 255];
+    return 1;
 }
 
 /* Flood(rp, mode, x, y): mode 0 fills up to the outline pen, mode 1 the
@@ -2950,6 +2964,114 @@ static int g_BltTemplate(cpu_t *c);
 static int g_ExtendFont(cpu_t *c);
 static int g_StripFont(cpu_t *c);
 
+/* ------------------------------------------------------------------ */
+/* A program's own View (InitView, MakeVPort, MrgCop, LoadView): Deluxe
+ * Paint plays an animation so, with one copper list per BitMap, swapped in
+ * View.LOFCprList before each LoadView. Each copper list MrgCop makes here
+ * remembers the BitMap of the View's ViewPort; LoadView shows that BitMap
+ * on the screen in front, until LoadView of Intuition's View (ActiView) or
+ * of none gives the screen back. */
+
+static uint32_t actiview;
+typedef struct { uint32_t cpr, bm, cm; int rx, ry; } cop_t;
+static cop_t cops[16];
+static gscreen_t *view_scr;
+
+NATIVE(g_InitView)
+{
+    uint32_t v = A(1);
+    if (v && mem_valid(v, 18)) for (uint32_t i = 0; i < 18; i++) wr8(v + i, 0);
+    return 0;
+}
+
+NATIVE(g_InitVPort)
+{
+    uint32_t vp = A(0);
+    if (vp && mem_valid(vp, 40)) for (uint32_t i = 0; i < 40; i++) wr8(vp + i, 0);
+    return 0;
+}
+
+NATIVE(g_MrgCop)
+{
+    uint32_t v = A(1), vp = v ? rd32(v) : 0, ri = vp ? rd32(vp + 36) : 0;
+    D(0) = 0;
+    if (!v || !vp || !ri || !mem_valid(ri, 12)) return 0;
+    uint32_t cpr = rd32(v + 4);
+    int k = -1, fr = -1;
+    for (int i = 0; i < 16; i++) {
+        if (cpr && cops[i].cpr == cpr) k = i;
+        if (!cops[i].cpr && fr < 0) fr = i;
+    }
+    if (k < 0) {
+        if (fr < 0) fr = 0;                       /* full: the oldest goes */
+        k = fr;
+        cops[k].cpr = mem_alloc(12, MEMF_PUBLIC | MEMF_CLEAR);   /* struct cprlist */
+        wr32(v + 4, cops[k].cpr);                 /* LOFCprList */
+    }
+    cops[k].bm = rd32(ri + 4);
+    cops[k].rx = (int16_t)rd16(ri + 8);
+    cops[k].ry = (int16_t)rd16(ri + 10);
+    cops[k].cm = rd32(vp + 4);
+    return 0;
+}
+
+/* FreeCprList */
+NATIVE(g_FreeCprList)
+{
+    for (int i = 0; i < 16; i++)
+        if (A(0) && cops[i].cpr == A(0)) { mem_free(cops[i].cpr, 12); memset(&cops[i], 0, sizeof cops[i]); }
+    return 0;
+}
+
+static void view_end(void)
+{
+    if (!view_scr) return;
+    view_scr->view_bm = 0;
+    view_scr->zdirty = 1;
+    view_scr->cbm_last = 0;                       /* its own BitMap again, at once */
+    view_scr = NULL;
+}
+
+NATIVE(g_LoadView)
+{
+    uint32_t v = A(1);
+    if (!v || v == actiview) { view_end(); return 0; }
+    uint32_t cpr = rd32(v + 4);
+    cop_t *cp = NULL;
+    for (int i = 0; i < 16; i++) if (cpr && cops[i].cpr == cpr) cp = &cops[i];
+    if (!cp || !cp->bm || !mem_valid(cp->bm, 8)) return 0;
+    gscreen_t *s = NULL;
+    for (int i = 0; i < 16 && !s; i++)            /* the screen showing one of these BitMaps */
+        if (screens[i] && screens[i]->cv)
+            for (int k = 0; k < 16; k++)
+                if (cops[k].bm && (screens[i]->custom_bm == cops[k].bm || screens[i]->guest + 184 == cops[k].bm)) { s = screens[i]; break; }
+    for (int i = 0; i < 16 && !s; i++) if (screens[i] && screens[i]->cv && !screens[i]->is_wb) s = screens[i];
+    if (!s) return 0;
+    if (view_scr && view_scr != s) view_end();
+    view_scr = s;
+    s->view_bm = cp->bm;
+    canvas_t *cv = s->cv;
+    uint32_t bm = cp->bm;
+    int bpr = rd16(bm), rows = rd16(bm + 2), depth = rd8(bm + 5);
+    if (depth > 8) depth = 8;
+    for (int y = 0; y < cv->h; y++)
+        for (int x = 0; x < cv->w; x++) {
+            int bx = x + cp->rx, by = y + cp->ry, pen = 0;
+            if (bx >= 0 && by >= 0 && bx < bpr * 8 && by < rows)
+                for (int p = 0; p < depth; p++) {
+                    uint32_t pl = rd32(bm + 8 + 4 * (uint32_t)p);
+                    if (!pl || pl == 0xFFFFFFFFu) { if (pl) pen |= 1 << p; continue; }
+                    uint32_t a = pl + (uint32_t)by * (uint32_t)bpr + (uint32_t)(bx >> 3);
+                    if (mem_valid(a, 1) && (rd8(a) & (0x80 >> (bx & 7)))) pen |= 1 << p;
+                }
+            cv->pix[(size_t)y * cv->w + x] = (uint8_t)pen;
+            if (cv->rgb) cv->rgb[(size_t)y * cv->w + x] = cp->cm ? cm_get(cp->cm, (uint32_t)pen) : s->pal[pen];
+        }
+    cv->dirty = 1;
+    gfx_after_draw();
+    return 0;
+}
+
 static const native_def_t gfx_natives[] = {
     { "SetAPen", g_SetAPen }, { "SetBPen", g_SetBPen }, { "SetDrMd", g_SetDrMd }, { "SetABPenDrMd", g_SetABPenDrMd },
     { "SetOutlinePen", g_SetOutlinePen }, { "SetWriteMask", g_SetWriteMask }, { "SetMaxPen", g_Nop },
@@ -2981,7 +3103,9 @@ static const native_def_t gfx_natives[] = {
     { "ReadPixelArray8", g_ReadPixelArray8 }, { "ReadPixelLine8", g_ReadPixelLine8 },
     { "WriteChunkyPixels", g_WriteChunkyPixels }, { "ScalerDiv", g_ScalerDiv }, { "GetRPAttrsA", g_GetRPAttrsA }, { "SetRPAttrsA", g_SetRPAttrsA },
     { "WaitTOF", g_WaitTOF }, { "WaitBlit", g_Nop }, { "OwnBlitter", g_Nop }, { "DisownBlitter", g_Nop },
-    { "VBeamPos", g_VBeamPos }, { "LoadView", g_Nop }, { "MakeVPort", g_Zero }, { "MrgCop", g_Zero },
+    { "VBeamPos", g_VBeamPos }, { "LoadView", g_LoadView }, { "MakeVPort", g_Zero }, { "MrgCop", g_MrgCop },
+    { "InitView", g_InitView }, { "InitVPort", g_InitVPort }, { "FreeCprList", g_FreeCprList },
+    { "FreeVPortCopLists", g_Nop },
     { 0, 0 }
 };
 
@@ -3030,6 +3154,8 @@ void gfx_lib_init(uint32_t gb)
     wr16(gb + 216, 256);                      /* NormalDisplayRows */
     wr16(gb + 218, 640);                      /* NormalDisplayColumns */
     wr8(gb + 236, 0x0F);                      /* ChipRevBits0: AGA */
+    actiview = mem_alloc(18, MEMF_PUBLIC | MEMF_CLEAR);   /* Intuition's View */
+    wr32(gb + 34, actiview);                  /* ActiView */
 }
 
 /* ------------------------------------------------------------------ */

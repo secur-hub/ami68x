@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta vista; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -237,12 +237,41 @@ done
 
 # an Intuition requester (Request/EndRequest, as Deluxe Paint IV's own): its
 # layer, REQSET, the window's gadgets blocked meanwhile, an ENDGADGET ending it
-out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="400:click:250:107;700:click:70:57;1000:click:250:107;1300:close" timeout 30 "$A" richiesta 2>/dev/null)
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="400:click:250:107;500:click:160:35;550:key:bs;600:key:42;700:click:70:57;1000:click:250:107;1300:close" timeout 30 "$A" richiesta 2>/dev/null)
 for e in "Request: si, FirstRequest si, ReqCount 1" "ReqLayer: si" "disegno nel requester: 3" "REQSET: 1" \
          "gadget della finestra durante il requester: 0" "gadget del requester: 1, REQCLEAR: 1" \
-         "dopo: FirstRequest no, ReqCount 0" "gadget della finestra dopo: 1" "fine"; do
+         "LongInt senza Invio: 42" "dopo: FirstRequest no, ReqCount 0" "gadget della finestra dopo: 1" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    richiesta: $e"; else echo "FAIL  richiesta: expected \"$e\""; echo "$out"; status=1; fi
 done
+
+# a View of the program's own (Deluxe Paint plays its animations so):
+# LoadView shows its BitMap, LoadView(ActiView) the screen again; AvailMem
+# kept under -a; SetPrefs; printer.device printing into AMI68X_PRINTDIR
+mkdir -p "$W/stampe"
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_PRINTDIR="$W/stampe" AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="400:snap:v1;1300:snap:v2" timeout 30 "$A" -a 30 vista 2>/dev/null)
+for e in "ActiView: si, copper list: si" "AvailMem con -a 30: entro 30 MB, MEMF_TOTAL oltre: si" \
+         "SetPrefs poi GetPrefs: shade 2, densita' 3" "GetDefPrefs: shade 0" "CMD_WRITE: 0" \
+         "solo misure: 1200 x 600 punti" "PRD_DUMPRPORT: 0" "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    vista: $e"; else echo "FAIL  vista: expected \"$e\""; echo "$out"; status=1; fi
+done
+if [ "$(cat "$W/stampe/ami68x-print.txt" 2>/dev/null)" = "$(printf 'Ciao stampante\ngrassetto')" ]; then echo "ok    vista: testo stampato senza i comandi ESC"
+else echo "FAIL  vista: testo stampato"; cat "$W/stampe/ami68x-print.txt"; status=1; fi
+if python3 -c "import PIL" 2>/dev/null; then
+    python3 - "$W/snap" "$W/stampe" <<'PY' || status=1
+import sys
+from PIL import Image
+d, p = sys.argv[1], sys.argv[2]
+px = lambda f, x, y: "%02x%02x%02x" % Image.open(f).convert("RGB").getpixel((x, y))
+tests = [("LoadView: la BitMap della View", px(d + "/v1.bmp", 100, 100) == "0000ff"),
+         ("LoadView(ActiView): di nuovo lo schermo", px(d + "/v2.bmp", 100, 100) == "ff0000"),
+         ("PRD_DUMPRPORT: PNG 40x20 verde", Image.open(p + "/ami68x-print-001.png").size == (40, 20) and px(p + "/ami68x-print-001.png", 5, 5) == "00ff00")]
+bad = 0
+for name, ok in tests:
+    print(("ok    vista: " if ok else "FAIL  vista: ") + name)
+    bad |= not ok
+sys.exit(bad)
+PY
+fi
 
 # a CON: console window: formatted output, an edited line, status reports, RAW mode
 EV8="300:key:Amiga;350:key:bs;360:key:a;400:key:return;600:key:up;650:key:x"

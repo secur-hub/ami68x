@@ -1,7 +1,9 @@
 /* an Intuition requester (struct Requester), as Deluxe Paint IV builds its
  * own: Request puts it in the window with its layer and gadgets, the window
  * gets IDCMP_REQSET, its own gadgets stop answering, an ENDGADGET ends the
- * requester (IDCMP_REQCLEAR) and the window answers again */
+ * requester (IDCMP_REQCLEAR) and the window answers again. A LONGINT
+ * gadget left with a click on the ENDGADGET, without Return, has its
+ * si_LongInt (Deluxe Paint's "Set Frame Count") */
 #include <exec/types.h>
 #include <intuition/intuition.h>
 #include <graphics/rastport.h>
@@ -15,8 +17,13 @@ struct GfxBase *GfxBase;
 
 static struct IntuiText testo = { 1, 0, JAM1, 8, 4, NULL, (UBYTE *)"Prova", NULL };
 static struct IntuiText fine_t = { 1, 0, JAM1, 4, 3, NULL, (UBYTE *)"Fine", NULL };
+static UBYTE numbuf[12] = "0", undo[12];
+static struct StringInfo numinfo = { numbuf, undo, 0, 12 };
+static struct Gadget numero = {
+    NULL, 120, 10, 60, 10, 0, GACT_LONGINT, GTYP_STRGADGET | GTYP_REQGADGET, NULL, NULL, NULL, 0, &numinfo, 3, NULL
+};
 static struct Gadget fine = {
-    NULL, 20, 30, 80, 14, GFLG_GADGHCOMP, GACT_RELVERIFY | GACT_ENDGADGET,
+    &numero, 20, 30, 80, 14, GFLG_GADGHCOMP, GACT_RELVERIFY | GACT_ENDGADGET,
     GTYP_BOOLGADGET | GTYP_REQGADGET, NULL, NULL, &fine_t, 0, NULL, 1, NULL
 };
 static struct Gadget sotto = {
@@ -70,6 +77,7 @@ int main(void)
     printf("REQSET: %d\n", reqset);
     printf("gadget della finestra durante il requester: %d\n", durante);
     printf("gadget del requester: %d, REQCLEAR: %d\n", fine_n, reqclear);
+    printf("LongInt senza Invio: %ld\n", (long)numinfo.LongInt);
     printf("dopo: FirstRequest %s, ReqCount %d\n", w->FirstRequest ? "si" : "no", w->ReqCount);
     printf("gadget della finestra dopo: %d\n", dopo);
     CloseWindow(w);

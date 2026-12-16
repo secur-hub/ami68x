@@ -185,7 +185,18 @@ NATIVE(ex_RawMayGetChar) { D(0) = (uint32_t)-1; return 0; }
 
 NATIVE(ex_AllocMem) { D(0) = mem_alloc(D(0), D(1)); return 0; }
 NATIVE(ex_FreeMem)  { mem_free(A(1), D(0)); return 0; }
-NATIVE(ex_AvailMem) { D(0) = mem_avail(D(1)); return 0; }
+/* -a: what AvailMem tells is at most g_avail_cap bytes (not the MEMF_TOTAL
+ * size): programs of the early 1990s multiply the free memory in 32 bits and
+ * go negative with more than about 32 MB (Deluxe Paint IV: "Not enough
+ * memory to animate"), as on an Amiga expanded that far */
+uint32_t g_avail_cap;
+NATIVE(ex_AvailMem)
+{
+    uint32_t v = mem_avail(D(1));
+    if (g_avail_cap && !(D(1) & 0x80000) && v > g_avail_cap) v = g_avail_cap;
+    D(0) = v;
+    return 0;
+}
 NATIVE(ex_TypeOfMem){ D(0) = mem_type(A(1)); return 0; }
 NATIVE(ex_AllocAbs) { D(0) = 0; return 0; }
 

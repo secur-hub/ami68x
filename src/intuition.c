@@ -431,9 +431,10 @@ NATIVE(i_OpenScreenTagList)
     uint32_t ns = A(0), tags = A(1);
     int w = 0, h = 0, depth = 2;
     uint32_t title = 0, modes = 0x8000, colors = 0, colors32 = 0, pens = 0;
-    int like_wb = 0, notitle = 0, detailp = 0, blockp = 1;
+    int like_wb = 0, notitle = 0, detailp = 0, blockp = 1, left = 0, top = 0;
     uint32_t cbm = 0, pubname = 0;
     if (ns) {
+        left = (int16_t)rd16(ns); top = (int16_t)rd16(ns + 2);
         detailp = rd8(ns + 10); blockp = rd8(ns + 11);
         w = (int16_t)rd16(ns + 4); h = (int16_t)rd16(ns + 6);
         depth = (int16_t)rd16(ns + 8);
@@ -445,6 +446,8 @@ NATIVE(i_OpenScreenTagList)
     for (uint32_t p = tags, t; (t = next_tag(&p));) {
         uint32_t v = rd32(t + 4);
         switch (rd32(t)) {
+        case 0x80000021: left = (int)v; break;           /* SA_Left */
+        case 0x80000022: top = (int)v; break;            /* SA_Top */
         case 0x80000023: w = (int)v; break;              /* SA_Width */
         case 0x80000024: h = (int)v; break;              /* SA_Height */
         case 0x80000025: depth = (int)v; break;          /* SA_Depth */
@@ -505,7 +508,19 @@ NATIVE(i_OpenScreenTagList)
     screen_struct(s, t);
     wr8(s->guest + S_DETAILPEN, (uint32_t)detailp); wr8(s->guest + S_BLOCKPEN, (uint32_t)blockp);
     s->cv = canvas_new(w, h, s);
-    s->cv->disp = disp_open(*t ? t : "Amiga screen", -1, -1, w, h, 0);
+    /* a screen pulled down over another (Deluxe Paint's palette and ranges
+       open a short one at the bottom of the display): on top of the screen
+       opened last, as far down as its TopEdge */
+    int sx = -1, sy = -1;
+    if (top > 0)
+        for (int i = 7; i >= 0; i--)
+            if (cscreens[i] && cscreens[i]->cv && cscreens[i]->cv->disp && top < cscreens[i]->h) {
+                disp_position(cscreens[i]->cv->disp, &sx, &sy);
+                sx += left > 0 ? left : 0;
+                sy += top;
+                break;
+            }
+    s->cv->disp = disp_open(*t ? t : "Amiga screen", sx, sy, w, h, 0);
     if (!s->cv->disp) {
         free(t);
         gfx_unregister_screen(s);
@@ -638,13 +653,15 @@ NATIVE(i_PubScreenStatus)
     return 0;
 }
 
-/* GetPrefs / GetDefPrefs: Intuition's default Preferences (1.x layout) */
-NATIVE(i_GetPrefs)
+/* GetPrefs / GetDefPrefs: Intuition's default Preferences (1.x layout);
+ * SetPrefs keeps what a program sets (Deluxe Paint its printer settings),
+ * which GetPrefs then gives back */
+static uint8_t ip_prefs[232];
+static int ip_prefs_set;
+
+static void def_prefs(uint8_t *d)
 {
-    uint32_t p = A(0);
-    int n = (int16_t)D(0);
-    uint8_t d[232];
-    memset(d, 0, sizeof d);
+    memset(d, 0, 232);
     d[0] = 8;                                       /* FontHeight: TOPAZ_EIGHTY */
     d[3] = 0x96; d[2] = 0x25;                       /* BaudRate 9600 */
     d[11] = 0x00; d[9] = 0xC3; d[10] = 0x50;        /* KeyRptSpeed 0.05 s */
@@ -654,7 +671,40 @@ NATIVE(i_GetPrefs)
     static const uint16_t col[4] = { 0x0AAA, 0x0000, 0x0FFF, 0x068B };   /* color0..3 */
     for (int i = 0; i < 4; i++) { d[110 + 2 * i] = (uint8_t)(col[i] >> 8); d[111 + 2 * i] = (uint8_t)col[i]; }
     d[102] = 0x0E; d[103] = 0x44; d[104] = 0x00; d[105] = 0x00; d[106] = 0x0E; d[107] = 0xEC;   /* pointer colours */
-    if (p && n > 0) for (int i = 0; i < n && i < (int)sizeof d; i++) if (mem_valid(p + (uint32_t)i, 1)) wr8(p + (uint32_t)i, d[i]);
+    d[165] = 5; d[167] = 75;                        /* PrintLeftMargin, PrintRightMargin */
+    d[175] = 7;                                     /* PrintThreshold */
+    d[179] = 66;                                    /* PaperLength */
+}
+
+static void put_prefs(uint32_t p, int n, const uint8_t *d)
+{
+    if (p && n > 0) for (int i = 0; i < n && i < 232; i++) if (mem_valid(p + (uint32_t)i, 1)) wr8(p + (uint32_t)i, d[i]);
+}
+
+NATIVE(i_GetPrefs)
+{
+    if (!ip_prefs_set) def_prefs(ip_prefs);
+    put_prefs(A(0), (int16_t)D(0), ip_prefs);
+    D(0) = A(0);
+    return 0;
+}
+
+NATIVE(i_GetDefPrefs)
+{
+    uint8_t d[232];
+    def_prefs(d);
+    put_prefs(A(0), (int16_t)D(0), d);
+    D(0) = A(0);
+    return 0;
+}
+
+NATIVE(i_SetPrefs)
+{
+    uint32_t p = A(0);
+    int n = (int16_t)D(0);
+    if (!ip_prefs_set) def_prefs(ip_prefs);
+    ip_prefs_set = 1;
+    for (int i = 0; i < n && i < 232; i++) if (mem_valid(p + (uint32_t)i, 1)) ip_prefs[i] = (uint8_t)rd8(p + (uint32_t)i);
     D(0) = p;
     return 0;
 }
@@ -2942,6 +2992,7 @@ NATIVE(ly_WhichLayer)
 
 static void compose_screen(gscreen_t *s)
 {
+    if (s->view_bm) return;                          /* showing a program's own View (gfx.c) */
     for (int i = 0; i < MAXWIN; i++)                    /* SuperBitMap windows: the program draws into the BitMap */
         if (wins[i] && wins[i]->scr == s && wins[i]->superbm && now_ms() - wins[i]->sbm_last >= 200) super_refresh(wins[i]);
     if (s->custom_bm && now_ms() - s->cbm_last >= 200) {  /* the program may draw into its BitMap */
@@ -3250,6 +3301,19 @@ static void set_mouse(iwin_t *iw, int x, int y)
     }
 }
 
+/* a LONGINT (or INTEGER_KIND) string gadget: si_LongInt follows the text,
+ * also when the gadget is left with a click elsewhere, without Return
+ * (Deluxe Paint's "Set Frame Count" reads it after its Ok gadget) */
+static void string_longint(uint32_t g)
+{
+    uint32_t si = rd32(g + G_SPECIAL);
+    gtgad_t *gtg = gt_find(g);
+    if (!si || !((gtg && gt_kind(gtg) == 3) || (rd16(g + G_ACTIVATION) & 0x800))) return;
+    char *t = host_str(rd32(si));
+    wr32(si + 28, (uint32_t)(int32_t)strtol(t, NULL, 10));
+    free(t);
+}
+
 static void string_key(iwin_t *iw, int ch, int raw)
 {
     uint32_t g = iw->strgad, si = rd32(g + G_SPECIAL);
@@ -3258,13 +3322,7 @@ static void string_key(iwin_t *iw, int ch, int raw)
     int maxc = (int16_t)rd16(si + 10), pos = (int16_t)rd16(si + 8), n = 0;
     while (buf && rd8(buf + (uint32_t)n) && n < 4096) n++;
     if (ch == 13 || (ch == 9 && (gt_find(g) || (rd16(g + G_FLAGS) & 0x200)))) {   /* Return (or Tab): done */
-        gtgad_t *gtg = gt_find(g);
-        if ((gtg && gt_kind(gtg) == 3) || (rd16(g + G_ACTIVATION) & 0x800)) {   /* INTEGER_KIND / LONGINT */
-            char *t = host_str(buf);
-            int32_t v = (int32_t)strtol(t, NULL, 10);
-            free(t);
-            wr32(si + 28, (uint32_t)v);
-        }
+        string_longint(g);                             /* INTEGER_KIND / LONGINT */
         iw->strgad = 0;
         render_gadget(iw, g);
         bo_string_done(iw, g);
@@ -3288,7 +3346,9 @@ static void string_key(iwin_t *iw, int ch, int raw)
         pos++;
     }
     wr16(si + 8, (uint32_t)pos);
-    wr16(si + 16, (uint32_t)pos);   /* NumChars approximation */
+    for (n = 0; buf && rd8(buf + (uint32_t)n) && n < 4096; n++) {}
+    wr16(si + 16, (uint32_t)n);                       /* si_NumChars */
+    string_longint(g);
     render_gadget(iw, g);
 }
 
@@ -3671,11 +3731,12 @@ static void scripted(void)
                 /* as from a keyboard: a letter comes as its key, then as text */
                 static const char rows[] = "qwertyuiop\0\0\0\0\0\0asdfghjkl\0\0\0\0\0\0\0\0zxcvbnm";
                 const char *at = *p >= 'a' && *p <= 'z' ? memchr(rows, *p, sizeof rows) : NULL;
+                int raw = at ? 0x10 + (int)(at - rows) : *p >= '1' && *p <= '9' ? *p - '0' : *p == '0' ? 0x0A : -1;
                 disp_event_t k = ev;
-                if (at) { k.type = DE_KEY; k.down = 1; k.rawkey = 0x10 + (int)(at - rows); k.vanilla = -1; handle(&k); }
+                if (raw >= 0) { k.type = DE_KEY; k.down = 1; k.rawkey = raw; k.vanilla = -1; handle(&k); }
                 disp_event_t t = ev;
                 t.type = DE_TEXT; t.text[0] = *p; t.text[1] = 0; handle(&t);
-                if (at) { k.down = 0; handle(&k); }
+                if (raw >= 0) { k.down = 0; handle(&k); }
             }
         } else if (!strcmp(f[1], "front") && nf > 2) {   /* the window whose title starts so becomes the target */
             for (int k = 0; k < MAXWIN; k++) {
@@ -3793,7 +3854,7 @@ static const native_def_t intuition_natives[] = {
     { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
     { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "InitRequester", i_InitRequester }, { "FreeRemember", i_FreeRemember },
-    { "LockPubScreen", i_LockPubScreen }, { "SetIPrefs", i_SetIPrefs }, { "PubScreenStatus", i_PubScreenStatus }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench }, { "GetPrefs", i_GetPrefs }, { "GetDefPrefs", i_GetPrefs }, { "SetMouseQueue", i_SetMouseQueue },
+    { "LockPubScreen", i_LockPubScreen }, { "SetIPrefs", i_SetIPrefs }, { "PubScreenStatus", i_PubScreenStatus }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench }, { "GetPrefs", i_GetPrefs }, { "GetDefPrefs", i_GetDefPrefs }, { "SetPrefs", i_SetPrefs }, { "SetMouseQueue", i_SetMouseQueue },
     { "AlohaWorkbench", i_Nop },   /* Workbench says hello: nothing to send it */
     { "CloseWorkBench", i_CloseWorkBench }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },

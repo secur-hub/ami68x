@@ -70,3 +70,83 @@ int host_italian(void)
     return 0;
 #endif
 }
+
+/* ------------------------------------------------------------------ */
+/* PNG out (printer.device): uncompressed deflate, so no zlib needed   */
+
+static uint32_t png_crc_tab[256];
+
+static uint32_t png_crc(uint32_t c, const unsigned char *p, size_t n)
+{
+    if (!png_crc_tab[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; k++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1;
+            png_crc_tab[i] = v;
+        }
+    for (size_t i = 0; i < n; i++) c = png_crc_tab[(c ^ p[i]) & 255] ^ (c >> 8);
+    return c;
+}
+
+static void png_be32(unsigned char *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+
+static void png_chunk(FILE *f, const char *type, const unsigned char *data, size_t n)
+{
+    unsigned char b[4];
+    png_be32(b, (uint32_t)n);
+    fwrite(b, 1, 4, f);
+    uint32_t c = png_crc(0xFFFFFFFFu, (const unsigned char *)type, 4);
+    c = png_crc(c, data, n);
+    fwrite(type, 1, 4, f);
+    if (n) fwrite(data, 1, n, f);
+    png_be32(b, c ^ 0xFFFFFFFFu);
+    fwrite(b, 1, 4, f);
+}
+
+int png_write_rgb(const char *path, int w, int h, const uint32_t *rgb)
+{
+    if (w <= 0 || h <= 0) return 0;
+    size_t row = (size_t)w * 3 + 1, raw = row * (size_t)h;
+    size_t nblk = (raw + 65534) / 65535;
+    unsigned char *z = malloc(2 + raw + nblk * 5 + 4);
+    unsigned char *img = malloc(raw);
+    if (!z || !img) { free(z); free(img); return 0; }
+    for (int y = 0; y < h; y++) {
+        unsigned char *r = img + (size_t)y * row;
+        r[0] = 0;                                       /* filter: none */
+        for (int x = 0; x < w; x++) {
+            uint32_t c = rgb[(size_t)y * w + x];
+            r[1 + 3 * x] = (unsigned char)(c >> 16);
+            r[2 + 3 * x] = (unsigned char)(c >> 8);
+            r[3 + 3 * x] = (unsigned char)c;
+        }
+    }
+    size_t o = 0;
+    z[o++] = 0x78; z[o++] = 0x01;
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < raw; i++) { a = (a + img[i]) % 65521; b = (b + a) % 65521; }
+    for (size_t p = 0; p < raw; p += 65535) {
+        size_t n = raw - p < 65535 ? raw - p : 65535;
+        z[o++] = p + n >= raw;                          /* BFINAL, BTYPE 00 */
+        z[o++] = (unsigned char)n; z[o++] = (unsigned char)(n >> 8);
+        z[o++] = (unsigned char)~n; z[o++] = (unsigned char)(~n >> 8);
+        memcpy(z + o, img + p, n);
+        o += n;
+    }
+    png_be32(z + o, b << 16 | a);
+    o += 4;
+    free(img);
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(z); return 0; }
+    static const unsigned char sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+    unsigned char ihdr[13];
+    png_be32(ihdr, (uint32_t)w);
+    png_be32(ihdr + 4, (uint32_t)h);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = ihdr[11] = ihdr[12] = 0;   /* 8 bit RGB */
+    fwrite(sig, 1, 8, f);
+    png_chunk(f, "IHDR", ihdr, 13);
+    png_chunk(f, "IDAT", z, o);
+    png_chunk(f, "IEND", NULL, 0);
+    free(z);
+    return fclose(f) == 0;
+}

@@ -17,4 +17,7 @@ long host_gmtoff(long long t);   /* local time minus UTC at time t, in seconds *
  * else the host's language) */
 int host_italian(void);
 
+/* a PNG of 0xRRGGBB pixels, with no library: zlib "stored" blocks */
+int png_write_rgb(const char *path, int w, int h, const uint32_t *rgb);
+
 #endif

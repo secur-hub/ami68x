@@ -4,6 +4,7 @@
  * pays off most: a 68000 program calling mathieeedoubtrans/IEEEDPSin runs
  * the host's libm at full speed instead of an emulated software FPU. */
 #include "os.h"
+#include "gfx.h"
 #include <math.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -991,6 +992,133 @@ static const native_def_t timer_natives[] = {
     { 0, 0 }
 };
 
+/* printer.device: a printer that prints to files on the host, in
+ * $AMI68X_PRINTDIR (else the current directory): text (CMD_WRITE,
+ * PRD_RAWWRITE) goes to ami68x-print.txt, a RastPort dumped with
+ * PRD_DUMPRPORT to ami68x-print-NNN.png. The device base is a PrinterData
+ * whose PrinterExtendedData tells a 300 dpi colour printer, 8 x 11 inches,
+ * which programs read to size their pictures (Deluxe Paint IV's Print). */
+static uint32_t printer_base;
+#define PD_SEGMENTDATA 92
+#define PD_PREFS 2488
+#define PED 12                       /* in the PrinterSegment */
+#define PRT_DPI 300
+#define PRT_MAXX (8 * PRT_DPI)
+#define PRT_MAXY (11 * PRT_DPI)
+
+static uint32_t printer_make(void)
+{
+    uint32_t b = make_library("printer.device", 2800, 40, 0);
+    uint32_t seg = mem_alloc(100, MEMF_PUBLIC | MEMF_CLEAR), name = mem_alloc(8, MEMF_PUBLIC);
+    for (int i = 0; i < 7; i++) wr8(name + (uint32_t)i, (unsigned char)"ami68x"[i]);
+    wr32(b + PD_SEGMENTDATA, seg);
+    wr16(seg + 8, 40);                               /* ps_Version */
+    wr32(seg + PED, name);                           /* ped_PrinterName */
+    wr8(seg + PED + 20, 3);                          /* ped_PrinterClass: PPC_COLORGFX */
+    wr8(seg + PED + 21, 3);                          /* ped_ColorClass: PCC_YMCB */
+    wr8(seg + PED + 22, 80);                         /* ped_MaxColumns */
+    wr16(seg + PED + 24, 0);                         /* ped_NumRows */
+    wr32(seg + PED + 26, PRT_MAXX);                  /* ped_MaxXDots */
+    wr32(seg + PED + 30, PRT_MAXY);                  /* ped_MaxYDots */
+    wr16(seg + PED + 34, PRT_DPI);                   /* ped_XDotsInch */
+    wr16(seg + PED + 36, PRT_DPI);                   /* ped_YDotsInch */
+    wr16(seg + PED + 50, 30);                        /* ped_TimeoutSecs */
+    wr8(b + PD_PREFS + 222, 1);                      /* pd_Preferences.PrintShade: PRINT_GREYSCALE? no: colour */
+    return b;
+}
+
+static void printer_path(char *out, size_t n, const char *file)
+{
+    const char *d = getenv("AMI68X_PRINTDIR");
+    snprintf(out, n, "%s/%s", d && *d ? d : ".", file);
+}
+
+static void printer_text(uint32_t data, int32_t len)
+{
+    char path[1024];
+    printer_path(path, sizeof path, "ami68x-print.txt");
+    FILE *f = fopen(path, "ab");
+    if (!f) return;
+    for (int32_t i = 0; len < 0 ? rd8(data + (uint32_t)i) != 0 : i < len; i++) {
+        int c = rd8(data + (uint32_t)i);
+        if (c == 0x1B || c == 0x9B) {                 /* a printer command: ESC[...letter */
+            if (c == 0x1B && rd8(data + (uint32_t)i + 1) == '[') i++;
+            while ((len < 0 || i + 1 < len) && (rd8(data + (uint32_t)i + 1) < 0x40 || rd8(data + (uint32_t)i + 1) > 0x7E)) i++;
+            i++;
+            continue;
+        }
+        if (c != '\r') fputc(c, f);
+    }
+    fclose(f);
+}
+
+/* io_Special's sizes, in printer dots */
+static void printer_size(uint32_t io, int sw, int sh, int32_t *cols, int32_t *rows)
+{
+    uint32_t sp = rd16(io + 60);
+    int32_t c = (int32_t)rd32(io + 52), r = (int32_t)rd32(io + 56);
+    if (sp & 4) c = PRT_MAXX;                                        /* SPECIAL_FULLCOLS */
+    else if (sp & 1) c = (int32_t)((int64_t)c * PRT_DPI / 1000);     /* SPECIAL_MILCOLS */
+    else if (sp & 0x10) c = (int32_t)(((uint64_t)(uint32_t)c * PRT_MAXX) >> 32);   /* SPECIAL_FRACCOLS */
+    if (sp & 8) r = PRT_MAXY;
+    else if (sp & 2) r = (int32_t)((int64_t)r * PRT_DPI / 1000);
+    else if (sp & 0x20) r = (int32_t)(((uint64_t)(uint32_t)r * PRT_MAXY) >> 32);
+    if (c <= 0 && r <= 0) { c = sw; r = sh; }
+    else if (c <= 0) c = (int32_t)((int64_t)r * sw / (sh ? sh : 1));
+    else if (r <= 0 || (sp & 0x80)) {                                 /* SPECIAL_ASPECT */
+        int32_t r2 = (int32_t)((int64_t)c * sh / (sw ? sw : 1));
+        if (r <= 0 || r2 <= r) r = r2;
+        else c = (int32_t)((int64_t)r * sw / (sh ? sh : 1));
+    }
+    *cols = c;
+    *rows = r;
+}
+
+static void printer_dump(uint32_t io)
+{
+    uint32_t rp = rd32(io + 32), cm = rd32(io + 36);
+    int x = (int16_t)rd16(io + 44), y = (int16_t)rd16(io + 46), w = rd16(io + 48), h = rd16(io + 50);
+    int32_t cols, rows;
+    printer_size(io, w, h, &cols, &rows);
+    wr32(io + 52, (uint32_t)cols);
+    wr32(io + 56, (uint32_t)rows);
+    if (rd16(io + 60) & 0x2000) return;              /* SPECIAL_NOPRINT: the sizes only */
+    if (!rp || w <= 0 || h <= 0 || w > 8192 || h > 8192) { wr8(io + IO_ERROR, 3); return; }   /* PDERR_INVERTHAM? no: bad dimensions */
+    uint32_t *px = malloc((size_t)w * h * 4);
+    if (!px || !gfx_rp_rgb(rp, cm, x, y, w, h, px)) { free(px); wr8(io + IO_ERROR, 3); return; }
+    char name[64], path[1024];
+    for (int n = 1; n < 1000; n++) {
+        snprintf(name, sizeof name, "ami68x-print-%03d.png", n);
+        printer_path(path, sizeof path, name);
+        FILE *f = fopen(path, "rb");
+        if (!f) break;
+        fclose(f);
+    }
+    if (png_write_rgb(path, w, h, px)) warn(host_italian() ? "stampato in %s" : "printed to %s", path);
+    else wr8(io + IO_ERROR, 3);
+    free(px);
+}
+
+/* 1 when the request was printer.device's */
+static int printer_beginio(uint32_t io)
+{
+    if (!printer_base || rd32(io + IO_DEVICE) != printer_base) return 0;
+    wr8(io + IO_ERROR, 0);
+    switch (rd16(io + IO_COMMAND)) {
+    case 3: case 9:                                  /* CMD_WRITE, PRD_RAWWRITE */
+        printer_text(rd32(io + IO_DATA), (int32_t)rd32(io + IO_LENGTH));
+        wr32(io + IO_ACTUAL, rd32(io + IO_LENGTH));
+        break;
+    case 11: case 13: printer_dump(io); break;      /* PRD_DUMPRPORT(TAGS) */
+    case 12:                                         /* PRD_QUERY: ready, on paper */
+        if (rd32(io + IO_DATA)) { wr8(rd32(io + IO_DATA), 0); wr8(rd32(io + IO_DATA) + 1, 0); }
+        wr32(io + IO_ACTUAL, 1);                     /* parallel */
+        break;
+    default: break;                                  /* PRD_PRTCOMMAND, CMD_RESET... done */
+    }
+    return 1;
+}
+
 uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
 {
     (void)flags;
@@ -1024,6 +1152,13 @@ uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
         wr8(io + IO_ERROR, 0);
         return 0;
     }
+    if (!strcasecmp(name, "printer.device")) {
+        if (!printer_base) printer_base = printer_make();
+        wr32(io + IO_DEVICE, printer_base);
+        wr32(io + IO_UNIT, unit);
+        wr8(io + IO_ERROR, 0);
+        return 0;
+    }
     if (!strcasecmp(name, "audio.device") || !strcasecmp(name, "ahi.device") || !strcasecmp(name, "devs:ahi.device"))
         return audio_open(strcasecmp(name, "audio.device") ? "ahi.device" : "audio.device", unit, io);
     if (g_verbose) warn("OpenDevice(\"%s\", %u): device not available", name, unit);
@@ -1038,6 +1173,7 @@ void dev_beginio(cpu_t *c, uint32_t io)
     uint32_t cmd = rd16(io + IO_COMMAND);
     if (audio_owns(dev)) { audio_beginio(io); return; }
     if (dev && dev == console_base && condev_beginio(io)) return;
+    if (printer_beginio(io)) return;
     wr8(io + IO_ERROR, 0);
     if (dev && dev == timer_base) {
         uint32_t tv = io + 32;   /* struct timerequest: tr_time */

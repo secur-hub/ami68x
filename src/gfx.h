@@ -34,6 +34,7 @@ struct gscreen {
     int is_wb;
     int truecolor;      /* RTG screen: 15, 16, 24 or 32 bits (0 = palette-mapped) */
     uint32_t custom_bm; /* SA_BitMap: the program's own BitMap is what the screen shows */
+    uint32_t view_bm;   /* LoadView of a program's own View: this BitMap is shown instead */
     uint64_t cbm_last;  /* when it was last copied to the screen's layer (ms) */
     int no_title;       /* SA_ShowTitle FALSE */
     uint32_t modeid;    /* display mode ID */
@@ -152,5 +153,7 @@ void      gfx_lib_init(uint32_t base);
 
 /* set by intuition when windows exist: process host events for up to ms */
 extern void (*g_gui_pump)(int timeout_ms);
+
+int gfx_rp_rgb(uint32_t rp, uint32_t cm, int x0, int y0, int w, int h, uint32_t *out);   /* PRD_DUMPRPORT */
 
 #endif
