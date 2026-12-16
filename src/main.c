@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include "os.h"
 #include "lha.h"
+#include "whd.h"
 #include <signal.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -133,7 +134,11 @@ static void usage(void)
         "\n"
         "       ami68x -X <archive.lha> <dir>\n"
         "  extracts an LhA archive (also one inside a self-extracting .run) into a\n"
-        "  host directory, with ami68x's own LhA reader, and exits\n");
+        "  host directory, with ami68x's own LhA reader, and exits\n"
+        "\n"
+        "       ami68x --whdinfo <file.slave>\n"
+        "  checks a WHDLoad Slave and prints what it asks for (memory, keys,\n"
+        "  Kickstart, configuration); nothing of it is run\n");
     exit(10);
 }
 
@@ -272,6 +277,7 @@ int main(int argc, char **argv)
     int nthemes = 0;
     int i;
     if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
+    if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
         if (!strcmp(o, "--")) { i++; break; }

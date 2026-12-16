@@ -13,5 +13,8 @@ extern int g_verbose;       /* -v: diagnostics */
 extern int g_strict;        /* -s: stop at unimplemented library functions */
 
 long host_gmtoff(long long t);   /* local time minus UTC at time t, in seconds */
+/* 1 = ami68x's own messages in Italian, 0 = in English (AMI68X_LANG=it/en,
+ * else the host's language) */
+int host_italian(void);
 
 #endif

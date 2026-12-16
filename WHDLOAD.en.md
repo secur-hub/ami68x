@@ -2,9 +2,10 @@
 
 # WHDLoad in ami68x: audit and design
 
-Status: **analysis, no code written yet.** This document compares ami68x's
-architecture with what WHDLoad does and requires, and proposes how to get
-there in small steps, each with its own tests.
+Status: **M1 done** (the Slave read and checked, `ami68x --whdinfo`, see
+section 8); the rest is design. This document compares ami68x's architecture
+with what WHDLoad does and requires, and proposes how to get there in small
+steps, each with its own tests.
 
 ## 1. What ami68x is today (short answer)
 
@@ -92,6 +93,24 @@ In ami68x a 4-byte tower slot per function is natural: each slot becomes a
 line-A opcode (the native call ami68x already uses for the libraries) plus
 `RTS`.
 
+### The machine's state when the Slave starts
+
+The autodoc describes it in full ("CONVENTIONS for ws_GameLoader"), and it is
+what ami68x's WHDLoad mode will have to set up:
+
+- CPU: **SR = $2000** (supervisor, interrupts enabled), **SSP =
+  ws_BaseMemSize** (the end of BaseMem), **USP = SSP - $400**, A0 = resload
+  base, the other registers random; VBR, CACR and the MMU registers belong to
+  WHDLoad and the Slave must not touch them; the FPU is not initialised;
+- BaseMem: `$0` = 0, `$4` = `$f0000001`, `$8-$3FF` = `$CCCCCCCC` (if the VBR
+  is moved), from `$400` to the end `$CCCCCCCC`, and at `$1000` the long
+  `$FFFFFFFE` (the copper's end-of-list instruction);
+- ExpMem filled with `$DDDDDDDD`;
+- chips: `dmacon` = 0, `intena` = 0, `cop1lc` = `cop2lc` = `$1000`, an AGA
+  machine switched to OCS mode;
+- CIAs: the values of ports, directions, timers (`$21ff` on CIA-A, `$ffff` on
+  CIA-B), ICR and masks are listed one by one in the autodoc.
+
 ## 3. Audit: supported, partial, missing
 
 | Component | Status | Where / notes |
@@ -112,7 +131,7 @@ line-A opcode (the native call ami68x already uses for the libraries) plus
 | Paula audio DMA | missing | there is a mixer (`audio.c`) for audio.device/AHI, reusable |
 | Floppy DMA/MFM | not needed | with WHDLoad the data comes through `resload_DiskLoad` |
 | Hunk loader | **supported** | `hunk.c`, with bounds checks |
-| Slave parser | missing | |
+| Slave parser | **supported** (M1) | `whd_slave.c`, `ami68x --whdinfo` |
 | `resload` tower and dispatcher | missing | the line-A mechanism already exists |
 | Game files from the host | partial | `os_dos.c` reads/writes files; needs the "only inside the game's folder" boundary |
 | Disk images | partial | ADF/HDF with a filesystem (`adffs.inc`); `DiskLoad` only wants offset/length from `disk.N` |
@@ -134,18 +153,17 @@ ami68x --whdload Games/IK+/IK+.slave       (or an icon with Default Tool WHDLoad
 ```
 
 ```
-src/whdload/  (new files)
-  slave.c      Slave parser and validation, --whdinfo diagnostic command
-  resload.c    resload tower (line-A + RTS) and dispatcher, call tracing
-  wfiles.c     files and disk images, only inside the game's folder
-  patch.c      patch list engine (PLCMD_*), with a log of what changed
-  decrunch.c   RNC1/2, Imploder, CrunchMania, TPWM
-src/chipset/  (new files)
-  custom.c     $DFF000 registers, DMACON, INTENA/INTREQ, interrupts to the CPU
-  cia.c        CIA A/B: timers, ICR, serial keyboard, joystick ports, TOD
-  copper.c, denise.c (bitplanes, sprites, colours -> RGB frame per line)
-  blitter.c, paula.c (audio DMA -> audio.c's mixer)
-  frame.c      clock: PAL lines (313 x 227 colour clocks), CPU budget per line
+src/  (new files, next to the others)
+  whd.h, whd_slave.c   Slave parser and validation, --whdinfo        (M1, done)
+  whd_resload.c        resload tower (line-A + RTS) and dispatcher, call tracing
+  whd_files.c          files and disk images, only inside the game's folder
+  whd_patch.c          patch list engine (PLCMD_*), with a log of what changed
+  whd_decrunch.c       RNC1/2, Imploder, CrunchMania, TPWM
+  chip_custom.c        $DFF000 registers, DMACON, INTENA/INTREQ, interrupts to the CPU
+  chip_cia.c           CIA A/B: timers, ICR, serial keyboard, joystick ports, TOD
+  chip_copper.c, chip_denise.c   bitplanes, sprites, colours -> RGB frame per line
+  chip_blitter.c, chip_paula.c   blitter; audio DMA -> audio.c's mixer
+  chip_frame.c         clock: PAL lines (313 x 227 colour clocks), CPU budget per line
 ```
 
 Integration points in the existing code:
@@ -241,7 +259,7 @@ naming the missing function, as ami68x does with the libraries.
 
 | | Content | Tests |
 |---|---|---|
-| **M1** | `slave.c`: parser and validation; `ami68x --whdinfo Game.slave` prints version, flags, BaseMem, ExpMem, entry point, names, keys | `QA.Slave` and `readjoyport.slave` from the DEV package; truncated files, wrong ID, offsets outside the file, absurd BaseMem, several hunks, relocations |
+| **M1** ✅ | `whd_slave.c`: parser and validation; `ami68x --whdinfo Game.slave` prints version, flags, BaseMem, ExpMem, entry point, names, keys | `QA.Slave` and `readjoyport.slave` from the DEV package; truncated files, wrong ID, offsets outside the file, absurd BaseMem, several hunks, relocations |
 | **M2** | `--whdload` mode without chips: memory, resload tower, dispatcher with tracing (`AMI68X_WHDTRACE`), the functions in the table above | QA tests for files, patches, CRC16, Relocate, Examine; results checked against the expected ones in `qa.asm` |
 | **M3** | decrunchers | the QA suite's `good.*`, `bad.*`, `100.*`, `alien.*` files |
 | **M4** | CPU: SSP/USP, interrupts and autovectors, STOP, exceptions through the table, `WHDLF_Emul*` flags, 24-bit | new CPU tests in `tests/cputest.c` |
@@ -253,3 +271,48 @@ naming the missing function, as ami68x does with the libraries.
 
 M1-M3 need no custom chips and already give a tested subsystem. M4-M7 are
 the bulk. I propose starting with M1.
+
+## 8. M1: the Slave read and checked
+
+```
+ami68x --whdinfo Games/Powder/Powder.Slave
+```
+
+prints what the Slave asks for, without running any of it: structure
+version, flags with their names, BaseMem, entry point, data sub-directory,
+exit key (with the key's name), required or optional ExpMem, name,
+copyright, information, the Kickstarts (also the table of several
+Kickstarts with `ws_kickcrc` = -1), the configuration for the start-up
+window and the alternative memory configurations (`ws_MemConfig`).
+Exit code: 0 valid Slave, 5 valid but for a newer WHDLoad (further fields
+are not read, and it will not be startable), 10 not a valid Slave (the
+message says why), 20 unreadable file. Messages are in Italian or English
+depending on the system language (`AMI68X_LANG`).
+
+Checks (section 2 and the autodoc): one code hunk only; no relocations
+(empty blocks allowed); symbol and debug hunks ignored; `WHDLOADS`; a
+structure as long as `ws_Version` asks; BaseMem a multiple of `$1000` from
+`$2000` to `$200000`; ExpMem a multiple of `$1000`, 256 MB at most;
+`ws_ExecInstall` = 0; an even entry point, inside the code, after the
+structure; every RPTR inside the Slave and every string 0-terminated within
+4096 bytes; a relative `ws_CurrentDir` (no `:`, leading `/`, `//`, `..`);
+Kickstart names without a path and a plausible size; `ws_MemConfig` with the
+same rules as BaseMem/ExpMem. The `ws_config` syntax is checked against the
+autodoc's EBNF, but an error there is only a warning, as in WHDLoad 20.1.
+
+Tests (`tests/run_whd.sh`, part of `make check`):
+
+- 76 cases: Slaves built by the test byte by byte (`tests/whdslaves.py`),
+  valid ones for every structure version (1-20, and 21 = newer) and
+  malformed ones in every way listed above, each with its exit code and its
+  message; one case checks the Italian messages;
+- the three real Slaves of the official DEV package (`QA.Slave`,
+  `QADC.Slave`, `readjoyport.slave`), downloaded from whdload.de with their
+  SHA-256 checked and extracted with ami68x's LhA reader; if the package
+  changes version the test is skipped, not failed.
+
+Also tried by hand on 17 Slaves of real games from whdload.de's installs
+(versions 17-21, with Kickstart tables, `ws_config` and `ws_MemConfig`), and
+with 300,000 randomly damaged Slaves under AddressSanitizer and UBSan: no
+read outside the file.
+

@@ -1,4 +1,4 @@
-**Italiano** | [English](README.en.md) · [Note di rilascio / Release notes](RELEASES.md)
+**Italiano** | [English](README.en.md) · [Note di rilascio / Release notes](RELEASES.md) · [WHDLoad](WHDLOAD.md)
 
 <p align="center"><img src="dist/logo/ami68x.png" width="200" alt="ami68x"></p>
 
@@ -1160,6 +1160,10 @@ tradotta inline.
 1. Backend ARM64 nativo, per macOS Apple Silicon (oggi via Rosetta 2) e
    Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
+3. WHDLoad, per i giochi installati su hard disk: progetto, audit e stato in
+   [WHDLOAD.md](WHDLOAD.md). Per ora c'è la prima parte:
+   `ami68x --whdinfo Gioco.slave` legge e controlla uno Slave e stampa
+   quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione).
 
 ## Struttura
 
@@ -1188,6 +1192,7 @@ src/amigaguide.inc   documenti AmigaGuide (amigaguide.datatype)
 src/colorwheel.inc   colorwheel.gadget e gradientslider.gadget
 src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/lha.c            lettura degli archivi LhA (i set di icone di Aminet)
+src/whd_slave.c      WHDLoad: lettura e controllo degli Slave (--whdinfo)
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/app_icon.inc     il logo 48x48 per le finestre (da tools/gen_logo.py, che fa
