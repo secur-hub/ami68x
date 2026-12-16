@@ -104,7 +104,11 @@ void      gfx_bitmap_to_canvas(uint32_t bm, canvas_t *cv, int dx, int dy, int ma
 int       gfx_bitmap_depth(uint32_t bm, int *w, int *h);      /* > 8 for an RTG bitmap */
 /* colour icons: the true-colour picture (0xAARRGGBB) shown where these planes are copied to a window */
 void      gfx_color_image_add(uint32_t plane0, int w, int h, int depth, const uint32_t *argb);
-const uint32_t *gfx_color_image(uint32_t plane0, int depth, int *w, int *h);
+const void *gfx_color_image(uint32_t plane0, int depth);          /* for gfx_color_at */
+uint32_t  gfx_color_at(const void *h, int x, int y, int pen);   /* ARGB, 0: the pen shows */
+void      gfx_proxy_bitmap(uint32_t bm, canvas_t *cv, int ox, int oy, int cx0, int cy0, int cx1, int cy1);
+void      gfx_proxy_end(uint32_t bm);
+void      gfx_color_bitmap(uint32_t bm, const uint32_t *rgb, int w, int h);
 void      gfx_color_image_forget(uint32_t lo, uint32_t hi);    /* the memory is freed */
 void      gfx_rp_text_font(uint32_t rp, uint32_t tf, int x, int ytop, const uint8_t *s, int n, int fg, int bg, int mode, int style);
 int       gfx_text_width(uint32_t tf, const uint8_t *s, int n);

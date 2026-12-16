@@ -34,6 +34,11 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   vedono nei loro colori veri, anche mentre si trascinano: basta metterle
   nei cassetti, non serve Picasso96. Le finestre hanno anche il gadget di
   zoom accanto a quello di profondità.
+  Prima di LoadWB parte IPrefs del dischetto (con -p no), che applica le
+  preferenze salvate: con WBPattern del dischetto Extras le finestre del
+  Workbench e i cassetti possono avere un motivo o un'immagine di sfondo
+  (IFF, GIF, PNG...), anche in true color. Le preferenze stanno in
+  %USERPROFILE%\.ami68x\env\sys.
 
 I comandi di AmigaOS 3.1 dal dischetto:
 

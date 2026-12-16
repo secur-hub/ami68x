@@ -542,6 +542,21 @@ Workbench funzionano:
   penne più vicine. `PutDiskObject` (Snapshot, Informazioni) conserva la
   parte a colori. Il Workbench 3.1 disegna comunque la cornice delle icone;
   le icone PNG di AmigaOS 4 e AROS non sono ancora lette;
+* **IPrefs e gli sfondi**: lanciando `LoadWB` da un disco, ami68x avvia
+  prima `C:IPrefs` dello stesso disco, come fa la Startup-Sequence (`-p` lo
+  salta). IPrefs resta attivo come processo suo e legge le preferenze da
+  `ENV:Sys` (in `~/.ami68x/env/sys`), seguendole con `StartNotify`: un
+  file salvato da un editor di preferenze arriva subito a IPrefs, per
+  segnale o per messaggio. Con un `wbpattern.prefs` le finestre del
+  Workbench e i cassetti hanno lo sfondo: un motivo 16x16 o un'immagine
+  presa con i datatypes (IFF, GIF, PNG, BMP...). Il Workbench lo disegna
+  con un hook di riempimento (`WA_BackFill`), che ami68x chiama all'apertura,
+  al ridimensionamento e da `EraseRect`, dando all'hook una BitMap che punta
+  alla finestra host; un'immagine a 24 bit resta in true color anche su uno
+  schermo a 8 colori, e le icone ci stanno sopra con lo sfondo giusto. Ci
+  sono anche `LockPubScreenList` e `UnlockPubScreenList`. Il file si scrive
+  con WBPattern dal dischetto Extras; lo sfondo dello schermo (fuori dalle
+  finestre) non c'è, perché su ami68x lo schermo è il desktop dell'host;
 * **gadget di zoom**: le finestre con il gadget di ridimensionamento e
   quello di profondità hanno anche lo zoom (come su AmigaOS), che alterna
   la misura attuale con quella data da `WA_Zoom` o con la minima;
@@ -701,6 +716,7 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
                un'immagine di disco (ADF/HDF), es. -M DF0=disco.adf
   -n           avviato da un disco, non montare gli ADF/HDF della cartella
                corrente (Work:) come dischi in più
+  -p           LoadWB da un disco: non avviare prima C:IPrefs del disco
   -z N         scala delle finestre (default 2)
 ```
 
