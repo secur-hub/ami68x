@@ -50,6 +50,8 @@
 
 typedef struct {
     int fd, ro;
+    uint8_t *img;          /* the whole image, read once when it is not too big */
+    uint64_t imgsize;
     char *path;
     uint64_t off;          /* the partition in the image, bytes */
     uint32_t bs, nblocks, reserved, root, dostype, ht, dsz;
@@ -62,6 +64,33 @@ typedef struct {
     int changed;           /* write the root (and the bitmap) at the end of the packet */
     int ioerr;             /* a block could not be read or written */
 } afs_t;
+
+/* The image is read into memory once (up to 64 MB: every floppy and small
+ * hard disks): blocks then come from memory, which keeps the Workbench
+ * fluid while it reads a drawer's icons, also where every file access is
+ * slow (an antivirus scanning it). Writes go to the file as well, at once. */
+#define AFS_PRELOAD_MAX (64u << 20)
+
+static ssize_t img_pread(afs_t *fs, void *buf, size_t n, off_t off)
+{
+    if (fs->img) {
+        if (off < 0 || (uint64_t)off >= fs->imgsize) return 0;
+        if ((uint64_t)off + n > fs->imgsize) n = (size_t)(fs->imgsize - (uint64_t)off);
+        memcpy(buf, fs->img + off, n);
+        return (ssize_t)n;
+    }
+    return pread(fs->fd, buf, n, off);
+}
+
+static ssize_t img_pwrite(afs_t *fs, const void *buf, size_t n, off_t off)
+{
+    ssize_t r = pwrite(fs->fd, buf, n, off);
+    if (r > 0 && fs->img && off >= 0 && (uint64_t)off < fs->imgsize) {
+        size_t k = (uint64_t)off + (uint64_t)r > fs->imgsize ? (size_t)(fs->imgsize - (uint64_t)off) : (size_t)r;
+        memcpy(fs->img + off, buf, k);
+    }
+    return r;
+}
 
 static uint32_t ab32(const uint8_t *p, uint32_t o) { return (uint32_t)p[o] << 24 | (uint32_t)p[o + 1] << 16 | (uint32_t)p[o + 2] << 8 | p[o + 3]; }
 static void as32(uint8_t *p, uint32_t o, uint32_t v) { p[o] = (uint8_t)(v >> 24); p[o + 1] = (uint8_t)(v >> 16); p[o + 2] = (uint8_t)(v >> 8); p[o + 3] = (uint8_t)v; }
@@ -87,7 +116,7 @@ static void as32(uint8_t *p, uint32_t o, uint32_t v) { p[o] = (uint8_t)(v >> 24)
 static int afs_rd(afs_t *fs, uint32_t b, uint8_t *buf)
 {
     if (b >= fs->nblocks ||
-        pread(fs->fd, buf, fs->bs, (off_t)(fs->off + (uint64_t)b * fs->bs)) != (ssize_t)fs->bs) {
+        img_pread(fs, buf, fs->bs, (off_t)(fs->off + (uint64_t)b * fs->bs)) != (ssize_t)fs->bs) {
         memset(buf, 0, fs->bs);
         fs->ioerr = 1;
         return -1;
@@ -98,7 +127,7 @@ static int afs_rd(afs_t *fs, uint32_t b, uint8_t *buf)
 static int afs_wr(afs_t *fs, uint32_t b, const uint8_t *buf)
 {
     if (fs->ro || b >= fs->nblocks ||
-        pwrite(fs->fd, buf, fs->bs, (off_t)(fs->off + (uint64_t)b * fs->bs)) != (ssize_t)fs->bs) {
+        img_pwrite(fs, buf, fs->bs, (off_t)(fs->off + (uint64_t)b * fs->bs)) != (ssize_t)fs->bs) {
         fs->ioerr = 1;
         return -1;
     }
@@ -373,7 +402,7 @@ static void afs_close(afs_t *fs)
     if (!fs) return;
     afs_flush(fs);
     if (fs->fd >= 0) close(fs->fd);
-    free(fs->bm); free(fs->bmblk); free(fs->bmdirty); free(fs->path);
+    free(fs->bm); free(fs->bmblk); free(fs->bmdirty); free(fs->path); free(fs->img);
     free(fs);
 }
 
@@ -383,7 +412,7 @@ static int afs_rdb(afs_t *fs, const char *dev, uint64_t size, char *err, size_t 
     uint8_t b[512];
     uint32_t rdb = 0xFFFFFFFFu;
     for (uint32_t i = 0; i < 16; i++) {
-        if (pread(fs->fd, b, 512, (off_t)i * 512) != 512) break;
+        if (img_pread(fs, b, 512, (off_t)i * 512) != 512) break;
         if (!memcmp(b, "RDSK", 4)) { rdb = i; break; }
     }
     if (rdb == 0xFFFFFFFFu) return 0;
@@ -393,7 +422,7 @@ static int afs_rdb(afs_t *fs, const char *dev, uint64_t size, char *err, size_t 
     uint64_t first_off = 0, first_n = 0;
     uint32_t first_bs = 0, first_res = 0;
     while (part != 0xFFFFFFFFu && part && guard++ < 64) {
-        if (pread(fs->fd, b, 512, (off_t)part * sec) != 512 || memcmp(b, "PART", 4)) break;
+        if (img_pread(fs, b, 512, (off_t)part * sec) != 512 || memcmp(b, "PART", 4)) break;
         char name[32];
         uint32_t nl = b[36] > 30 ? 30 : b[36];
         memcpy(name, b + 37, nl);
@@ -430,13 +459,23 @@ static afs_t *afs_open(const char *path, const char *dev, char *err, size_t emax
     struct stat st;
     fstat(fs->fd, &st);
     uint64_t size = (uint64_t)st.st_size;
+    if (size && size <= AFS_PRELOAD_MAX && (fs->img = malloc((size_t)size))) {
+        size_t got = 0;
+        while (got < size) {
+            ssize_t r = pread(fs->fd, fs->img + got, (size_t)(size - got), (off_t)got);
+            if (r <= 0) break;
+            got += (size_t)r;
+        }
+        if (got == size) fs->imgsize = size;
+        else { free(fs->img); fs->img = NULL; }
+    }
     fs->bs = 512;
     fs->reserved = 2;
     fs->nblocks = (uint32_t)(size / 512);
     if (afs_rdb(fs, dev, size, err, emax) < 0) { afs_close(fs); return NULL; }
     if (fs->bs < 512 || fs->bs > AFS_MAXBS || fs->nblocks <= fs->reserved + 2) { snprintf(err, emax, "not a disk image"); afs_close(fs); return NULL; }
     uint8_t b[AFS_MAXBS];
-    if (pread(fs->fd, b, 4, (off_t)fs->off) != 4) { snprintf(err, emax, "cannot read it"); afs_close(fs); return NULL; }
+    if (img_pread(fs, b, 4, (off_t)fs->off) != 4) { snprintf(err, emax, "cannot read it"); afs_close(fs); return NULL; }
     fs->dostype = ab32(b, 0);
     if ((fs->dostype >> 8) != 0x444F53u) {
         snprintf(err, emax, "not an AmigaDOS disk (type $%08x: a game or demo with its own loader needs a whole-machine emulator)", fs->dostype);
@@ -748,7 +787,7 @@ static int32_t afs_read(afs_t *fs, afile_t *f, uint8_t *dst, uint32_t n)
             /* whole blocks: as many neighbours at once as there are */
             uint32_t run = 1;
             while (i + run < f->nblk && f->blk[i + run] == f->blk[i] + run && (run + 1) * fs->bs <= n - done) run++;
-            if (pread(fs->fd, dst + done, (size_t)run * fs->bs, (off_t)(fs->off + (uint64_t)f->blk[i] * fs->bs)) != (ssize_t)(run * fs->bs)) return done ? (int32_t)done : -1;
+            if (img_pread(fs, dst + done, (size_t)run * fs->bs, (off_t)(fs->off + (uint64_t)f->blk[i] * fs->bs)) != (ssize_t)(run * fs->bs)) return done ? (int32_t)done : -1;
             k = run * fs->bs;
         } else {
             if (afs_rd(fs, f->blk[i], b)) return done ? (int32_t)done : -1;

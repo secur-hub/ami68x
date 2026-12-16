@@ -456,8 +456,10 @@ device: un processo che riceve i pacchetti DOS come un handler vero, quindi
 tutto quello che vale per gli handler (sopra) vale anche qui, e il volume
 (`Prova:`, il nome del disco) compare nella DosList. Legge e scrive
 **OFS e FFS**, con o senza nomi internazionali (`DOS\0`..`DOS\3`); i dischi
-DirCache (`DOS\4`, `DOS\5`) solo in lettura. Le scritture vanno subito nel
-file immagine, con checksum, blocchi di estensione, catene di hash ordinate
+DirCache (`DOS\4`, `DOS\5`) solo in lettura. Un'immagine fino a 64 MB viene
+caricata tutta in memoria all'apertura, così aprire cassetti e leggere icone
+non aspetta il disco dell'host (né l'antivirus, su Windows); le scritture
+vanno sia nella copia in memoria sia subito nel file immagine, con checksum, blocchi di estensione, catene di hash ordinate
 e bitmap aggiornati: le immagini restano integre per `xdftool fsck` e per
 WinUAE. Un disco con la bitmap non valida viene rivalidato all'avvio. Gli
 HDF possono essere partizioni nude (anche con la geometria a cilindri di
@@ -529,7 +531,11 @@ Workbench funzionano:
   quindi un doppio clic resta tale anche se il Workbench era occupato fra i
   due clic; il tempo del doppio clic è quello del sistema host (almeno mezzo
   secondo). Il Bob di un'icona appare solo quando l'icona si sposta, e la
-  sua finestra lascia passare i clic;
+  sua finestra lascia passare i clic. Il clic che attiva una finestra conta
+  anche come clic (su Windows SDL lo scartava, e un doppio clic su un'icona
+  di una finestra inattiva diventava un clic singolo), e il rilascio del
+  tasto torna alla finestra che ha ricevuto la pressione anche se nel
+  frattempo se n'è aperta un'altra sotto il puntatore;
 * **finestra principale con gli slider**: se `ENVARC:Sys/wbconfig.prefs`
   manca, ami68x ne scrive uno in cui la finestra del Workbench è una
   finestra normale (500×220, con gli slider in basso e a destra) invece di

@@ -2604,6 +2604,21 @@ static void handle_event(const disp_event_t *ev)
         return;
     }
     iwin_t *iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
+    if (ev->type == DE_BUTTON) {                     /* the release goes where the press went */
+        static iwin_t *down_iw;
+        if (ev->down) down_iw = iw;
+        else if (down_iw && down_iw != iw && down_iw->own) {
+            for (int i = 0; i < MAXWIN; i++)
+                if (wins[i] == down_iw) {               /* still open: a window that opened under the pointer took it */
+                    int gx, gy, px, py;
+                    disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
+                    disp_position(down_iw->cv->disp, &px, &py);
+                    iw = down_iw; wx = gx - px; wy = gy - py;
+                    break;
+                }
+            down_iw = NULL;
+        }
+    }
     if (!iw) return;
     uint32_t fl = rd32(iw->win + W_FLAGS);
     switch (ev->type) {
