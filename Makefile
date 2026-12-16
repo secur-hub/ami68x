@@ -49,6 +49,9 @@ CFLAGS += -DHAVE_PNG $(shell pkg-config --cflags libpng)
 LDLIBS += $(PNG_LIBS)
 endif
 OBJ = $(SRC:src/%.c=$(BUILD)/%.o)
+ifeq ($(WIN),1)
+OBJ += $(BUILD)/ami68x_res.o
+endif
 
 all: $(EXE)
 
@@ -60,6 +63,10 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+# the icon of ami68x.exe
+$(BUILD)/ami68x_res.o: src/win/ami68x.rc dist/windows/ami68x.ico | $(BUILD)
+	x86_64-w64-mingw32-windres $< -O coff -o $@
 
 # ami68x.exe for Windows: needs gcc-mingw-w64-x86-64 and SDL2's mingw package
 # (SDL2-devel-2.x-mingw.tar.gz from github.com/libsdl-org/SDL/releases); PNG_WIN,

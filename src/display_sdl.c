@@ -97,6 +97,17 @@ int disp_keepalive(void)
     return exposed;
 }
 
+#include "app_icon.inc"
+
+/* the ami68x logo on every window (title bar, taskbar, dock) */
+static void set_icon(SDL_Window *win)
+{
+    static SDL_Surface *icon;
+    if (!icon) icon = SDL_CreateRGBSurfaceFrom((void *)app_icon, 48, 48, 32, 48 * 4,
+                                               0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u);
+    if (icon) SDL_SetWindowIcon(win, icon);
+}
+
 disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
 {
     if (!disp_init()) return NULL;
@@ -108,6 +119,7 @@ disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
     int px = x >= 0 ? x * s : (int)SDL_WINDOWPOS_UNDEFINED, py = y >= 0 ? y * s : (int)SDL_WINDOWPOS_UNDEFINED;
     SDL_Window *win = SDL_CreateWindow(t, px, py, w * s, h * s, fl);
     if (!win) { warn("cannot open window: %s", SDL_GetError()); return NULL; }
+    set_icon(win);
     disp_t *d = calloc(1, sizeof *d);
     d->win = win;
     d->id = SDL_GetWindowID(win);

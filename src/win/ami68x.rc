@@ -1,0 +1,2 @@
+/* the icon of ami68x.exe (Explorer, taskbar): the ami68x logo */
+1 ICON "dist/windows/ami68x.ico"

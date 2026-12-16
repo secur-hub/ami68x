@@ -1,3 +1,5 @@
+<p align="center"><img src="dist/logo/ami68x.png" width="200" alt="ami68x"></p>
+
 # ami68x — un "Rosetta" per i programmi Amiga
 
 ami68x esegue programmi AmigaOS 68k (eseguibili *hunk*) direttamente su Linux x86-64.
@@ -1140,6 +1142,8 @@ src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/lha.c            lettura degli archivi LhA (i set di icone di Aminet)
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
+src/app_icon.inc     il logo 48x48 per le finestre (da tools/gen_logo.py, che fa
+                     anche dist/windows/ami68x.ico, l'icona di ami68x.exe)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
 libs/                workbench.library 40.5 di Cloanto (download gratuito, non di ami68x)
 tools/               gen_lvo.py, elf2hunk.py, mkadf.py (crea ADF/HDF), gen_lha.py (archivi LhA
