@@ -4541,7 +4541,7 @@ static const native_def_t dos_natives[] = {
     { "DeleteFile", dos_DeleteFile }, { "Rename", dos_Rename }, { "Lock", dos_Lock_m }, { "UnLock", dos_UnLock },
     { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info }, { "Inhibit", dos_Inhibit },
     { "CreateDir", dos_CreateDir }, { "CurrentDir", dos_CurrentDir }, { "IoErr", dos_IoErr },
-    { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg_m }, { "UnLoadSeg", dos_UnLoadSeg },
+    { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg_m }, { "NewLoadSeg", dos_LoadSeg_m }, { "UnLoadSeg", dos_UnLoadSeg },
 { "SetComment", dos_SetComment }, { "SetProtection", dos_SetProtection },
     { "DateStamp", dos_DateStamp }, { "Delay", dos_Delay }, { "WaitForChar", dos_WaitForChar },
     { "ParentDir", dos_ParentDir }, { "IsInteractive", dos_IsInteractive }, { "Execute", dos_Execute },

@@ -24,6 +24,7 @@ typedef struct console {
     int esc;                           /* parser: 0 text, 1 ESC, 2 CSI */
     char csi[64];
     int ncsi;
+    char spec[256];                    /* AUTO: the window still to open */
 } console_t;
 
 #define MAXCON 16
@@ -191,10 +192,12 @@ static void con_csi(console_t *c, char cmd)
     }
 }
 
+static int con_realize(console_t *c);
+
 void con_write(void *cv, const uint8_t *p, size_t n)
 {
     console_t *c = cv;
-    if (!c->iw) return;
+    if (!c->iw && (!n || !con_realize(c))) return;
     con_cursor(c, 0);
     for (size_t i = 0; i < n; i++) {
         uint8_t b = p[i];
@@ -285,12 +288,13 @@ static uint32_t con_call(native_fn fn, uint32_t a0, uint32_t a1)
     return r;
 }
 
-/* spec: "x/y/w/h/title/options" (after CON: or RAW:) */
-void *con_open(const char *spec, int raw)
+/* the options of a spec "x/y/w/h/title/options" (after CON: or RAW:), upper case */
+static void con_parse(const char *spec, int v[4], char *title, size_t tsz, char *opts, size_t osz)
 {
-    int v[4] = { 0, 0, 640, 200 }, k = 0;
-    char title[128] = "", opts[256] = "";
+    int k = 0;
     const char *p = spec;
+    v[0] = 0; v[1] = 0; v[2] = 640; v[3] = 200;
+    *title = *opts = 0;
     while (k < 4 && *p) {
         v[k++] = atoi(p);
         p = strchr(p, '/');
@@ -299,12 +303,21 @@ void *con_open(const char *spec, int raw)
     }
     if (p && k == 4) {
         const char *sl = strchr(p, '/');
-        snprintf(title, sizeof title, "%.*s", sl ? (int)(sl - p) : (int)strlen(p), p);
-        if (sl) snprintf(opts, sizeof opts, "%s", sl + 1);
+        snprintf(title, tsz, "%.*s", sl ? (int)(sl - p) : (int)strlen(p), p);
+        if (sl) snprintf(opts, osz, "%s", sl + 1);
     }
     for (char *q = opts; *q; q++) *q = (char)toupper((unsigned char)*q);
     if (v[2] < 64) v[2] = 640;
     if (v[3] < 32) v[3] = 200;
+}
+
+/* open the console's window; 0 if Intuition refused */
+static int con_realize(console_t *c)
+{
+    if (c->iw) return 1;
+    int v[4];
+    char title[128], opts[256];
+    con_parse(c->spec, v, title, sizeof title, opts, sizeof opts);
     uint32_t tl = mem_alloc(8 * 12, MEMF_PUBLIC | MEMF_CLEAR), tp = tl;
     uint32_t gtitle = guest_strdup(*title ? title : "Console");
 #define CTAG(t, val) do { wr32(tp, (t)); wr32(tp + 4, (uint32_t)(val)); tp += 8; } while (0)
@@ -319,26 +332,40 @@ void *con_open(const char *spec, int raw)
     uint32_t win = con_call(i_OpenWindowTagList, 0, tl);
     mem_free(tl, 8 * 12);
     iwin_t *iw = win ? find_win(win) : NULL;
-    if (!iw) return NULL;
-    console_t *c = calloc(1, sizeof *c);
+    if (!iw) return 0;
     c->iw = iw;
+    c->closed = 0;
+    con_resize_grid(c, (iw->w - iw->bl - iw->br) / 8, (iw->h - iw->bt - iw->bb) / 8);
+    con_clear_cells(c, 0, c->cols * c->rows);
+    c->cx = c->cy = 0;
+    con_redraw(c);
+    con_cursor(c, 1);
+    gfx_after_draw();
+    return 1;
+}
+
+/* spec: "x/y/w/h/title/options" (after CON: or RAW:); with AUTO the window
+   opens only when the program first reads or writes */
+void *con_open(const char *spec, int raw)
+{
+    int v[4];
+    char title[128], opts[256];
+    con_parse(spec, v, title, sizeof title, opts, sizeof opts);
+    console_t *c = calloc(1, sizeof *c);
+    snprintf(c->spec, sizeof c->spec, "%s", spec);
     c->owner = g_this_task;
     c->raw = raw;
     c->wait = strstr(opts, "WAIT") != NULL;
     c->cursor_on = 1;
     c->pen_fg = 1;
-    con_resize_grid(c, (iw->w - iw->bl - iw->br) / 8, (iw->h - iw->bt - iw->bb) / 8);
-    con_clear_cells(c, 0, c->cols * c->rows);
+    if (!strstr(opts, "AUTO") && !con_realize(c)) { free(c); return NULL; }
     for (int i = 0; i < MAXCON; i++) if (!consoles[i]) { consoles[i] = c; break; }
-    con_redraw(c);
-    con_cursor(c, 1);
-    gfx_after_draw();
     return c;
 }
 
 void con_set_raw(void *cv, int raw) { ((console_t *)cv)->raw = raw; }
 int con_ready(void *cv) { console_t *c = cv; return c->nin > 0 || c->eof || c->closed; }
-uint32_t con_window(void *cv) { console_t *c = cv; return c->iw ? c->iw->win : 0; }
+uint32_t con_window(void *cv) { console_t *c = cv; con_realize(c); return c->iw ? c->iw->win : 0; }
 
 /* the close gadget: end of file for Read(), and the end of a WAIT */
 static void con_window_gone(console_t *c) { c->closed = 1; }
@@ -358,6 +385,7 @@ int con_read(void *cv, uint8_t *dst, int n)
 {
     console_t *c = cv;
     dos_flush_all();
+    if (!con_realize(c)) return 0;
     while (!c->nin) {
         if (c->eof || c->closed) { c->eof = 0; return 0; }
         exec_sleep_us(20000);                          /* windows and other tasks keep running */
@@ -385,7 +413,7 @@ int con_wait_char(void *cv, uint32_t us)
 void con_close(void *cv)
 {
     console_t *c = cv;
-    if (c->wait && !c->closed) {                       /* WAIT: until the user closes it */
+    if (c->wait && c->iw && !c->closed) {              /* WAIT: until the user closes it */
         while (!c->closed && !(rd32(g_this_task + TC_SIGRECVD) & SIGBREAKF_CTRL_C)) exec_sleep_us(20000);
     }
     if (c->iw) con_call(i_CloseWindow, c->iw->win, 0);

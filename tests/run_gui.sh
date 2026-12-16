@@ -44,6 +44,7 @@ check schermo "fine" "$EV2"
 # the menu bar on the window's title bar (-b)
 export AMI68X_MENUS=bar
 EV3="300:rdown:20:5;350:move:20:15;400:rup:20:15;600:amiga:o;800:rdown:100:5;850:move:100:40;900:move:170:50;1000:rup:170:50;1200:rdown:100:5;1250:move:100:52;1300:rup:100:52;1500:rdown:100:5;1550:move:100:25;1600:rup:100:25;1800:amiga:q"
+check menu "solo voci: 2" "$EV3"
 check menu "menu 0 voce 0 sub 31: Nuovo" "$EV3"
 check menu "menu 0 voce 1 sub 31: Apri" "$EV3"
 check menu "menu 1 voce 3 sub 1: Lento [spuntato]" "$EV3"
@@ -235,7 +236,7 @@ done
 
 # a CON: console window: formatted output, an edited line, status reports, RAW mode
 EV8="300:key:Amiga;350:key:bs;360:key:a;400:key:return;600:key:up;650:key:x"
-for e in "interattiva: si" "letto (6): Amiga" "finestra: 13 righe, 47 colonne" "cursore: riga 5 colonna 10" \
+for e in "AUTO senza I/O: nessuna finestra da chiudere" "interattiva: si" "letto (6): Amiga" "finestra: 13 righe, 47 colonne" "cursore: riga 5 colonna 10" \
          "tasti raw: 9b 41 78" "WaitForChar senza input: no" "fine"; do
     check console "$e" "$EV8"
 done

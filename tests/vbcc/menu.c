@@ -50,6 +50,14 @@ int main(void)
     vi = GetVisualInfo(w->WScreen, TAG_DONE);
     strip = CreateMenus(nm, TAG_DONE);
     if (!w || !vi || !strip || !LayoutMenus(strip, vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) { printf("menu non creati\n"); return 20; }
+    {   /* items only (as Workbench builds its Tools menu): a chain of MenuItems */
+        static struct NewMenu sole[] = { { NM_ITEM, "Uno", 0, 0, 0, 0 }, { NM_ITEM, "Due", 0, 0, 0, 0 }, { NM_END, 0, 0, 0, 0, 0 } };
+        struct MenuItem *it = (struct MenuItem *)CreateMenus(sole, TAG_DONE), *x;
+        int k = 0;
+        if (it && LayoutMenuItems(it, vi, GTMN_Menu, (ULONG)strip, TAG_DONE)) for (x = it; x; x = x->NextItem) k++;
+        printf("solo voci: %d\n", k);
+        if (it) FreeMenus((struct Menu *)it);
+    }
     SetMenuStrip(w, strip);
     SetAPen(w->RPort, 1);
     Move(w->RPort, 20, 60);
