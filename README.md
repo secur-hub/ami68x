@@ -2,7 +2,7 @@
 
 <p align="center"><img src="dist/logo/ami68x.png" width="200" alt="ami68x"></p>
 
-# Run Amiga Native on Windows and macOS X on Intel
+# ami68x — Run Amiga Native on Windows and macOS X on Intel
 
 ami68x esegue programmi AmigaOS 68k (eseguibili *hunk*) direttamente su Linux x86-64.
 Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
