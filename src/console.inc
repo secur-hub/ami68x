@@ -337,6 +337,8 @@ void *con_open(const char *spec, int raw)
 }
 
 void con_set_raw(void *cv, int raw) { ((console_t *)cv)->raw = raw; }
+int con_ready(void *cv) { console_t *c = cv; return c->nin > 0 || c->eof || c->closed; }
+uint32_t con_window(void *cv) { console_t *c = cv; return c->iw ? c->iw->win : 0; }
 
 /* the close gadget: end of file for Read(), and the end of a WAIT */
 static void con_window_gone(console_t *c) { c->closed = 1; }

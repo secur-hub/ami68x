@@ -17,7 +17,8 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   (Shell, MultiView, Clock...); le icone si trascinano col mouse. Le
   finestre Amiga non hanno la cornice di Windows: si spostano trascinando
   la barra del titolo, si ridimensionano col gadget in basso a destra, e
-  il pulsante destro apre i menu in cima allo schermo, come su Amiga.
+  il pulsante destro apre i menu sulla barra del titolo della finestra
+  (le tendine possono uscire dai bordi della finestra).
   La cartella da cui lanci ami68x.exe diventa il disco Work:.
 
 I comandi di AmigaOS 3.1 dal dischetto:

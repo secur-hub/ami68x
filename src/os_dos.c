@@ -280,6 +280,7 @@ typedef struct {
     uint32_t port, arg1;       /* served by a handler: its port and fh_Arg1 */
     uint32_t gbuf;             /* guest buffer for its packets */
     char *aname;               /* the name it was opened with */
+    uint32_t opener;           /* the task that opened a console */
 } hfile_t;
 
 static hfile_t *files[MAXF];
@@ -677,7 +678,7 @@ static uint32_t open_special(const char *name, int mode)
         if (con) {
             uint32_t b = hf_new(-1, -1, 0, NULL);
             hfile_t *h = hf_get(b);
-            if (h) { h->con = con; h->interactive = 1; wr32(h->fh + 4, DOSTRUE); }
+            if (h) { h->con = con; h->interactive = 1; h->opener = g_this_task; wr32(h->fh + 4, DOSTRUE); }
             return b;
         }
     }
@@ -4024,6 +4025,22 @@ static int packet_lock(uint32_t type, uint32_t a1, uint32_t a2, uint32_t a3, int
     return 1;
 }
 
+/* ACTION_DISK_INFO sent to a console (Ed asks it so for its window, to put its
+ * menus there): the console window the task opened last */
+static int console_disk_info(uint32_t info)
+{
+    hfile_t *best = NULL;
+    for (int i = 0; i < MAXF; i++)
+        if (files[i] && files[i]->con && files[i]->opener == g_this_task && (!best || files[i]->idx > best->idx)) best = files[i];
+    if (!best || !mem_valid(info, 36)) return 0;
+    for (int i = 0; i < 36; i += 4) wr32(info + (uint32_t)i, 0);
+    wr32(info + 8, 82);                                 /* id_DiskState: ID_VALIDATED */
+    wr32(info + 20, 1);                                 /* id_BytesPerBlock */
+    wr32(info + 24, 0x434F4E00);                        /* id_DiskType: 'CON\0' */
+    wr32(info + 28, con_window(best->con));             /* id_VolumeNode: the Window */
+    return 1;
+}
+
 static void packet_do(uint32_t dp)
 {
     uint32_t type = rd32(dp + 8), a1 = rd32(dp + 20), a2 = rd32(dp + 24), a3 = rd32(dp + 28);
@@ -4049,6 +4066,9 @@ static void packet_do(uint32_t dp)
     case ACTION_END: res1 = DOSTRUE; break;          /* Close() does the real work */
     case ACTION_IS_FILESYSTEM: res1 = DOSTRUE; break;
     case ACTION_WAIT_CHAR: res1 = DOSTRUE; break;
+    case ACTION_DISK_INFO:
+        if (console_disk_info(BADDR(a1))) { res1 = DOSTRUE; break; }
+        /* fall through */
     default:
         if (!packet_lock(type, a1, a2, a3, &res1, &res2)) { res1 = 0; res2 = ERROR_ACTION_NOT_KNOWN; }
     }
@@ -4056,17 +4076,52 @@ static void packet_do(uint32_t dp)
     wr32(dp + 16, (uint32_t)res2);
 }
 
+/* a read sent with PutMsg to a console without input waits, as it does on the
+ * Amiga: the program goes on (Ed loads its file, draws, puts up its menus) and
+ * gets the reply when a key comes (dos_pending_poll, from the input loop) */
+#define MAXPEND 16
+static struct { uint32_t port, msg, dp; } pend[MAXPEND];
+
+static void packet_reply(uint32_t port, uint32_t msg, uint32_t dp)
+{
+    uint32_t reply = rd32(dp + 4);
+    wr32(dp + 4, port);
+    if (reply && reply != g_dos_handler_port) exec_put_msg(reply, rd32(dp) ? rd32(dp) : msg);
+}
+
+static int packet_waits(uint32_t dp)
+{
+    uint32_t type = rd32(dp + 8), a1 = rd32(dp + 20);
+    hfile_t *h = a1 >= 1 && a1 <= MAXF ? files[a1 - 1] : NULL;
+    return type == ACTION_READ && h && h->con && h->rpos >= h->rlen && !con_ready(h->con);
+}
+
+void dos_pending_poll(void)
+{
+    for (int i = 0; i < MAXPEND; i++) {
+        if (!pend[i].dp) continue;
+        uint32_t dp = pend[i].dp, a1 = rd32(dp + 20);
+        hfile_t *h = a1 >= 1 && a1 <= MAXF ? files[a1 - 1] : NULL;
+        if (h && h->con && packet_waits(dp)) continue;
+        pend[i].dp = 0;
+        if (h) packet_do(dp);
+        else { wr32(dp + 12, (uint32_t)-1); wr32(dp + 16, ERROR_OBJECT_WRONG_TYPE); }
+        packet_reply(pend[i].port, pend[i].msg, dp);
+    }
+}
+
 /* called by exec's PutMsg for the handler port */
 void dos_packet(uint32_t port, uint32_t msg)
 {
     uint32_t dp = rd32(msg + LN_NAME);
     if (!dp || !mem_valid(dp, 48)) return;
+    if (packet_waits(dp))
+        for (int i = 0; i < MAXPEND; i++)
+            if (!pend[i].dp) { pend[i].port = port; pend[i].msg = msg; pend[i].dp = dp; return; }
     pkt_ram = port == g_dos_ram_port;
     packet_do(dp);
     pkt_ram = 0;
-    uint32_t reply = rd32(dp + 4);
-    wr32(dp + 4, port);
-    if (reply && reply != g_dos_handler_port) exec_put_msg(reply, rd32(dp) ? rd32(dp) : msg);
+    packet_reply(port, msg, dp);
 }
 
 NATIVE(dos_DoPkt)

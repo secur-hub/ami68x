@@ -118,7 +118,10 @@
 #define S_VIEWPORT 44
 #define S_RASTPORT 84
 #define S_BITMAP 184
+#define WFLG_NEWLOOKMENUS 0x00200000u
 #define S_SIZE 346
+#define S_DETAILPEN 330
+#define S_BLOCKPEN 331
 
 #define IB_ACTIVEWINDOW 52
 #define IB_ACTIVESCREEN 56
@@ -274,6 +277,7 @@ static void screen_struct(gscreen_t *s, const char *title)
     wr32(sc + S_DEFTITLE, t);
     wr8(sc + S_BARHEIGHT, 10);
     wr8(sc + 31, 1); wr8(sc + 32, 5); wr8(sc + 33, 2); wr8(sc + 34, 4);   /* Bar/Menu borders */
+    wr8(sc + S_DETAILPEN, 0); wr8(sc + S_BLOCKPEN, 1);                       /* old-look menus use them */
     wr8(sc + 35, 2); wr8(sc + 36, 4); wr8(sc + 37, 4); wr8(sc + 38, 2);   /* WBorTop/Left/Right/Bottom */
     uint32_t ta = mem_alloc(8, MEMF_PUBLIC | MEMF_CLEAR);
     wr32(ta, guest_strdup("topaz.font"));
@@ -361,9 +365,10 @@ NATIVE(i_OpenScreenTagList)
     uint32_t ns = A(0), tags = A(1);
     int w = 0, h = 0, depth = 2;
     uint32_t title = 0, modes = 0x8000, colors = 0, colors32 = 0, pens = 0;
-    int like_wb = 0, notitle = 0;
+    int like_wb = 0, notitle = 0, detailp = 0, blockp = 1;
     uint32_t cbm = 0;
     if (ns) {
+        detailp = rd8(ns + 10); blockp = rd8(ns + 11);
         w = (int16_t)rd16(ns + 4); h = (int16_t)rd16(ns + 6);
         depth = (int16_t)rd16(ns + 8);
         modes = rd16(ns + 12);
@@ -377,6 +382,8 @@ NATIVE(i_OpenScreenTagList)
         case 0x80000023: w = (int)v; break;              /* SA_Width */
         case 0x80000024: h = (int)v; break;              /* SA_Height */
         case 0x80000025: depth = (int)v; break;          /* SA_Depth */
+        case 0x80000026: detailp = (int)v; break;        /* SA_DetailPen */
+        case 0x80000027: blockp = (int)v; break;         /* SA_BlockPen */
         case 0x80000028: title = v; break;               /* SA_Title */
         case 0x80000029: colors = v; break;              /* SA_Colors */
         case 0x80000032: modes = v; break;               /* SA_DisplayID */
@@ -429,6 +436,7 @@ NATIVE(i_OpenScreenTagList)
         }
     char *t = guest_title(title);
     screen_struct(s, t);
+    wr8(s->guest + S_DETAILPEN, (uint32_t)detailp); wr8(s->guest + S_BLOCKPEN, (uint32_t)blockp);
     s->cv = canvas_new(w, h, s);
     s->cv->disp = disp_open(*t ? t : "Amiga screen", -1, -1, w, h, 0);
     if (!s->cv->disp) {
@@ -1005,6 +1013,7 @@ NATIVE(i_OpenWindowTagList)
         case 0x8000008E: bit = WFLG_SIZEBRIGHT; break;       /* WA_SizeBRight */
         case 0x8000008F: bit = WFLG_SIZEBBOTTOM; break;      /* WA_SizeBBottom */
         case 0x80000091: bit = WFLG_GIMMEZEROZERO; break;
+        case 0x80000093: bit = WFLG_NEWLOOKMENUS; break;     /* WA_NewLookMenus */
         }
         if (bit) flags = v ? flags | bit : flags & ~bit;
     }
@@ -1173,6 +1182,7 @@ NATIVE(i_CloseWindow)
     if (ibase && rd32(ibase + IB_ACTIVEWINDOW) == win) wr32(ibase + IB_ACTIVEWINDOW, 0);
     mem_free(iw->rp, RP_SIZE);
     if (iw->brp) mem_free(iw->brp, RP_SIZE);
+    gfx_forget_layer(iw->layer);
     mem_free(iw->layer, 160);
     mem_free(win, W_SIZE);
     for (int i = 0; i < MAXWIN; i++) if (wins[i] == iw) wins[i] = NULL;
@@ -1206,6 +1216,7 @@ static void fresh_refresh(void)
         iwin_t *iw = wins[i];
         if (!iw || !iw->fresh) continue;
         iw->fresh = 0;
+        gfx_damage(iw->layer, 0, 0, iw->w - 1, iw->h - 1);   /* a new layer is all damage */
         post(iw, IDCMP_REFRESHWINDOW, 0, 0, 0);
     }
 }
@@ -1291,9 +1302,26 @@ static void resize_window(iwin_t *iw, int w, int h, int from_host)
     if (h < 8) h = 8;
     if (w == iw->w && h == iw->h) return;
     int oldw = iw->w, oldh = iw->h;
+    /* gadgets placed relative to the right or bottom edge move: their old boxes
+       are erased, as Intuition does (the arrows stick out of the border by a pixel) */
+    int old[32][4], nold = 0;
+    for (uint32_t g = rd32(iw->win + W_FIRSTGADGET); g && mem_valid(g, 44) && nold < 32; g = rd32(g + G_NEXT))
+        if (rd16(g + G_FLAGS) & 0x78) {
+            gad_box(iw, g, &old[nold][0], &old[nold][1], &old[nold][2], &old[nold][3]);
+            nold++;
+        }
     iw->w = w; iw->h = h;
     if (iw->own || iw->layered) {
         canvas_resize(iw->cv, w, h);
+        for (int i = 0; i < nold; i++)
+            if (old[i][2] > 0 && old[i][3] > 0) {
+                cv_fill(iw->cv, old[i][0], old[i][1], old[i][0] + old[i][2] - 1, old[i][1] + old[i][3] - 1, pen(iw->scr, P_BACKGROUND));
+                gfx_damage(iw->layer, old[i][0], old[i][1], old[i][0] + old[i][2] - 1, old[i][1] + old[i][3] - 1);
+            }
+        /* what the old borders covered and what is new must be drawn again
+           (IDCMP_REFRESHWINDOW, between BeginRefresh and EndRefresh) */
+        if (w > oldw) gfx_damage(iw->layer, oldw - iw->br, 0, w - 1, h - 1);
+        if (h > oldh) gfx_damage(iw->layer, 0, oldh - iw->bb, w - 1, h - 1);
         if (iw->own && !from_host) disp_resize(iw->cv->disp, w, h);
         if (iw->layered) iw->scr->zdirty = 1;
         /* new areas get the background pen; the old frame is redrawn */
@@ -1308,6 +1336,10 @@ static void resize_window(iwin_t *iw, int w, int h, int from_host)
     post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
     post(iw, IDCMP_REFRESHWINDOW, 0, 0, 0);
 }
+
+/* BeginRefresh/EndRefresh: drawing is kept to the layer's damage (gfx.c) */
+NATIVE(i_BeginRefresh) { iwin_t *iw = find_win(A(0)); if (iw) gfx_begin_update(iw->layer); return 0; }
+NATIVE(i_EndRefresh) { iwin_t *iw = find_win(A(0)); if (iw) gfx_end_update(iw->layer, (int)D(0)); return 0; }
 
 NATIVE(i_SizeWindow) { iwin_t *iw = find_win(A(0)); if (iw) resize_window(iw, iw->w + (int16_t)D(0), iw->h + (int16_t)D(1), 0); return 0; }
 
@@ -1623,9 +1655,19 @@ static void list_box(uint32_t first, int bx, int by, int *x0, int *y0, int *x1, 
 
 /* menu highlighting swaps the menu background and text pens, which is what
  * complementing looks like on a 4-colour Workbench */
+/* a window without WA_NewLookMenus gets the menus of AmigaOS 2.0: the screen's
+ * BlockPen behind (black on the Workbench) and its DetailPen for the text */
+static int menu_oldlook;
+
+static int mpen(gscreen_t *s, int which)
+{
+    if (!menu_oldlook || !s->guest) return pen(s, which);
+    return which == P_BARDETAIL ? rd8(s->guest + S_DETAILPEN) : rd8(s->guest + S_BLOCKPEN);
+}
+
 static int menu_xor(gscreen_t *s)
 {
-    int m = pen(s, P_BARBLOCK) ^ pen(s, P_BARDETAIL);
+    int m = mpen(s, P_BARBLOCK) ^ mpen(s, P_BARDETAIL);
     return m ? m : (1 << s->depth) - 1;
 }
 
@@ -1644,19 +1686,19 @@ static void draw_item(canvas_t *cv, gscreen_t *s, uint32_t it, int x, int y, int
     if (hl && (fl & HIGHFLAGS) == 0 && rd32(it + MI_SELFILL)) fill = rd32(it + MI_SELFILL);   /* HIGHIMAGE */
     if (fl & ITEMTEXT) { if (fill) print_itext(scratch_rp, fill, x, y); }
     else if (fill) gfx_rp_image(scratch_rp, fill, x, y);
-    else cv_line(cv, x + 2, y + h / 2, x + w - 3, y + h / 2, pen(s, P_BARDETAIL));   /* separator */
+    else cv_line(cv, x + 2, y + h / 2, x + w - 3, y + h / 2, mpen(s, P_BARDETAIL));   /* separator */
     if ((fl & CHECKIT) && (fl & CHECKED)) {                     /* check mark */
         static const uint8_t tick[7] = { 0x01, 0x02, 0x04, 0x88, 0x50, 0x20, 0x00 };
         for (int r = 0; r < 7; r++)
             for (int b = 0; b < 8; b++)
-                if (tick[r] & (0x80 >> b)) cv_fill(cv, x + 3 + b, y + (h - 7) / 2 + r, x + 3 + b, y + (h - 7) / 2 + r, pen(s, P_BARDETAIL));
+                if (tick[r] & (0x80 >> b)) cv_fill(cv, x + 3 + b, y + (h - 7) / 2 + r, x + 3 + b, y + (h - 7) / 2 + r, mpen(s, P_BARDETAIL));
     }
     if ((fl & COMMSEQ) && rd8(it + MI_COMMAND)) {               /* Amiga-key shortcut */
         char k = (char)rd8(it + MI_COMMAND);
         int kx = x + w - 22, ky = y + (h - 8) / 2;
-        cv_fill(cv, kx, ky, kx + 8, ky + 7, pen(s, P_BARDETAIL));
-        cv_text(cv, kx + 1, ky, "A", 1, pen(s, P_BARBLOCK), 0, 0);
-        cv_text(cv, kx + 11, ky, &k, 1, pen(s, P_BARDETAIL), 0, 0);
+        cv_fill(cv, kx, ky, kx + 8, ky + 7, mpen(s, P_BARDETAIL));
+        cv_text(cv, kx + 1, ky, "A", 1, mpen(s, P_BARBLOCK), 0, 0);
+        cv_text(cv, kx + 11, ky, &k, 1, mpen(s, P_BARDETAIL), 0, 0);
     }
     if (hl && enabled) {
         if ((fl & HIGHFLAGS) == HIGHCOMP) cv_xor_rect(cv, x, y, x + w - 1, y + h - 1, menu_xor(s));
@@ -1666,7 +1708,7 @@ static void draw_item(canvas_t *cv, gscreen_t *s, uint32_t it, int x, int y, int
             cv_xor_rect(cv, x, y + 1, x, y + h - 2, m); cv_xor_rect(cv, x + w - 1, y + 1, x + w - 1, y + h - 2, m);
         }
     }
-    if (!enabled) ghost(cv, x, y, x + w - 1, y + h - 1, pen(s, P_BARBLOCK));
+    if (!enabled) ghost(cv, x, y, x + w - 1, y + h - 1, mpen(s, P_BARBLOCK));
 }
 
 static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by, int hl, int enabled)
@@ -1674,21 +1716,23 @@ static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by
     int x0, y0, x1, y1;
     list_box(first, bx, by, &x0, &y0, &x1, &y1);
     if (x1 < x0) return;
-    cv_fill(cv, x0 - 2, y0 - 1, x1 + 2, y1 + 1, pen(s, P_BARBLOCK));
-    cv_line(cv, x0 - 2, y0 - 1, x0 - 2, y1 + 1, pen(s, P_BARDETAIL));
-    cv_line(cv, x1 + 2, y0 - 1, x1 + 2, y1 + 1, pen(s, P_BARDETAIL));
-    cv_line(cv, x0 - 2, y1 + 1, x1 + 2, y1 + 1, pen(s, P_BARDETAIL));
+    cv_fill(cv, x0 - 2, y0 - 1, x1 + 2, y1 + 1, mpen(s, P_BARBLOCK));
+    cv_line(cv, x0 - 2, y0 - 1, x0 - 2, y1 + 1, mpen(s, P_BARDETAIL));
+    cv_line(cv, x1 + 2, y0 - 1, x1 + 2, y1 + 1, mpen(s, P_BARDETAIL));
+    cv_line(cv, x0 - 2, y1 + 1, x1 + 2, y1 + 1, mpen(s, P_BARDETAIL));
     int i = 0;
     for (uint32_t it = first; it; it = rd32(it + MI_NEXT), i++)
         draw_item(cv, s, it, bx + (int16_t)rd16(it + MI_LEFT), by + (int16_t)rd16(it + MI_TOP),
                   i == hl, enabled && (rd16(it + MI_FLAGS) & ITEMENABLED));
 }
 
-/* The menus of a Workbench window (a native window of its own) are drawn on a
- * canvas as big as the screen and shown in two overlays where the screen is on
- * the desktop: the bar along its top and the open menu below it, as on an Amiga */
+/* The menus of a Workbench window (a native window of its own) belong to that
+ * window: the bar covers its title bar and the open menu hangs below it, in two
+ * overlays on top of the desktop, so a menu longer or wider than the window is
+ * not cut where the window ends. They are drawn on a canvas whose origin is the
+ * window's top left corner (ox, oy on the desktop) */
 #define MENU_UNDRAWN 255                               /* canvas pen: not drawn (see-through) */
-static struct { canvas_t *cv; disp_t *bar, *list; int lx, ly, lw, lh; } mo;
+static struct { canvas_t *cv; disp_t *bar, *list; int lx, ly, lw, lh, ox, oy, bw; } mo;
 
 /* menus are drawn on what is shown: the native window, the composed screen, or the overlays' canvas */
 static canvas_t *menu_cv(iwin_t *iw) { return ms.ov ? mo.cv : iw->layered ? iw->scr->cv : iw->cv; }
@@ -1714,11 +1758,10 @@ static uint32_t *menu_rgb(int x0, int y0, int w, int h)
 
 static void menu_overlays(void)
 {
-    canvas_t *cv = mo.cv;
-    int ox = 16, oy = 16;                               /* the screen on the desktop (see OpenWindow) */
-    if (!mo.bar) mo.bar = disp_overlay(ox, oy, cv->w, MENU_BAR);
-    uint32_t *px = menu_rgb(0, 0, cv->w, MENU_BAR);
-    disp_present_rgb(mo.bar, px, cv->w, MENU_BAR);
+    int ox = mo.ox, oy = mo.oy;                         /* the window on the desktop */
+    if (!mo.bar) mo.bar = disp_overlay(ox, oy, mo.bw, MENU_BAR);
+    uint32_t *px = menu_rgb(0, 0, mo.bw, MENU_BAR);
+    disp_present_rgb(mo.bar, px, mo.bw, MENU_BAR);
     free(px);
     /* the open menu and submenu */
     uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP), menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
@@ -1762,15 +1805,15 @@ static void menu_render(void)
     cv_copy(cv, 0, 0, ms.saved, 0, 0, cv->w, cv->h);
     gfx_bind(scratch_rp, cv, 0, 0, 0, 0, cv->w - 1, cv->h - 1);
     uint32_t strip = rd32(iw->win + W_MENUSTRIP);
-    cv_fill(cv, 0, 0, cv->w - 1, MENU_BAR - 2, pen(s, P_BARBLOCK));
-    cv_line(cv, 0, MENU_BAR - 1, cv->w - 1, MENU_BAR - 1, pen(s, P_BARTRIM));
+    cv_fill(cv, 0, 0, cv->w - 1, MENU_BAR - 2, mpen(s, P_BARBLOCK));
+    cv_line(cv, 0, MENU_BAR - 1, cv->w - 1, MENU_BAR - 1, mpen(s, P_BARTRIM));
     int i = 0;
     for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), i++) {
         int x = (int16_t)rd16(m + MN_LEFT), w = (int16_t)rd16(m + MN_WIDTH);
         char *name = guest_title(rd32(m + MN_NAME));
-        cv_text(cv, x + 4, 1, name, (int)strlen(name), pen(s, P_BARDETAIL), 0, 0);
+        cv_text(cv, x + 4, 1, name, (int)strlen(name), mpen(s, P_BARDETAIL), 0, 0);
         free(name);
-        if (!(rd16(m + MN_FLAGS) & MENUENABLED)) ghost(cv, x, 0, x + w - 1, MENU_BAR - 2, pen(s, P_BARBLOCK));
+        if (!(rd16(m + MN_FLAGS) & MENUENABLED)) ghost(cv, x, 0, x + w - 1, MENU_BAR - 2, mpen(s, P_BARBLOCK));
         if (i == ms.menu) cv_xor_rect(cv, x, 0, x + w - 1, MENU_BAR - 2, menu_xor(s));
     }
     uint32_t menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
@@ -1845,10 +1888,29 @@ static void menu_track(int x, int y)
 static void menu_begin(iwin_t *iw, int x, int y)
 {
     ms.iw = iw;
+    menu_oldlook = !(rd32(iw->win + W_FLAGS) & WFLG_NEWLOOKMENUS);
     ms.ov = iw->own && !iw->layered;
-    if (ms.ov) {                                       /* nothing drawn yet: all see-through */
-        mo.cv = canvas_new(iw->scr->w, iw->scr->h, iw->scr);
-        memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);
+    if (ms.ov) {                                       /* x, y: on the desktop */
+        disp_position(iw->cv->disp, &mo.ox, &mo.oy);
+        /* the bar is as wide as the window, or as its titles if they need more */
+        mo.bw = iw->w;
+        for (uint32_t m = rd32(iw->win + W_MENUSTRIP); m && mem_valid(m, 30); m = rd32(m + MN_NEXT)) {
+            int r = (int16_t)rd16(m + MN_LEFT) + (int16_t)rd16(m + MN_WIDTH) + 4;
+            if (r > mo.bw) mo.bw = r;
+        }
+        /* a window partly off the desktop or under the taskbar: the menus stay
+           where they can be seen */
+        int ux, uy, uw, uh;
+        if (disp_usable(iw->cv->disp, &ux, &uy, &uw, &uh)) {
+            if (mo.ox + mo.bw > ux + uw) mo.ox = ux + uw - mo.bw;
+            if (mo.ox < ux) mo.ox = ux;
+            if (mo.oy + MENU_BAR + 40 > uy + uh) mo.oy = uy + uh - MENU_BAR - 40;
+            if (mo.oy < uy) mo.oy = uy;
+        }
+        x -= mo.ox; y -= mo.oy;
+        int cw = iw->scr->w > mo.bw ? iw->scr->w : mo.bw;
+        mo.cv = canvas_new(cw + iw->w, iw->scr->h + iw->h, iw->scr);   /* menus may reach past the window */
+        memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);   /* nothing drawn yet: see-through */
     }
     if (iw->layered) gfx_present_all();                /* compose the screen first */
     canvas_t *mc = menu_cv(iw);
@@ -2346,10 +2408,10 @@ static void handle(const disp_event_t *ev)
     int wx = ev->x, wy = ev->y;
     if (ms.iw) {                                     /* menus are showing */
         int mx = ev->x, my = ev->y;
-        if (ms.ov) {                                   /* screen coordinates: where the pointer is on the desktop */
+        if (ms.ov) {                                   /* where the pointer is, from the window's corner */
             int gx, gy;
             disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
-            mx = gx - 16; my = gy - 16;
+            mx = gx - mo.ox; my = gy - mo.oy;
         }
         if (ev->type == DE_MOTION) menu_track(mx, my);
         else if (ev->type == DE_BUTTON && ev->button == 3 && !ev->down) menu_finish();
@@ -2540,7 +2602,7 @@ static void handle(const disp_event_t *ev)
                 post(iw, IDCMP_MOUSEBUTTONS, ev->down ? 0x69 : 0xE9, (uint32_t)ev->qual, 0);
             else if (ev->down) {
                 if (!iw->active) activate(iw);
-                if (iw->own) { int gx, gy; disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy); menu_begin(iw, gx - 16, gy - 16); }
+                if (iw->own) { int gx, gy; disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy); menu_begin(iw, gx, gy); }
                 else menu_begin(iw, ev->x, ev->y);
             }
         } else {
@@ -2616,13 +2678,13 @@ static void scripted(void)
         if (!iw->own && !absolute) { ax += iw->x; ay += iw->y; }
         if (!strcmp(f[1], "click") || !strcmp(f[1], "rclick") || !strcmp(f[1], "sclick")) {
             if (f[1][0] == 's') ev.qual = 1;                /* with left Shift */
-            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; disp_warp(ev.d, ax, ay); handle(&ev);
             ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = 1; handle(&ev);
             ev.down = 0; handle(&ev);
         } else if (!strcmp(f[1], "move")) {
-            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; disp_warp(ev.d, ax, ay); handle(&ev);
         } else if (!strcmp(f[1], "down") || !strcmp(f[1], "up") || !strcmp(f[1], "rdown") || !strcmp(f[1], "rup")) {
-            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; handle(&ev);
+            ev.type = DE_MOTION; ev.x = ax; ev.y = ay; disp_warp(ev.d, ax, ay); handle(&ev);
             ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = f[1][f[1][0] == 'r'] == 'd'; handle(&ev);
         } else if (!strcmp(f[1], "amiga") && nf > 2) {          /* Right-Amiga + key */
             ev.type = DE_KEY; ev.down = 1; ev.qual = 0x80; ev.key = (unsigned char)f[2][0]; handle(&ev);
@@ -2656,6 +2718,7 @@ static void scripted(void)
 
 static void intui_pump(int timeout_ms)
 {
+    dos_pending_poll();
     fresh_refresh();
     reclaim();
     scripted();
@@ -2724,7 +2787,7 @@ static const native_def_t intuition_natives[] = {
     { "ActivateWindow", i_ActivateWindow }, { "WindowToFront", i_WindowToFront }, { "WindowToBack", i_WindowToBack },
     { "MoveWindowInFrontOf", i_MoveWindowInFrontOf },
     { "MoveWindow", i_MoveWindow }, { "SizeWindow", i_SizeWindow }, { "ChangeWindowBox", i_ChangeWindowBox },
-    { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_Nop }, { "EndRefresh", i_Nop },
+    { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_BeginRefresh }, { "EndRefresh", i_EndRefresh },
     { "SetPointer", i_Nop }, { "ClearPointer", i_Nop }, { "SetWindowPointerA", i_Nop },
     { "SetMenuStrip", i_SetMenuStrip }, { "ClearMenuStrip", i_ClearMenuStrip }, { "ResetMenuStrip", i_ResetMenuStrip },
     { "OnMenu", i_OnMenu }, { "OffMenu", i_OffMenu }, { "ItemAddress", i_ItemAddress },
