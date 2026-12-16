@@ -114,6 +114,7 @@ def main():
     ap.add_argument("--window")
     ap.add_argument("--glow", action="store_true")
     ap.add_argument("--newicon", action="store_true")
+    ap.add_argument("--pos", help="X,Y: the icon's place in its drawer (default: none)")
     a = ap.parse_args()
     if a.newicon:
         a.tt += ["*** DON'T EDIT THE FOLLOWING LINES!! ***"] + newicon()
@@ -123,7 +124,8 @@ def main():
     # Gadget: next, left, top, w, h, flags, activation, type, render, select, text, mutex, special, id, userdata
     gadget = struct.pack(">IhhhhHHHIIIIIHI", 0, 0, 0, w, h, 5, 3, 1, 1, 0, 0, 0, 0, 0, 1)
     dob = struct.pack(">HH", 0xE310, 1) + gadget + struct.pack(">BB", t, 0)
-    dob += struct.pack(">IIiiIII", 1 if a.tool else 0, 1 if a.tt else 0, -2**31, -2**31, 1 if drawer else 0,
+    x, y = (int(v) for v in a.pos.split(",")) if a.pos else (-2**31, -2**31)
+    dob += struct.pack(">IIiiIII", 1 if a.tool else 0, 1 if a.tt else 0, x, y, 1 if drawer else 0,
                        1 if a.window else 0, a.stack)
     out = dob
     if drawer:

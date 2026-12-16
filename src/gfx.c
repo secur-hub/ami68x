@@ -54,6 +54,8 @@ void canvas_free(canvas_t *cv)
     free(cv);
 }
 
+static const uint32_t *default_pal(void);
+
 void canvas_resize(canvas_t *cv, int w, int h)
 {
     if (w < 1) w = 1;
@@ -65,7 +67,7 @@ void canvas_resize(canvas_t *cv, int w, int h)
     free(cv->pix);
     cv->pix = n;
     if (cv->rgb) {
-        uint32_t *r = rgb_new(w, h, cv->scr ? cv->scr->pal[0] : 0);
+        uint32_t *r = rgb_new(w, h, (cv->scr ? cv->scr->pal : default_pal())[0]);   /* pen 0, as pix */
         for (int y = 0; y < h && y < cv->h; y++)
             memcpy(r + (size_t)y * w, cv->rgb + (size_t)y * cv->w, (size_t)cw * 4);
         free(cv->rgb);
@@ -2397,7 +2399,10 @@ static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int 
         d->tc = 1;
     }
     if (!s->cv && !s->cbuf && !s->pal && d->pal) s->pal = d->pal;   /* planes hold the screen's pens */
-    if (s->tc || d->tc) {                       /* RTG: copy colours, not pens */
+    /* a palette screen's window that shows true-colour pictures: a minterm
+       other than a copy (a clear, an inversion) works on its pens */
+    int pens = m != 0xC0 && d->cv && d->cv->scr && !d->cv->scr->truecolor;
+    if ((s->tc || d->tc) && !pens) {            /* RTG: copy colours, not pens */
         uint32_t *cb = malloc((size_t)w * h * 4);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) cb[(size_t)y * w + x] = tget_rgb(s, xs + x, ys + y);

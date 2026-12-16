@@ -3096,6 +3096,8 @@ static void cur_dir_name(char *out, size_t max)
     mem_free(g, 512);
 }
 
+void dos_cur_dir_name(char *out, size_t max) { cur_dir_name(out, max); }
+
 static void unquote(char *t)
 {
     size_t l = strlen(t);

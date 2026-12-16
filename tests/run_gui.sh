@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -181,6 +181,28 @@ for e in "icona dati/glow: 40x30" "icona dati/newicon: 40x30" \
          "newicon: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" \
          "icona T:copia_glow: 40x30" "copia: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    colori: $e"; else echo "FAIL  colori: expected \"$e\""; echo "$out"; status=1; fi
+done
+
+# icon sets (-I): a directory and the same set in an LhA archive; of the two
+# icons called prova the one in a directory called dati, as the program's is;
+# the set's def_project and def_drawer for made-up icons, ami68x's own tool
+mkdir -p tema/altro tema/dati tema/sys
+python3 "$OLDPWD/tools/gen_icon.py" tema/altro/prova --newicon
+python3 "$OLDPWD/tools/gen_icon.py" tema/dati/prova --glow
+python3 "$OLDPWD/tools/gen_icon.py" tema/sys/def_project --type project --newicon
+python3 "$OLDPWD/tools/gen_icon.py" tema/sys/def_drawer --type drawer --glow
+python3 "$OLDPWD/tools/gen_lha.py" -C tema tema.lha altro/prova.info dati/prova.info sys/def_project.info sys/def_drawer.info
+python3 "$OLDPWD/tools/gen_icon.py" dati/prova --pos 100,20 --tt TEMA=mio
+echo dati > dati/senza
+for set in tema tema.lha; do
+    rm -f dati/copia.info
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none timeout 30 "$A" -v -I "$set" -A dati="$W/dati" temi 2>&1)
+    for e in "icons: prova: dati/prova.info" "prova: tipo 3, 40x30, posto 116,35, cassetto no" "tooltype TEMA = \"mio\"" \
+             "disegnata: sopra c86432, sotto 32a0c8, angolo aaaaaa" "copia: tipo 3, 32x12, posto 100,20" "copia TEMA = \"mio\"" \
+             "senza icona: tipo 4, 40x30, senza posto" "senza icona: tool types nessuno" \
+             "cassetto predefinito: tipo 2, 40x30, senza posto, cassetto si" "strumento predefinito: tipo 3, 32x12, senza posto" "fine"; do
+        if echo "$out" | grep -qF "$e"; then echo "ok    temi $set: $e"; else echo "FAIL  temi $set: expected \"$e\""; echo "$out"; status=1; fi
+    done
 done
 
 # window backgrounds: a WA_BackFill hook tiling a bitmap as workbench.library
