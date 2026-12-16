@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -181,6 +181,17 @@ for e in "icona dati/glow: 40x30" "icona dati/newicon: 40x30" \
          "newicon: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" \
          "icona T:copia_glow: 40x30" "copia: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    colori: $e"; else echo "FAIL  colori: expected \"$e\""; echo "$out"; status=1; fi
+done
+
+# window backgrounds: a WA_BackFill hook tiling a bitmap as workbench.library
+# does (BltBitMap at screen coordinates), EraseRect through it, the frame left
+# alone; the public screen list; file notification by signal and by message
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none timeout 30 "$A" sfondi 2>/dev/null)
+for e in "schermi pubblici: Workbench trovato" "hook chiamato: si, RastPort senza layer: si" \
+         "sfondo: 2, punto della piastrella: 3" "cornice intatta: si" "dopo RectFill: 1" "dopo EraseRect: 2 (hook chiamato)" \
+         "StartNotify (segnale): si" "segnale senza modifiche: no" "segnale dopo la scrittura: si" "StartNotify (messaggio): si" \
+         "messaggio iniziale: classe 40000000, codice 1234, richiesta giusta" "messaggio dopo DeleteFile: si" "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    sfondi: $e"; else echo "FAIL  sfondi: expected \"$e\""; echo "$out"; status=1; fi
 done
 
 # a CON: console window: formatted output, an edited line, status reports, RAW mode

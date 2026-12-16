@@ -14,6 +14,7 @@
 #include <ucontext.h>
 
 static int show_stats;
+static int iprefs = 1;
 
 __attribute__((noreturn)) void os_exit(int code)
 {
@@ -192,6 +193,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-i")) g_use_jit = 0;
         else if (!strcmp(o, "-w")) wb = 1;
         else if (!strcmp(o, "-n")) automount = 0;
+        else if (!strcmp(o, "-p")) iprefs = 0;
         else if (!strcmp(o, "-b")) { extern int g_menu_bar; g_menu_bar = 1; }
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
@@ -355,6 +357,16 @@ int main(int argc, char **argv)
     c->a[6] = g_execbase;
     c->pc = BADDR(seglist) + 4;
 
+    /* LoadWB from a disk: IPrefs first, as the Startup-Sequence runs it (it
+       stays on as a process of its own and applies the preferences) */
+    if (on_device && iprefs && !strcasecmp(pname, "LoadWB")) {
+        char ip[PATH_MAX];                        /* next to LoadWB: the disk's C: */
+        snprintf(ip, sizeof ip, "%.*sIPrefs", (int)(pname - prog), prog);
+        dos_boot_command(ip);
+        cpu_reset(c);
+        c->a[7] = top - 8; c->d[0] = (uint32_t)strlen(args); c->a[0] = argp; c->a[6] = g_execbase;
+        c->pc = BADDR(seglist) + 4;
+    }
     cpu_run(c);
     os_exit((int)c->d[0]);
 }

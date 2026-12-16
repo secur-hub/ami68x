@@ -162,6 +162,7 @@ typedef struct {
     int fresh;                   /* just opened: its layer is damaged, IDCMP_REFRESHWINDOW is due */
     uint64_t sbm_last;
     int has_zoom, zoom[4];       /* WA_Zoom: the other box the zoom gadget switches to */
+    uint32_t backfill;           /* WA_BackFill: the layer's hook that clears it (the Workbench's pattern) */
 } iwin_t;
 
 #define MAXWIN 32
@@ -566,6 +567,29 @@ NATIVE(i_LockPubScreen)
 }
 
 NATIVE(i_OpenWorkBench) { wb_init(); D(0) = wb.guest; return 0; }
+
+/* LockPubScreenList: a List with the Workbench's PubScreenNode (the one
+   public screen); IPrefs finds the Workbench's screen there */
+NATIVE(i_LockPubScreenList)
+{
+    static uint32_t list, node;
+    wb_init();
+    if (!list) {
+        list = mem_alloc(14, MEMF_PUBLIC | MEMF_CLEAR);
+        node = mem_alloc(30, MEMF_PUBLIC | MEMF_CLEAR);
+        wr32(node + LN_NAME, guest_strdup("Workbench"));
+        wr8(node + LN_TYPE, 0);
+        wr16(node + 18, 0x1);                        /* psn_Flags: PSNF_PRIVATE off; public */
+        wr16(node + 20, 30);                         /* psn_Size */
+        wr32(list, node); wr32(list + 4, 0); wr32(list + 8, node);
+        wr32(node, list + 4); wr32(node + 4, list);  /* the one node, between head and tail */
+    }
+    wr32(node + 14, wb.guest);                       /* psn_Screen */
+    D(0) = list;
+    return 0;
+}
+
+NATIVE(i_UnlockPubScreenList) { return 0; }
 NATIVE(i_GetDefaultPubScreen) { if (A(0)) guest_strncpy(A(0), "Workbench", 10); D(0) = 0; return 0; }
 
 NATIVE(i_GetScreenData)
@@ -903,6 +927,74 @@ static void render_gadgets(iwin_t *iw, uint32_t g, int count)
 /* ------------------------------------------------------------------ */
 /* Windows                                                             */
 
+static void bind_rps(iwin_t *iw);
+
+/* clear part of a window (its own coordinates, borders included) through
+   its layer's backfill hook, as layers.library does: the hook gets a
+   RastPort without a layer, on which the screen's coordinates draw into the
+   window, and a message with the layer, the rectangle on the screen and its
+   offset in the layer. 0: the window has no hook. */
+static int win_backfill(iwin_t *iw, int x0, int y0, int x1, int y1)
+{
+    static uint32_t rp, msg, bm;
+    static int depth;
+    uint32_t hook = iw->backfill, entry = hook ? rd32(hook + 8) : 0;
+    if (!hook || !mem_valid(hook, 20) || !entry || depth > 2) return 0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > iw->w - 1) x1 = iw->w - 1;
+    if (y1 > iw->h - 1) y1 = iw->h - 1;
+    if (x1 < x0 || y1 < y0) return 1;
+    if (!rp) {
+        rp = mem_alloc(RP_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+        msg = mem_alloc(20, MEMF_PUBLIC | MEMF_CLEAR);
+        bm = mem_alloc(40, MEMF_PUBLIC | MEMF_CLEAR);
+    }
+    if (!rp || !msg || !bm) return 0;
+    for (uint32_t i = 0; i < RP_SIZE; i += 4) wr32(rp + i, rd32(iw->rp + i));
+    wr32(rp + RP_LAYER, 0);
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    gfx_bind(rp, iw->cv, ox - iw->x, oy - iw->y, ox + x0, oy + y0, ox + x1, oy + y1);
+    /* its BitMap: the screen's, as far as the hook can tell, but blits to it land in the window */
+    uint32_t sbm = rd32(iw->rp + RP_BITMAP);
+    for (uint32_t i = 0; i < 40; i += 4) wr32(bm + i, sbm && mem_valid(sbm, 40) ? rd32(sbm + i) : 0);
+    wr32(rp + RP_BITMAP, bm);
+    gfx_proxy_bitmap(bm, iw->cv, ox - iw->x, oy - iw->y, ox + x0, oy + y0, ox + x1, oy + y1);
+    wr32(msg, iw->layer);
+    wr16(msg + 4, (uint32_t)(iw->x + x0)); wr16(msg + 6, (uint32_t)(iw->y + y0));
+    wr16(msg + 8, (uint32_t)(iw->x + x1)); wr16(msg + 10, (uint32_t)(iw->y + y1));
+    wr32(msg + 12, (uint32_t)x0); wr32(msg + 16, (uint32_t)y0);
+    cpu_t *c = &g_cpu;
+    uint32_t sd[8], sa[8];
+    memcpy(sd, c->d, sizeof sd);
+    memcpy(sa, c->a, sizeof sa);
+    c->a[0] = hook; c->a[1] = msg; c->a[2] = rp;
+    depth++;
+    cpu_call(c, entry);
+    depth--;
+    memcpy(c->d, sd, sizeof sd);
+    memcpy(c->a, sa, sizeof sa);
+    gfx_unbind(rp);
+    gfx_proxy_end(bm);
+    iw->cv->dirty = 1;
+    return 1;
+}
+
+/* EraseRect on a window's RastPort (canvas coordinates): its backfill hook */
+static int rp_backfill(uint32_t rp, int cx0, int cy0, int cx1, int cy1)
+{
+    uint32_t lay = mem_valid(rp, RP_SIZE) ? rd32(rp + RP_LAYER) : 0;
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *iw = wins[i];
+        if (!iw || !iw->backfill || iw->superbm || (iw->rp != rp && iw->brp != rp && (!lay || lay != iw->layer))) continue;
+        int ox, oy;
+        win_origin(iw, &ox, &oy);
+        return win_backfill(iw, cx0 - ox, cy0 - oy, cx1 - ox, cy1 - oy);
+    }
+    return 0;
+}
+
 static void bind_rps(iwin_t *iw)
 {
     int ox, oy;
@@ -992,7 +1084,7 @@ NATIVE(i_OpenWindowTagList)
 {
     uint32_t nw = A(0), tags = A(1);
     int x = 0, y = 0, w = 0, h = 0, innerw = 0, innerh = 0;
-    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0, superbm = 0, zoom = 0;
+    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0, superbm = 0, zoom = 0, backfill = 0;
     int detail = 0, block = 1, minw = 0, minh = 0, maxw = 0, maxh = 0, custom = 0;
     if (nw) {
         x = (int16_t)rd16(nw); y = (int16_t)rd16(nw + 2);
@@ -1048,6 +1140,7 @@ NATIVE(i_OpenWindowTagList)
         case 0x80000091: bit = WFLG_GIMMEZEROZERO; break;
         case 0x80000093: bit = WFLG_NEWLOOKMENUS; break;     /* WA_NewLookMenus */
         case 0x8000007D: zoom = v; break;                    /* WA_Zoom: 4 WORDs */
+        case 0x8000007F: backfill = v; break;                /* WA_BackFill: a hook */
         }
         if (bit) flags = v ? flags | bit : flags & ~bit;
     }
@@ -1170,6 +1263,11 @@ NATIVE(i_OpenWindowTagList)
     win_origin(iw, &ox, &oy);
     cv_fill(iw->cv, ox, oy, ox + w - 1, oy + h - 1, pen(s, P_BACKGROUND));
     bind_rps(iw);
+    if (backfill > 1 && mem_valid(backfill, 20)) {
+        iw->backfill = backfill;
+        wr32(iw->layer + 118, backfill);                 /* Layer.BackFill */
+        win_backfill(iw, iw->bl, iw->bt, w - iw->br - 1, h - iw->bb - 1);   /* the frame is drawn over the rest */
+    }
     if (superbm && mem_valid(superbm, 40)) {             /* drawing goes to the BitMap, which the window shows */
         iw->superbm = superbm;
         gfx_unbind(iw->rp);
@@ -1377,6 +1475,12 @@ static void resize_window(iwin_t *iw, int w, int h, int from_host)
     }
     set_geometry(iw);
     bind_rps(iw);
+    if (iw->backfill && (iw->own || iw->layered)) {     /* the new areas, through the layer's hook */
+        if (w > oldw) win_backfill(iw, oldw - iw->br, 0, w - 1, h - 1);
+        if (h > oldh) win_backfill(iw, 0, oldh - iw->bb, w - 1, h - 1);
+        for (int i = 0; i < nold; i++)
+            if (old[i][2] > 0 && old[i][3] > 0) win_backfill(iw, old[i][0], old[i][1], old[i][0] + old[i][2] - 1, old[i][1] + old[i][3] - 1);
+    }
     draw_frame(iw);
     if (con_of(iw)) con_resized(con_of(iw));
     post(iw, IDCMP_NEWSIZE, 0, 0, 0);
@@ -3045,6 +3149,7 @@ static const native_def_t intuition_natives[] = {
     { "ModifyIDCMP", i_ModifyIDCMP }, { "SetWindowTitles", i_SetWindowTitles }, { "RefreshWindowFrame", i_RefreshWindowFrame },
     { "ActivateWindow", i_ActivateWindow }, { "WindowToFront", i_WindowToFront }, { "WindowToBack", i_WindowToBack },
     { "MoveWindowInFrontOf", i_MoveWindowInFrontOf },
+    { "LockPubScreenList", i_LockPubScreenList }, { "UnlockPubScreenList", i_UnlockPubScreenList },
     { "MoveWindow", i_MoveWindow }, { "SizeWindow", i_SizeWindow }, { "ChangeWindowBox", i_ChangeWindowBox }, { "ZipWindow", i_ZipWindow },
     { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_BeginRefresh }, { "EndRefresh", i_EndRefresh },
     { "SetPointer", i_Nop }, { "ClearPointer", i_Nop }, { "SetWindowPointerA", i_Nop },
@@ -3064,6 +3169,8 @@ static const native_def_t intuition_natives[] = {
 
 void intui_init(void)
 {
+    extern int (*g_backfill_fn)(uint32_t, int, int, int, int);
+    g_backfill_fn = rp_backfill;
     hle_register("intuition.library", intuition_natives);
     hle_register("gadtools.library", gadtools_natives);
     hle_register("gadtools.library", gadtools_gadget_natives);

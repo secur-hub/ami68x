@@ -281,6 +281,7 @@ typedef struct {
     uint32_t gbuf;             /* guest buffer for its packets */
     char *aname;               /* the name it was opened with */
     uint32_t opener;           /* the task that opened a console */
+    int wrote;                 /* written to (or made new): notifications at Close */
 } hfile_t;
 
 static hfile_t *files[MAXF];
@@ -341,6 +342,7 @@ static void host_write(hfile_t *h, const uint8_t *p, size_t n)
     if (h->con) { con_write(h->con, p, n); return; }
     if (h->port) { hd_write_host(h, p, n); return; }
     if (h->wfd < 0) return;
+    h->wrote = 1;
     if (!h->tty_out) {
         while (n) {
             ssize_t w = write(h->wfd, p, n);
@@ -462,9 +464,12 @@ static int hf_getc(hfile_t *h)
     return h->last_ch = h->rbuf[h->rpos++];
 }
 
+static void notify_changed(const char *hostpath);
+
 static void hf_close(hfile_t *h)
 {
     hf_flush(h);
+    if (h->wrote && h->path && !h->port) notify_changed(h->path);
     if (h->con) { con_close(h->con); h->con = NULL; }
     if (h->own) {
         if (h->rfd >= 0) close(h->rfd);
@@ -713,6 +718,7 @@ static uint32_t open_amiga(const char *aname, int mode)
     if (fd < 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); return 0; }
     uint32_t fh = hf_new(fd, fd, 1, path);
     free(path);
+    if (fh && mode == MODE_NEWFILE) { hfile_t *h = hf_get(fh); if (h) h->wrote = 1; }
     return fh;
 }
 
@@ -1328,6 +1334,7 @@ NATIVE(dos_DeleteFile)
     struct stat st;
     int r = lstat(path, &st) == 0 && S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
     if (r != 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
+    notify_changed(path);
     free(path);
     D(0) = DOSTRUE;
     return 0;
@@ -1339,6 +1346,7 @@ NATIVE(dos_Rename)
     char *from = resolve(D(1)), *to = resolve(D(2));
     int ok = from && to && rename(from, to) == 0;
     if (!ok && from && to) dos_ioerr_set(errno_to_dos(errno));
+    if (ok) { notify_changed(from); notify_changed(to); }
     free(from); free(to);
     D(0) = ok ? DOSTRUE : 0;
     return 0;
@@ -1615,6 +1623,7 @@ static void env_file_write(const char *dirname, const char *name, const char *va
     if (!f) return;
     fwrite(val, 1, len, f);
     fclose(f);
+    notify_changed(p);
 }
 
 NATIVE(dos_GetVar)
@@ -3251,6 +3260,134 @@ static int32_t shell_script(cpu_t *c, const char *text, uint32_t in, uint32_t ou
     return rc;
 }
 
+/* ------------------------------------------------------------------ */
+/* File notification: StartNotify/EndNotify. A file closed after writing,
+ * deleted or renamed through dos.library (or SetVar) notifies the requests
+ * on it, or on the directory holding it, with a NotifyMessage or a signal.
+ * IPrefs learns this way that a preferences editor saved. */
+
+#define NRF_SEND_MESSAGE   1u
+#define NRF_SEND_SIGNAL    2u
+#define NRF_WAIT_REPLY     8u
+#define NRF_NOTIFY_INITIAL 16u
+#define NR_FLAGS 12
+#define NR_PORT 16
+#define NR_SIGNUM 20
+#define NR_MSGCOUNT 40
+#define MAXNOTIFY 128
+
+typedef struct { uint32_t nr; char *path; uint32_t msg; int pending; } notify_t;
+static notify_t notes[MAXNOTIFY];
+
+/* a host path in one spelling: its directory made real, the name kept */
+static char *canon_path(const char *p)
+{
+    char r[PATH_MAX];
+    if (realpath(p, r)) return strdup(r);
+    char d[PATH_MAX];
+    snprintf(d, sizeof d, "%s", p);
+    char *sl = strrchr(d, '/');
+    if (!sl) return strdup(p);
+    *sl = 0;
+    if (!realpath(*d ? d : "/", r)) return strdup(p);
+    size_t n = strlen(r);
+    snprintf(r + n, sizeof r - n, "/%s", sl + 1);
+    return strdup(r);
+}
+
+/* a message the owner replied (ReplyMsg with no reply port leaves NT_FREEMSG) */
+static void notify_reap(notify_t *n)
+{
+    if (n->msg && rd8(n->msg + LN_TYPE) == NT_FREEMSG) {
+        mem_free(n->msg, 38);
+        n->msg = 0;
+        if (rd32(n->nr + NR_MSGCOUNT)) wr32(n->nr + NR_MSGCOUNT, rd32(n->nr + NR_MSGCOUNT) - 1);
+    }
+}
+
+static void notify_send(notify_t *n)
+{
+    uint32_t nr = n->nr, fl = rd32(nr + NR_FLAGS);
+    if (fl & NRF_SEND_SIGNAL) { exec_signal(rd32(nr + NR_PORT), 1u << (rd8(nr + NR_SIGNUM) & 31)); return; }
+    if (!(fl & NRF_SEND_MESSAGE) || !rd32(nr + NR_PORT)) return;
+    notify_reap(n);
+    if (n->msg) {                       /* the last one is not back yet */
+        if (fl & NRF_WAIT_REPLY) { n->pending = 1; return; }
+        n->msg = 0;                     /* left to its owner: freed by nobody */
+    }
+    uint32_t m = mem_alloc(38, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!m) return;
+    wr16(m + 18, 38);                   /* mn_Length; mn_ReplyPort 0 */
+    wr32(m + 20, 0x40000000);           /* nm_Class: NOTIFY_CLASS */
+    wr16(m + 24, 0x1234);               /* nm_Code: NOTIFY_CODE */
+    wr32(m + 26, nr);                   /* nm_NReq */
+    wr32(nr + NR_MSGCOUNT, rd32(nr + NR_MSGCOUNT) + 1);
+    n->msg = m;
+    n->pending = 0;
+    exec_put_msg(rd32(nr + NR_PORT), m);
+}
+
+static void notify_changed(const char *hostpath)
+{
+    static int any;
+    if (!any) { for (int i = 0; i < MAXNOTIFY; i++) if (notes[i].nr) any = 1; if (!any) return; }
+    char *c = canon_path(hostpath), *dir = strdup(c), *sl = strrchr(dir, '/');
+    if (sl) *sl = 0;
+    for (int i = 0; i < MAXNOTIFY; i++)
+        if (notes[i].nr && notes[i].path && (!strcmp(notes[i].path, c) || !strcmp(notes[i].path, dir)))
+            notify_send(&notes[i]);
+    free(c);
+    free(dir);
+}
+
+/* replies came back: what waited for them goes now */
+static void notify_poll(void)
+{
+    for (int i = 0; i < MAXNOTIFY; i++)
+        if (notes[i].nr && notes[i].pending) {
+            notify_reap(&notes[i]);
+            if (!notes[i].msg) notify_send(&notes[i]);
+        }
+}
+
+NATIVE(dos_StartNotify)
+{
+    uint32_t nr = D(1);
+    notify_t *n = NULL;
+    for (int i = 0; i < MAXNOTIFY && !n; i++) if (!notes[i].nr) n = &notes[i];
+    if (!n || !mem_valid(nr, 48) || !rd32(nr)) { dos_ioerr_set(ERROR_NO_FREE_STORE); D(0) = 0; return 0; }
+    char *host = resolve(rd32(nr));
+    n->nr = nr; n->msg = 0; n->pending = 0;
+    n->path = host ? canon_path(host) : NULL;
+    wr32(nr + NR_MSGCOUNT, 0);
+    uint32_t fn = rd32(nr + 4);         /* nr_FullName: the name as given */
+    if (!fn) wr32(nr + 4, guest_strdup((const char *)H(rd32(nr))));
+    struct stat st;
+    if ((rd32(nr + NR_FLAGS) & NRF_NOTIFY_INITIAL) && host && stat(host, &st) == 0) notify_send(n);
+    free(host);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(dos_EndNotify)
+{
+    for (int i = 0; i < MAXNOTIFY; i++)
+        if (notes[i].nr == D(1)) {
+            free(notes[i].path);
+            notes[i] = (notify_t){ 0 };
+        }
+    return 0;
+}
+
+/* a command run before the program, as the Startup-Sequence runs IPrefs before LoadWB */
+int dos_boot_command(const char *line)
+{
+    char *h = find_command(line);
+    if (!h) return -1;
+    free(h);
+    return shell_line(&g_cpu, line, 0, rd32(cur_proc() + PR_COS));
+}
+
 /* SystemTagList(command, tags) */
 NATIVE(dos_SystemTagList)
 {
@@ -3813,6 +3950,7 @@ static const native_def_t dos_natives[] = {
     { "GetCurrentDirName", dos_GetCurrentDirName }, { "SetProgramName", dos_SetProgramName },
     { "GetProgramName", dos_GetProgramName }, { "SetPrompt", dos_True }, { "GetPrompt", dos_GetPrompt },
     { "SetProgramDir", dos_Zero }, { "GetProgramDir", dos_GetProgramDir },
+    { "StartNotify", dos_StartNotify }, { "EndNotify", dos_EndNotify },
     { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath },
     { "ErrorReport", dos_ErrorReport }, { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_UnLockDosList }, { "AttemptLockDosList", dos_LockDosList },
     { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_FindDosEntry },
@@ -4114,6 +4252,7 @@ static int packet_waits(uint32_t dp)
 
 void dos_pending_poll(void)
 {
+    notify_poll();
     for (int i = 0; i < MAXPEND; i++) {
         if (!pend[i].dp) continue;
         uint32_t dp = pend[i].dp, a1 = rd32(dp + 20);

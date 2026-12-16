@@ -384,8 +384,12 @@ uint32_t make_library(const char *name, uint32_t possize, int version, int revis
         } else {
             fname = t->fns[i - nstd].name;
             args = t->fns[i - nstd].args;
-            if (!*fname) fname = "(private)";
-            fn = find_impl(name, fname);
+            if (!*fname) {                     /* named by its offset: "(private -0x1F8)" */
+                char pn[32];
+                snprintf(pn, sizeof pn, "(private -0x%X)", 6 * (i + 1));
+                fn = find_impl(name, pn);
+                fname = strdup(pn);
+            } else fn = find_impl(name, fname);
         }
         uint32_t id = new_hle(name, fname, args, fn);
         wr16_raw(slot, 0x4EF9);                /* JMP abs.l */

@@ -1321,9 +1321,39 @@ NATIVE(g_RectFill)
     return 0;
 }
 
+/* set by intuition: clear a part of a canvas (its coordinates) through the
+   backfill hook of the window whose RastPort this is; 0 if it has none */
+int (*g_backfill_fn)(uint32_t rp, int cx0, int cy0, int cx1, int cy1);
+
+/* EraseRect: the layer's backfill (the Workbench's pattern), else pen 0;
+   only what the RastPort's clipping lets through */
 NATIVE(g_EraseRect)
 {
-    gfx_rp_fill(A(1), (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), 0, JAM2);
+    uint32_t rp = A(1);
+    tgt_t t;
+    if (g_backfill_fn && tgt_get(rp, &t) && t.cv) {
+        int x0 = (int16_t)D(0) + t.ox, y0 = (int16_t)D(1) + t.oy, x1 = (int16_t)D(2) + t.ox, y1 = (int16_t)D(3) + t.oy;
+        if (x0 < t.x0) x0 = t.x0;
+        if (y0 < t.y0) y0 = t.y0;
+        if (x1 > t.x1) x1 = t.x1;
+        if (y1 > t.y1) y1 = t.y1;
+        int done = -1;
+        if (x1 < x0 || y1 < y0 || t.nclip < 0) done = 1;
+        else if (!t.nclip) done = g_backfill_fn(rp, x0, y0, x1, y1);
+        else {
+            int (*cl)[4] = malloc(sizeof *cl * (size_t)t.nclip), n = t.nclip;   /* the hook may draw: copy */
+            memcpy(cl, t.clip, sizeof *cl * (size_t)n);
+            for (int k = 0; k < n && done != 0; k++) {
+                int a0 = cl[k][0] > x0 ? cl[k][0] : x0, b0 = cl[k][1] > y0 ? cl[k][1] : y0;
+                int a1 = cl[k][2] < x1 ? cl[k][2] : x1, b1 = cl[k][3] < y1 ? cl[k][3] : y1;
+                if (a1 >= a0 && b1 >= b0) done = g_backfill_fn(rp, a0, b0, a1, b1);
+            }
+            free(cl);
+            if (done < 0) done = 1;                     /* nothing of it visible */
+        }
+        if (done) { gfx_after_draw(); return 0; }
+    }
+    gfx_rp_fill(rp, (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), 0, JAM2);
     gfx_after_draw();
     return 0;
 }
@@ -1965,6 +1995,7 @@ NATIVE(g_FreeBitMap)
         return 0;
     }
     uint32_t sz = rd16(bm) * rd16(bm + 2);
+    if (rd32(bm + 8) && rd32(bm + 8) != 0xFFFFFFFFu) gfx_color_image_forget(rd32(bm + 8), rd32(bm + 8) + 1);
     for (uint32_t i = 0; i < rd8(bm + 5); i++) {
         uint32_t p = rd32(bm + 8 + 4 * i);
         if (p && p != 0xFFFFFFFFu) mem_free(p, sz ? sz : 2);
@@ -2055,9 +2086,41 @@ NATIVE(g_BltClear)
 }
 
 /* a planar BitMap as a read source */
+/* a BitMap that stands for part of a canvas: what a backfill hook blits to
+   its RastPort's BitMap (the screen's, on the Amiga) lands in the window */
+typedef struct { uint32_t bm; canvas_t *cv; int ox, oy, x0, y0, x1, y1; } proxy_t;
+static proxy_t proxies[4];
+
+void gfx_proxy_bitmap(uint32_t bm, canvas_t *cv, int ox, int oy, int cx0, int cy0, int cx1, int cy1)
+{
+    proxy_t *p = NULL;
+    for (int i = 0; i < 4 && !p; i++) if (proxies[i].bm == bm || !proxies[i].bm) p = &proxies[i];
+    if (p) *p = (proxy_t){ bm, cv, ox, oy, cx0, cy0, cx1, cy1 };
+}
+
+void gfx_proxy_end(uint32_t bm)
+{
+    for (int i = 0; i < 4; i++) if (proxies[i].bm == bm) proxies[i].bm = 0;
+}
+
 static void bm_tgt(uint32_t bm, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
+    for (int i = 0; i < 4; i++)
+        if (proxies[i].bm && proxies[i].bm == bm) {
+            proxy_t *p = &proxies[i];
+            t->cv = p->cv;
+            t->ox = p->ox; t->oy = p->oy;
+            t->x0 = p->x0 < 0 ? 0 : p->x0;
+            t->y0 = p->y0 < 0 ? 0 : p->y0;
+            t->x1 = p->x1 >= p->cv->w ? p->cv->w - 1 : p->x1;
+            t->y1 = p->y1 >= p->cv->h ? p->cv->h - 1 : p->y1;
+            t->mask = 0xFF;
+            t->depth = p->cv->scr ? p->cv->scr->depth : 8;
+            t->tc = p->cv->rgb != NULL;
+            t->pal = p->cv->scr ? p->cv->scr->pal : default_pal();
+            return;
+        }
     rtgbm_t *rb = rtg_bm(bm);
     if (rb) {
         t->tc = 1;
@@ -2104,8 +2167,17 @@ static uint32_t minterm_op(uint32_t m, uint32_t sv, uint32_t dv)
  * transparency. The planes are checked (a hash) before each use, so memory
  * used again for something else is never mistaken for the icon. */
 
-typedef struct { uint32_t plane0; int w, h, depth; uint32_t hash; uint32_t *argb; int composite; } cimg_t;
-/* composite: planes a picture was copied into; elsewhere they show their pens */
+/* composite: a BitMap a picture was copied into. It is not checked as a
+   whole: each pixel keeps its colour while it still holds the pen it had
+   when the colour came (what is drawn over it later shows its pen). */
+typedef struct {
+    uint32_t plane0, planes[8], bpr;
+    int w, h, depth;
+    uint32_t hash;
+    uint32_t *argb;
+    uint8_t *pens;              /* composite: the pen of each pixel then */
+    int composite;
+} cimg_t;
 #define MAXCIMG 2048
 static cimg_t cimgs[MAXCIMG];
 static int ncimg;
@@ -2118,46 +2190,124 @@ static uint32_t planes_hash(uint32_t plane0, int w, int h, int depth)
     return x | 1;
 }
 
+static void cimg_drop(cimg_t *c)
+{
+    free(c->argb); free(c->pens);
+    memset(c, 0, sizeof *c);
+}
+
+static cimg_t *cimg_slot(uint32_t plane0)
+{
+    cimg_t *c = NULL;
+    for (int i = 0; i < ncimg && !c; i++) if (cimgs[i].plane0 == plane0) c = &cimgs[i];
+    for (int i = 0; i < ncimg && !c; i++) if (!cimgs[i].plane0) c = &cimgs[i];
+    if (!c && ncimg < MAXCIMG) c = &cimgs[ncimg++];
+    return c;
+}
+
 void gfx_color_image_add(uint32_t plane0, int w, int h, int depth, const uint32_t *argb)
 {
     if (!plane0 || w <= 0 || h <= 0) return;
-    cimg_t *c = NULL;
-    for (int i = 0; i < ncimg && !c; i++) if (!cimgs[i].plane0 || cimgs[i].plane0 == plane0) c = &cimgs[i];
-    if (!c && ncimg < MAXCIMG) c = &cimgs[ncimg++];
+    cimg_t *c = cimg_slot(plane0);
     if (!c) return;
-    free(c->argb);
+    cimg_drop(c);
     c->plane0 = plane0; c->w = w; c->h = h; c->depth = depth;
+    c->bpr = (uint32_t)((w + 15) / 16 * 2);
+    for (int i = 0; i < depth && i < 8; i++) c->planes[i] = plane0 + (uint32_t)i * c->bpr * (uint32_t)h;
     c->hash = planes_hash(plane0, w, h, depth);
     c->argb = malloc((size_t)w * h * 4);
     memcpy(c->argb, argb, (size_t)w * h * 4);
-    c->composite = 0;
 }
 
 void gfx_color_image_forget(uint32_t lo, uint32_t hi)
 {
     for (int i = 0; i < ncimg; i++)
-        if (cimgs[i].plane0 && cimgs[i].plane0 >= lo && cimgs[i].plane0 < hi) { free(cimgs[i].argb); cimgs[i].argb = NULL; cimgs[i].plane0 = 0; }
+        if (cimgs[i].plane0 && cimgs[i].plane0 >= lo && cimgs[i].plane0 < hi) cimg_drop(&cimgs[i]);
 }
 
 static cimg_t *cimg_find(uint32_t plane0, int depth)
 {
     if (!plane0 || !ncimg) return NULL;
     for (int i = 0; i < ncimg; i++)
-        if (cimgs[i].plane0 == plane0 && cimgs[i].depth <= depth) {
-            if (planes_hash(plane0, cimgs[i].w, cimgs[i].h, cimgs[i].depth) == cimgs[i].hash) return &cimgs[i];
-            free(cimgs[i].argb); cimgs[i].argb = NULL; cimgs[i].plane0 = 0;   /* the memory holds something else now */
+        if (cimgs[i].plane0 == plane0) {
+            cimg_t *c = &cimgs[i];
+            if (c->composite) return c->depth <= depth ? c : NULL;
+            if (c->depth > depth) return NULL;
+            if (planes_hash(plane0, c->w, c->h, c->depth) == c->hash) return c;
+            cimg_drop(c);                       /* the memory holds something else now */
             return NULL;
         }
     return NULL;
 }
 
-/* the picture behind planes, for a Bob: its size and ARGB pixels */
-const uint32_t *gfx_color_image(uint32_t plane0, int depth, int *w, int *h)
+/* the pen at x, y of an entry's planes */
+static int cimg_pen(const cimg_t *c, int x, int y)
 {
-    cimg_t *c = cimg_find(plane0, depth);
-    if (!c) return NULL;
-    *w = c->w; *h = c->h;
-    return c->argb;
+    int pen = 0;
+    for (int p = 0; p < c->depth; p++) {
+        uint32_t a = c->planes[p] + (uint32_t)y * c->bpr + (uint32_t)(x >> 3);
+        if (mem_valid(a, 1) && (rd8(a) & (0x80 >> (x & 7)))) pen |= 1 << p;
+    }
+    return pen;
+}
+
+/* the colour of pixel x, y that holds pen: 0 when it shows its pen (or, in
+   an icon's picture, is transparent: alpha 0) */
+static uint32_t cimg_at(const cimg_t *c, int x, int y, int pen)
+{
+    if (x < 0 || y < 0 || x >= c->w || y >= c->h) return 0;
+    size_t o = (size_t)y * c->w + x;
+    if (c->composite && c->pens[o] != (uint8_t)pen) return 0;
+    return c->argb[o];
+}
+
+/* the composite entry of a planar target, made when first needed */
+static cimg_t *cimg_composite(const tgt_t *d)
+{
+    if (!d->planes[0] || d->bpr == 0 || d->bpr > 512 || d->y1 < 0 || d->y1 >= 2048 || d->depth < 1) return NULL;
+    int w = (int)d->bpr * 8, h = d->y1 + 1;
+    cimg_t *c = NULL;
+    for (int i = 0; i < ncimg && !c; i++) if (cimgs[i].plane0 == d->planes[0]) c = &cimgs[i];
+    if (c && (!c->composite || c->w != w || c->h != h || c->depth != d->depth)) { cimg_drop(c); c = NULL; }
+    if (!c) {
+        c = cimg_slot(d->planes[0]);
+        if (!c) return NULL;
+        cimg_drop(c);
+        c->plane0 = d->planes[0]; c->bpr = d->bpr; c->w = w; c->h = h; c->depth = d->depth;
+        for (int i = 0; i < d->depth && i < 8; i++) c->planes[i] = d->planes[i];
+        c->argb = calloc((size_t)w * h, 4);
+        c->pens = calloc((size_t)w * h, 1);
+        c->composite = 1;
+    }
+    return c;
+}
+
+/* a planar BitMap made from a true-colour picture (datatypes remapped it to
+   the screen's pens): copies of it to a window show the picture's colours */
+void gfx_color_bitmap(uint32_t bm, const uint32_t *rgb, int w, int h)
+{
+    if (!bm || !mem_valid(bm, 40) || rtg_bm(bm)) return;
+    tgt_t t;
+    bm_tgt(bm, &t);
+    cimg_t *c = cimg_composite(&t);
+    if (!c) return;
+    for (int y = 0; y < h && y < c->h; y++)
+        for (int x = 0; x < w && x < c->w; x++) {
+            size_t o = (size_t)y * c->w + x;
+            c->argb[o] = 0xFF000000u | (rgb[(size_t)y * w + x] & 0xFFFFFF);
+            c->pens[o] = (uint8_t)cimg_pen(c, x, y);
+        }
+}
+
+/* the picture behind planes, for a Bob: a handle for gfx_color_at */
+const void *gfx_color_image(uint32_t plane0, int depth)
+{
+    return cimg_find(plane0, depth);
+}
+
+uint32_t gfx_color_at(const void *h, int x, int y, int pen)
+{
+    return h ? cimg_at((const cimg_t *)h, x, y, pen) : 0;
 }
 
 /* a palette canvas that is to show true colour gets its colour layer */
@@ -2174,42 +2324,38 @@ static int blit_color(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w,
 {
     if (s->cv || s->cbuf || d->cbuf || m != 0xC0) return 0;
     cimg_t *c = cimg_find(s->planes[0], s->depth);
-    if (!c || (int)s->bpr != (c->w + 15) / 16 * 2) return 0;
+    if (!c || s->bpr != c->bpr) return 0;
     if (!d->cv) {
-        /* into planes (a Bob's, say): the planes are copied as ever, and the
-           picture goes along with them, where a copy of it would show */
-        if (!d->planes[0] || d->bpr == 0 || d->bpr > 512 || d->y1 < 0 || d->y1 >= 2048) return 0;
-        int dw = (int)d->bpr * 8, dh = d->y1 + 1;
-        uint32_t *argb = NULL;
-        cimg_t *o = cimg_find(d->planes[0], d->depth);
-        if (o && o->w == dw && o->h == dh) { argb = o->argb; o->argb = NULL; }
-        if (!argb) argb = calloc((size_t)dw * dh, 4);
+        /* into planes (a Bob's, a picture's tile): the planes are copied as
+           ever, and the colours go along with them */
+        cimg_t *o = cimg_composite(d);
+        if (!o) return 0;
         int x0 = d->x0 > xd ? d->x0 : xd, y0 = d->y0 > yd ? d->y0 : yd;
         int x1 = d->x1 < xd + w - 1 ? d->x1 : xd + w - 1, y1 = d->y1 < yd + h - 1 ? d->y1 : yd + h - 1;
         tgt_t dd = *d;
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) {
-                int sx = xs + x - xd, sy = ys + y - yd;
-                tput(&dd, x, y, tread(s, sx, sy), 0);
-                if (x < dw && sx >= 0 && sy >= 0 && sx < c->w && sy < c->h) argb[(size_t)y * dw + x] = c->argb[(size_t)sy * c->w + sx];
+                int sx = xs + x - xd, sy = ys + y - yd, pen = tread(s, sx, sy);
+                tput(&dd, x, y, pen, 0);
+                if (x < o->w && y < o->h) {
+                    size_t k = (size_t)y * o->w + x;
+                    o->argb[k] = cimg_at(c, sx, sy, pen);
+                    o->pens[k] = (uint8_t)tread(&dd, x, y);
+                }
             }
-        gfx_color_image_add(d->planes[0], dw, dh, d->depth, argb);
-        free(argb);
-        if ((o = cimg_find(d->planes[0], d->depth))) o->composite = 1;
         return 1;
     }
     canvas_want_rgb(d->cv);
     d->tc = 1;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            int sx = xs + x, sy = ys + y;
-            if (sx < 0 || sy < 0 || sx >= c->w || sy >= c->h) continue;
-            uint32_t a = c->argb[(size_t)sy * c->w + sx], al = a >> 24;
-            if (al == 0) {                                                  /* transparent: what is there stays */
-                if (c->composite) tput(d, xd + x, yd + y, tread(s, sx, sy), 0);
-                continue;
+            int sx = xs + x, sy = ys + y, pen = tread(s, sx, sy);
+            uint32_t a = cimg_at(c, sx, sy, pen), al = a >> 24;
+            if (al == 0) {
+                if (c->composite || sx >= c->w || sy >= c->h) tput(d, xd + x, yd + y, pen, 0);   /* its pen shows */
+                continue;                                                   /* transparent: what is there stays */
             }
-            tput(d, xd + x, yd + y, tread(s, sx, sy), 0);                  /* the pens below, for programs */
+            tput(d, xd + x, yd + y, pen, 0);                               /* the pens below, for programs */
             uint32_t r = a & 0xFFFFFF;
             if (al < 255) {
                 uint32_t b = tget_rgb(d, xd + x, yd + y), o = 0;
@@ -2227,6 +2373,11 @@ static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int 
     if (w <= 0 || h <= 0) return;
     uint8_t m = (uint8_t)minterm;
     if (blit_color(s, xs, ys, d, xd, yd, w, h, m)) return;
+    if (s->cbuf && d->cv && !d->tc && m == 0xC0) {  /* a true-colour picture into a window: it keeps its colours */
+        canvas_want_rgb(d->cv);
+        d->tc = 1;
+    }
+    if (!s->cv && !s->cbuf && !s->pal && d->pal) s->pal = d->pal;   /* planes hold the screen's pens */
     if (s->tc || d->tc) {                       /* RTG: copy colours, not pens */
         uint32_t *cb = malloc((size_t)w * h * 4);
         for (int y = 0; y < h; y++)

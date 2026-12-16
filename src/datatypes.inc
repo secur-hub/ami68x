@@ -280,7 +280,14 @@ static uint32_t pic_srcbm(dto_t *d)
     d->remap = 0;
     uint32_t rp = bm_rastport(d->srcbm);
     if (p->rgb) gfx_rp_pixels(rp, 0, 0, p->w, p->h, p->rgb, NULL, NULL, p->w, 0, 0, p->w - 1, p->h - 1);
-    else gfx_rp_pixels(rp, 0, 0, p->w, p->h, NULL, p->pens, NULL, p->w, 0, 0, p->w - 1, p->h - 1);
+    else {
+        gfx_rp_pixels(rp, 0, 0, p->w, p->h, NULL, p->pens, NULL, p->w, 0, 0, p->w - 1, p->h - 1);
+        /* its own pens, which a screen's palette does not have: the colours go with them */
+        uint32_t *rgb = malloc((size_t)p->w * p->h * 4);
+        for (size_t i = 0; i < (size_t)p->w * p->h; i++) rgb[i] = p->pal[p->pens[i]];
+        gfx_color_bitmap(d->srcbm, rgb, p->w, p->h);
+        free(rgb);
+    }
     d->remap = save;
     return d->srcbm;
 }
@@ -292,6 +299,7 @@ static void pic_layout(dto_t *d, uint32_t scr)
     if (scr) d->screen = scr;
     d->laid_out = 1;
     if (!p->w) return;
+    if (!d->screen) { wb_init(); d->screen = wb.guest; }   /* no screen given: the Workbench's */
     gscreen_t *s = d->screen ? find_screen(d->screen) : NULL;
     if (!s) return;
     if (d->destbm) { gfx_free_bitmap(d->destbm); d->destbm = 0; }
@@ -299,6 +307,15 @@ static void pic_layout(dto_t *d, uint32_t scr)
     int depth = s->truecolor ? s->truecolor : d->remap ? s->depth : (p->depth > 8 ? 8 : p->depth);
     d->destbm = gfx_alloc_bitmap((uint32_t)p->w, (uint32_t)p->h, (uint32_t)depth, 1, s->truecolor ? sbm : 0);
     if (d->destbm) pic_draw(d, bm_rastport(d->destbm), s, 0, 0, 0, 0, p->w, p->h, 0, 0, p->w - 1, p->h - 1);
+    if (d->destbm && !s->truecolor) {              /* pens for the screen; the colours stay behind them */
+        uint32_t *rgb = p->rgb;
+        if (!rgb) {
+            rgb = malloc((size_t)p->w * p->h * 4);
+            for (size_t i = 0; i < (size_t)p->w * p->h; i++) rgb[i] = p->pal[p->pens[i]];
+        }
+        gfx_color_bitmap(d->destbm, rgb, p->w, p->h);
+        if (rgb != p->rgb) free(rgb);
+    }
 }
 
 /* ---- sounds ---- */
@@ -580,10 +597,16 @@ static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
     case DTA_Methods: case DTA_TriggerMethods: return 0;
     case PDTA_ModeID: v = p->modeid ? p->modeid : 0x8000; break;
     case PDTA_BitMapHeader: if (d->kind != 1) return 0; v = d->bmhd; break;
-    case PDTA_BitMap: case PDTA_ClassBitMap: if (d->kind != 1) return 0; v = pic_srcbm(d); break;
+    case PDTA_BitMap: case PDTA_ClassBitMap:
+        /* after DTM_PROCLAYOUT, as in V39-V40, the BitMap laid out for the screen */
+        if (d->kind != 1) return 0;
+        v = d->laid_out && d->remap && d->destbm ? d->destbm : pic_srcbm(d);
+        break;
     case PDTA_DestBitMap:
         if (d->kind != 1) return 0;
-        if (!d->destbm && d->screen) pic_layout(d, d->screen);
+        /* laid out for its screen; with none given, for the Workbench's
+           (the default public screen), as IPrefs expects for a backdrop */
+        if (!d->destbm) pic_layout(d, d->screen);
         v = d->destbm ? d->destbm : pic_srcbm(d);
         break;
     case PDTA_ColorRegisters: if (d->kind != 1) return 0; v = d->colregs; break;
