@@ -41,6 +41,10 @@ int disp_init(void)
     inited = 1;
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+    /* as on the Amiga, the click that activates a window also counts: without
+       this, SDL on Windows drops it, and a double-click on an icon of an
+       inactive window becomes a single click */
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         warn("no display available (%s): windows cannot be opened", SDL_GetError());
         return ok = 0;

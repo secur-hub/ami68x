@@ -21,7 +21,11 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   lascia aperti, il clic seguente sceglie; con -b tornano sulla barra del
   titolo). La finestra principale del Workbench ha gli slider; Workbench >
   Backdrop e poi Window > Snapshot > Window la rimettono come sfondo.
-  MultiView apre immagini, suoni e file di testo.
+  MultiView apre immagini, suoni e file di testo. Il dischetto viene
+  caricato in memoria all'avvio (le modifiche vanno comunque subito nel
+  file .adf), così i cassetti si aprono senza attese.
+  Il primo clic su una finestra non attiva conta già: il doppio clic su
+  un'icona funziona anche se la finestra non era selezionata.
   La cartella da cui lanci ami68x.exe diventa il disco Work:.
 
 I comandi di AmigaOS 3.1 dal dischetto:
