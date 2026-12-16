@@ -11,6 +11,7 @@
  *   dd_Flags, dd_ViewModes (6)    - if drawer data and gadget UserData == 1
  * A DiskObject read here is one guest allocation, freed by FreeDiskObject. */
 #include "os.h"
+#include "gfx.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -57,11 +58,225 @@ static void register_dobj(uint32_t addr, uint32_t size)
     for (int i = 0; i < 256; i++) if (!dobjs[i].addr) { dobjs[i].addr = addr; dobjs[i].size = size; return; }
 }
 
+/* ------------------------------------------------------------------ */
+/* Colour icons. Two formats carry them in a .info besides the planar
+ * images every Workbench reads:
+ *   - GlowIcons (OS 3.5, also AmigaOS 3.2's icons): an IFF FORM ICON after
+ *     the classic data, a FACE chunk (size) and one or two IMAG chunks
+ *     (palette and pixels, run-length coded in a bit stream);
+ *   - NewIcons: tool types IM1=... and IM2=..., 7-bit text encoding.
+ * The picture becomes the icon's image: planes for Workbench 3.1 (in the
+ * eight Workbench colours, which programs see), and its true colours shown
+ * by graphics.library wherever those planes are drawn into a window. */
+
+typedef struct { int w, h; uint32_t *img[2]; } cicon_t;
+
+static void cicon_free(cicon_t *ci) { free(ci->img[0]); free(ci->img[1]); memset(ci, 0, sizeof *ci); }
+
+typedef struct { const uint8_t *b; size_t n, bit; } bitrd_t;
+static uint32_t getbits(bitrd_t *r, int n)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++, r->bit++) {
+        size_t by = r->bit >> 3;
+        v = v << 1 | (by < r->n ? (uint32_t)(r->b[by] >> (7 - (r->bit & 7))) & 1 : 0);
+    }
+    return v;
+}
+
+/* the run-length code of FORM ICON: an 8-bit count, then values of 'depth' bits */
+static void glow_unrle(const uint8_t *d, size_t n, int depth, uint8_t *out, size_t count)
+{
+    bitrd_t r = { d, n, 0 };
+    size_t o = 0;
+    memset(out, 0, count);
+    while (o < count && (r.bit >> 3) < n) {
+        uint32_t c = getbits(&r, 8);
+        if (c < 128) for (uint32_t k = 0; k <= c && o < count; k++) out[o++] = (uint8_t)getbits(&r, depth);
+        else if (c > 128) { uint8_t v = (uint8_t)getbits(&r, depth); for (uint32_t k = 0; k < 257 - c && o < count; k++) out[o++] = v; }
+    }
+}
+
+static int glow_decode(const uint8_t *f, size_t len, cicon_t *ci, size_t *formpos, size_t *formlen)
+{
+    size_t i;
+    for (i = DO_SIZE; i + 12 <= len; i++)
+        if (!memcmp(f + i, "FORM", 4) && !memcmp(f + i + 8, "ICON", 4) && i + 8 + be32(f + i + 4) <= len) break;
+    if (i + 12 > len) return 0;
+    size_t end = i + 8 + be32(f + i + 4), p = i + 12;
+    *formpos = i; *formlen = end - i;
+    int w = 0, h = 0, nimg = 0;
+    uint32_t pal0[256] = { 0 }, pal[256];
+    int have_pal0 = 0;
+    while (p + 8 <= end && nimg < 2) {
+        uint32_t n = be32(f + p + 4);
+        const uint8_t *c = f + p + 8;
+        if (p + 8 + n > end) break;
+        if (!memcmp(f + p, "FACE", 4) && n >= 4) { w = c[0] + 1; h = c[1] + 1; }
+        else if (!memcmp(f + p, "IMAG", 4) && n >= 10 && w > 0 && h > 0) {
+            int tr = c[0], nc = c[1] + 1, fl = c[2], imf = c[3], plf = c[4], depth = c[5];
+            uint32_t isz = be16(c + 6) + 1, psz = be16(c + 8) + 1;
+            if (depth < 1 || depth > 8 || 10 + isz > n) break;
+            uint8_t *px = malloc((size_t)w * h);
+            if (imf == 1) glow_unrle(c + 10, isz, depth, px, (size_t)w * h);
+            else { memset(px, 0, (size_t)w * h); memcpy(px, c + 10, isz < (uint32_t)(w * h) ? isz : (size_t)w * h); }
+            memcpy(pal, pal0, sizeof pal);
+            if ((fl & 2) && 10 + isz + psz <= n) {
+                uint8_t pb[768];
+                if (plf == 1) glow_unrle(c + 10 + isz, psz, 8, pb, (size_t)nc * 3);
+                else { memset(pb, 0, sizeof pb); memcpy(pb, c + 10 + isz, psz < (uint32_t)nc * 3 ? psz : (size_t)nc * 3); }
+                for (int k = 0; k < nc; k++) pal[k] = (uint32_t)pb[3 * k] << 16 | (uint32_t)pb[3 * k + 1] << 8 | pb[3 * k + 2];
+                if (!have_pal0) { memcpy(pal0, pal, sizeof pal); have_pal0 = 1; }
+            }
+            uint32_t *img = malloc((size_t)w * h * 4);
+            for (size_t k = 0; k < (size_t)w * h; k++)
+                img[k] = ((fl & 1) && px[k] == tr) ? 0 : 0xFF000000u | pal[px[k]];
+            free(px);
+            ci->img[nimg++] = img;
+        }
+        p += 8 + n + (n & 1);
+    }
+    if (!nimg) return 0;
+    ci->w = w; ci->h = h;
+    return 1;
+}
+
+/* NewIcons: the IMn= tool types, in order. The first line: transparency
+ * ('B': colour 0 is), width and height + 0x21, the number of colours in two
+ * 6-bit characters, then the palette; the next lines are the pixels. Each
+ * character holds 7 bits (0x20-0x9F less 0x20, 0xA0-0xD0 less 0x51); 0xD1-0xFF stand for
+ * that many 7-bit zeros. Every line starts a new bit stream. */
+static size_t ni_bits(const uint8_t *s, size_t n, uint8_t *out, size_t max)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < max; i++) {
+        uint8_t c = s[i];
+        if (c < 0x20) continue;
+        if (c < 0xA0) out[k++] = (uint8_t)((c - 0x20) & 0x7F);
+        else if (c < 0xD1) out[k++] = (uint8_t)(c - 0x51);
+        else for (int z = 0; z < c - 0xD0 && k < max; z++) out[k++] = 0;
+    }
+    return k;
+}
+
+static uint32_t *ni_image(const uint8_t *f, size_t len, int which, int *pw, int *ph)
+{
+    char tag[5] = { 'I', 'M', (char)('0' + which), '=', 0 };
+    uint32_t *img = NULL, pal[256] = { 0 };
+    int w = 0, h = 0, nc = 0, depth = 1, transp = 0;
+    size_t npix = 0;
+    uint8_t *v = malloc(4096);
+    for (size_t i = 4; i + 4 <= len; i++) {
+        if (memcmp(f + i, tag, 4)) continue;
+        size_t n = be32(f + i - 4);
+        if (n < 5 || i + n > len || f[i + n - 1]) continue;
+        const uint8_t *s = f + i + 4;
+        size_t sl = n - 5;
+        if (!img) {                                 /* the first line: size and palette */
+            if (sl < 5) break;
+            transp = s[0] == 'B';
+            w = s[1] - 0x21; h = s[2] - 0x21;
+            nc = ((s[3] - 0x21) << 6) + (s[4] - 0x21);
+            if (w <= 0 || h <= 0 || nc <= 0 || nc > 256) break;
+            while ((1 << depth) < nc) depth++;
+            size_t k = ni_bits(s + 5, sl - 5, v, 4096), nb = 0, pc = 0;
+            uint32_t acc = 0;
+            for (size_t j = 0; j < k && pc < (size_t)nc * 3; j++) {
+                acc = acc << 7 | v[j]; nb += 7;
+                if (nb >= 8) { nb -= 8; uint32_t b = (acc >> nb) & 0xFF; pal[pc / 3] |= b << (16 - 8 * (pc % 3)); pc++; }
+            }
+            img = calloc((size_t)w * h, 4);
+        } else {
+            size_t k = ni_bits(s, sl, v, 4096), nb = 0;
+            uint32_t acc = 0;
+            for (size_t j = 0; j < k && npix < (size_t)w * h; j++) {
+                acc = acc << 7 | v[j]; nb += 7;
+                while (nb >= (size_t)depth && npix < (size_t)w * h) {
+                    nb -= (size_t)depth;
+                    uint32_t px = (acc >> nb) & ((1u << depth) - 1);
+                    img[npix++] = (transp && px == 0) ? 0 : 0xFF000000u | pal[px & 255];
+                }
+            }
+        }
+        i += n - 1;
+    }
+    free(v);
+    if (img && npix < (size_t)w * h / 2) { free(img); img = NULL; }
+    *pw = w; *ph = h;
+    return img;
+}
+
+static int newicon_decode(const uint8_t *f, size_t len, cicon_t *ci)
+{
+    int w, h, w2, h2;
+    ci->img[0] = ni_image(f, len, 1, &w, &h);
+    if (!ci->img[0]) return 0;
+    ci->img[1] = ni_image(f, len, 2, &w2, &h2);
+    if (ci->img[1] && (w2 != w || h2 != h)) { free(ci->img[1]); ci->img[1] = NULL; }
+    ci->w = w; ci->h = h;
+    return 1;
+}
+
+/* the icons whose planes are pictures of ours: what PutDiskObject writes
+ * back is the original (its planar images and its FORM ICON), not that */
+typedef struct { uint32_t render, select, orender, oselect; int ow, oh, oflags; uint8_t *form; size_t formlen; } cdob_t;
+#define MAXCDOB 1024
+static cdob_t cdobs[MAXCDOB];
+
+static cdob_t *cdob_of(uint32_t render)
+{
+    for (int i = 0; i < MAXCDOB; i++) if (render && cdobs[i].render == render) return &cdobs[i];
+    return NULL;
+}
+
+static void cdob_forget(uint32_t lo, uint32_t hi)
+{
+    for (int i = 0; i < MAXCDOB; i++)
+        if (cdobs[i].render >= lo && cdobs[i].render < hi) { free(cdobs[i].form); memset(&cdobs[i], 0, sizeof cdobs[i]); }
+    gfx_color_image_forget(lo, hi);
+}
+
+/* planes in the eight Workbench colours for a picture: the nearest colour */
+static void color_planes(const uint32_t *img, int w, int h, uint32_t data)
+{
+    uint32_t wpr = (uint32_t)(w + 15) / 16 * 2, ps = wpr * (uint32_t)h;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t c = img[(size_t)y * w + x];
+            int pen = 0;
+            if (c >> 24 >= 128) {
+                int64_t bd = -1;
+                for (int i = 0; i < 8; i++) {
+                    uint32_t q = g_wb_palette[i];
+                    int64_t dr = (int64_t)((q >> 16) & 0xFF) - ((c >> 16) & 0xFF), dg = (int64_t)((q >> 8) & 0xFF) - ((c >> 8) & 0xFF),
+                            db = (int64_t)(q & 0xFF) - (c & 0xFF), d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+                    if (bd < 0 || d < bd) { bd = d; pen = i; }
+                }
+            }
+            for (int pl = 0; pl < 3; pl++)
+                if (pen & (1 << pl)) {
+                    uint32_t a = data + (uint32_t)pl * ps + (uint32_t)y * wpr + (uint32_t)(x >> 3);
+                    wr8(a, rd8(a) | (0x80u >> (x & 7)));
+                }
+        }
+}
+
 /* parse a .info file held in memory into guest memory */
 static uint32_t parse_icon(const uint8_t *f, size_t len)
 {
     if (len < DO_SIZE || be16(f) != DO_MAGIC) return 0;
-    arena_t a = { 0, 0, (uint32_t)len * 2 + 4096 };
+    cicon_t ci = { 0 };
+    size_t formpos = 0, formlen = 0;
+    if (!glow_decode(f, len, &ci, &formpos, &formlen)) { cicon_free(&ci); formlen = 0; if (!newicon_decode(f, len, &ci)) cicon_free(&ci); }
+    if (ci.img[0] && !ci.img[1]) {                     /* selected: the picture a little darker */
+        ci.img[1] = malloc((size_t)ci.w * ci.h * 4);
+        for (size_t k = 0; k < (size_t)ci.w * ci.h; k++) {
+            uint32_t c = ci.img[0][k];
+            ci.img[1][k] = (c & 0xFF000000u) | (((c >> 16) & 0xFF) * 5 / 8) << 16 | (((c >> 8) & 0xFF) * 5 / 8) << 8 | (c & 0xFF) * 5 / 8;
+        }
+    }
+    uint32_t extra = ci.img[0] ? 2 * (24 + (uint32_t)(ci.w + 15) / 16 * 2 * (uint32_t)ci.h * 3) : 0;
+    arena_t a = { 0, 0, (uint32_t)len * 2 + 4096 + extra };
     a.base = mem_alloc(a.size, MEMF_PUBLIC | MEMF_CLEAR);
     if (!a.base) return 0;
     uint32_t dob = ar_take(&a, DO_SIZE);
@@ -148,10 +363,40 @@ static uint32_t parse_icon(const uint8_t *f, size_t len)
         uint32_t dd = rd32(dob + DO_DRAWERDATA);
         for (uint32_t i = 0; i < 6; i++) wr8(dd + 56 + i, f[p + i]);
     }
+    if (ci.img[0]) {                                   /* the colour picture becomes the icon's image */
+        cdob_t *cd = NULL;
+        for (int i = 0; i < MAXCDOB && !cd; i++) if (!cdobs[i].render) cd = &cdobs[i];
+        uint32_t wpr = (uint32_t)(ci.w + 15) / 16 * 2, n = wpr * (uint32_t)ci.h * 3, im[2];
+        for (int k = 0; k < 2; k++) {
+            im[k] = ar_take(&a, 20);
+            uint32_t data = ar_take(&a, n);
+            if (!im[k] || !data) goto bad;
+            for (uint32_t i = 0; i < n; i++) wr8(data + i, 0);
+            wr16(im[k] + 4, (uint32_t)ci.w); wr16(im[k] + 6, (uint32_t)ci.h); wr16(im[k] + 8, 3);
+            wr32(im[k] + 10, data);
+            wr8(im[k] + 14, 7);                        /* PlanePick */
+            color_planes(ci.img[k], ci.w, ci.h, data);
+            gfx_color_image_add(data, ci.w, ci.h, 3, ci.img[k]);
+        }
+        if (cd) {
+            cd->render = im[0]; cd->select = im[1];
+            cd->orender = rd32(dob + DO_GADGET + G_RENDER); cd->oselect = rd32(dob + DO_GADGET + G_SELECT);
+            cd->ow = rd16(dob + DO_GADGET + 8); cd->oh = rd16(dob + DO_GADGET + 10); cd->oflags = rd16(dob + DO_GADGET + 12);
+            if (formlen) { cd->form = malloc(formlen); memcpy(cd->form, f + formpos, formlen); cd->formlen = formlen; }
+        }
+        wr32(dob + DO_GADGET + G_RENDER, im[0]);
+        wr32(dob + DO_GADGET + G_SELECT, im[1]);
+        wr16(dob + DO_GADGET + 8, (uint32_t)ci.w);
+        wr16(dob + DO_GADGET + 10, (uint32_t)ci.h);
+        wr16(dob + DO_GADGET + 12, (rd16(dob + DO_GADGET + 12) & ~3u) | 2);   /* GFLG_GADGHIMAGE */
+        cicon_free(&ci);
+    }
     register_dobj(dob, a.size);
     if (dob != a.base) fatal("icon: arena");
     return dob;
 bad:
+    cicon_free(&ci);
+    cdob_forget(a.base, a.base + a.size);
     mem_free(a.base, a.size);
     return 0;
 }
@@ -248,6 +493,17 @@ static int icon_put(const char *name, uint32_t dob)
     ob_guest(&o, dob, DO_SIZE);
     o.b[0] = DO_MAGIC >> 8; o.b[1] = DO_MAGIC & 0xFF;
     uint32_t dd = rd32(dob + DO_DRAWERDATA), r = rd32(dob + DO_GADGET + G_RENDER), sel = rd32(dob + DO_GADGET + G_SELECT);
+    cdob_t *cd = cdob_of(r);
+    if (cd) {                                         /* a colour icon: its own planar images */
+        r = cd->orender; sel = cd->oselect;
+        o.b[DO_GADGET + 8] = (uint8_t)(cd->ow >> 8); o.b[DO_GADGET + 9] = (uint8_t)cd->ow;
+        o.b[DO_GADGET + 10] = (uint8_t)(cd->oh >> 8); o.b[DO_GADGET + 11] = (uint8_t)cd->oh;
+        o.b[DO_GADGET + 12] = (uint8_t)(cd->oflags >> 8); o.b[DO_GADGET + 13] = (uint8_t)cd->oflags;
+        for (int k = 0; k < 4; k++) {
+            o.b[DO_GADGET + G_RENDER + k] = r ? 0xAA : 0;
+            o.b[DO_GADGET + G_SELECT + k] = sel ? 0xAA : 0;
+        }
+    }
     if (dd) ob_guest(&o, dd, 56);
     uint32_t imgs[2] = { r, sel };
     for (int k = 0; k < 2; k++) {
@@ -267,6 +523,7 @@ static int icon_put(const char *name, uint32_t dob)
     }
     if (rd32(dob + DO_TOOLWINDOW)) ob_str(&o, rd32(dob + DO_TOOLWINDOW));
     if (dd && rd32(dob + DO_GADGET + G_USERDATA) == 1) ob_guest(&o, dd + 56, 6);
+    if (cd && cd->form) ob_put(&o, cd->form, cd->formlen);
     char path[1024];
     snprintf(path, sizeof path, "%s.info", name);
     int ok = dos_write_file(path, o.b, o.n);
@@ -314,7 +571,11 @@ NATIVE(ic_GetDiskObjectNew)
 NATIVE(ic_FreeDiskObject)
 {
     for (int i = 0; i < 256; i++)
-        if (dobjs[i].addr && dobjs[i].addr == A(0)) { mem_free(dobjs[i].addr, dobjs[i].size); dobjs[i].addr = 0; }
+        if (dobjs[i].addr && dobjs[i].addr == A(0)) {
+            cdob_forget(dobjs[i].addr, dobjs[i].addr + dobjs[i].size);
+            mem_free(dobjs[i].addr, dobjs[i].size);
+            dobjs[i].addr = 0;
+        }
     return 0;
 }
 
@@ -439,7 +700,10 @@ NATIVE(ic_FreeFreeList)
     if (!fl) return 0;
     while ((ml = list_remhead(fl + 2))) {
         for (uint32_t i = 0, n = rd16(ml + 14); i < n; i++)
-            if (rd32(ml + 16 + 8 * i)) mem_free(rd32(ml + 16 + 8 * i), rd32(ml + 20 + 8 * i));
+            if (rd32(ml + 16 + 8 * i)) {
+                cdob_forget(rd32(ml + 16 + 8 * i), rd32(ml + 16 + 8 * i) + rd32(ml + 20 + 8 * i));
+                mem_free(rd32(ml + 16 + 8 * i), rd32(ml + 20 + 8 * i));
+            }
         mem_free(ml, 16 + 8 * (rd16(ml + 14) ? rd16(ml + 14) : 1));
     }
     wr16(fl, 0);

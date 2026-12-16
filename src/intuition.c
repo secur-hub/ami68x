@@ -30,6 +30,7 @@
 #define WFLG_SIZEGADGET    0x00000001u
 #define WFLG_DRAGBAR       0x00000002u
 #define WFLG_DEPTHGADGET   0x00000004u
+#define WFLG_HASZOOM       0x20000000u
 #define WFLG_CLOSEGADGET   0x00000008u
 #define WFLG_SIZEBRIGHT    0x00000010u
 #define WFLG_SIZEBBOTTOM   0x00000020u
@@ -160,6 +161,7 @@ typedef struct {
     uint32_t superbm;            /* WA_SuperBitMap: the window shows this BitMap */
     int fresh;                   /* just opened: its layer is damaged, IDCMP_REFRESHWINDOW is due */
     uint64_t sbm_last;
+    int has_zoom, zoom[4];       /* WA_Zoom: the other box the zoom gadget switches to */
 } iwin_t;
 
 #define MAXWIN 32
@@ -706,6 +708,9 @@ static void bevel(iwin_t *iw, int x0, int y0, int x1, int y1, int recessed)
 
 static void render_gadgets(iwin_t *iw, uint32_t first, int count);
 
+/* where the zoom gadget starts: left of the depth gadget */
+static int zoom_x(iwin_t *iw) { return iw->w - ((rd32(iw->win + W_FLAGS) & WFLG_DEPTHGADGET) ? 46 : 23); }
+
 static void draw_frame(iwin_t *iw)
 {
     uint32_t fl = rd32(iw->win + W_FLAGS);
@@ -736,6 +741,15 @@ static void draw_frame(iwin_t *iw)
         bevel(iw, x0 + 5, 2, x0 + 13, bt - 5, 0);
         frame_fill(iw, x0 + 9, 4, x0 + 17, bt - 3, pen(s, P_SHINE));
         bevel(iw, x0 + 9, 4, x0 + 17, bt - 3, 0);
+        tright = x0 - 4;
+    }
+    if (iw->has_zoom) {                              /* a small box in a big one, left of the depth gadget */
+        int x0 = w - ((fl & WFLG_DEPTHGADGET) ? 46 : 23);
+        bevel(iw, x0, 0, x0 + 22, bt - 1, 0);
+        frame_fill(iw, x0 + 5, 2, x0 + 17, bt - 3, pen(s, P_BACKGROUND));
+        bevel(iw, x0 + 5, 2, x0 + 17, bt - 3, 0);
+        frame_fill(iw, x0 + 7, 3, x0 + 11, bt - 6, pen(s, P_SHINE));
+        bevel(iw, x0 + 7, 3, x0 + 11, bt - 6, 1);
         tright = x0 - 4;
     }
     if (fl & WFLG_SIZEGADGET) {
@@ -978,7 +992,7 @@ NATIVE(i_OpenWindowTagList)
 {
     uint32_t nw = A(0), tags = A(1);
     int x = 0, y = 0, w = 0, h = 0, innerw = 0, innerh = 0;
-    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0, superbm = 0;
+    uint32_t idcmp = 0, flags = 0, gadgets = 0, title = 0, scrp = 0, stitle = 0, superbm = 0, zoom = 0;
     int detail = 0, block = 1, minw = 0, minh = 0, maxw = 0, maxh = 0, custom = 0;
     if (nw) {
         x = (int16_t)rd16(nw); y = (int16_t)rd16(nw + 2);
@@ -1033,6 +1047,7 @@ NATIVE(i_OpenWindowTagList)
         case 0x8000008F: bit = WFLG_SIZEBBOTTOM; break;      /* WA_SizeBBottom */
         case 0x80000091: bit = WFLG_GIMMEZEROZERO; break;
         case 0x80000093: bit = WFLG_NEWLOOKMENUS; break;     /* WA_NewLookMenus */
+        case 0x8000007D: zoom = v; break;                    /* WA_Zoom: 4 WORDs */
         }
         if (bit) flags = v ? flags | bit : flags & ~bit;
     }
@@ -1087,6 +1102,19 @@ NATIVE(i_OpenWindowTagList)
     wr16(win + W_MINHEIGHT, (uint32_t)(minh ? minh : h));
     wr16(win + W_MAXWIDTH, (uint32_t)(maxw ? maxw : w));
     wr16(win + W_MAXHEIGHT, (uint32_t)(maxh ? maxh : h));
+    /* the zoom gadget: WA_Zoom gives its other box; a window that can be sized
+       and moved to the back gets one anyway, its other box the smallest size */
+    if (!(flags & WFLG_BORDERLESS) && ((zoom && mem_valid(zoom, 8)) ||
+        (flags & (WFLG_SIZEGADGET | WFLG_DEPTHGADGET)) == (WFLG_SIZEGADGET | WFLG_DEPTHGADGET))) {
+        flags |= WFLG_HASZOOM;
+        iw->has_zoom = 1;
+        if (zoom && mem_valid(zoom, 8))
+            for (int k = 0; k < 4; k++) iw->zoom[k] = (int16_t)rd16(zoom + 2 * (uint32_t)k);
+        else {
+            iw->zoom[0] = x; iw->zoom[1] = y;
+            iw->zoom[2] = minw > 0 ? minw : 80; iw->zoom[3] = minh > 0 ? minh : iw->bt + iw->bb + 10;
+        }
+    }
     wr32(win + W_FLAGS, flags & ~WFLG_WINDOWACTIVE);
     wr32(win + W_TITLE, title);
     wr32(win + W_SCREENTITLE, stitle);
@@ -1389,6 +1417,29 @@ NATIVE(i_ChangeWindowBox)
     bind_rps(iw);
     return 0;
 }
+
+/* the zoom gadget (ZipWindow): the window takes its other box, which keeps the
+   one it had; a zoom box at -1,-1 changes only the size */
+static void zip_window(iwin_t *iw)
+{
+    int nx = iw->zoom[0], ny = iw->zoom[1], nw = iw->zoom[2], nh = iw->zoom[3];
+    iw->zoom[0] = iw->x; iw->zoom[1] = iw->y; iw->zoom[2] = iw->w; iw->zoom[3] = iw->h;
+    if (nx == -1 && ny == -1) { nx = iw->x; ny = iw->y; }
+    if (nw < 8) nw = iw->w;
+    if (nh < 8) nh = iw->h;
+    int maxw = rd16(iw->win + W_MAXWIDTH), maxh = rd16(iw->win + W_MAXHEIGHT);
+    if (maxw && maxw != 0xFFFF && nw > maxw) nw = maxw;
+    if (maxh && maxh != 0xFFFF && nh > maxh) nh = maxh;
+    iw->x = nx; iw->y = ny;
+    if (iw->own) disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
+    if (iw->layered) clamp_layered(iw);
+    resize_window(iw, nw, nh, 0);
+    set_geometry(iw);
+    bind_rps(iw);
+    post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
+}
+
+NATIVE(i_ZipWindow) { iwin_t *iw = find_win(A(0)); if (iw && iw->has_zoom) zip_window(iw); return 0; }
 
 NATIVE(i_WindowLimits)
 {
@@ -2546,6 +2597,14 @@ static void handle(const disp_event_t *ev)
     ev_age_ms = 0;
 }
 
+static iwin_t *hold_iw;     /* the window that took the press of the button held down */
+
+static int win_open(const iwin_t *iw)
+{
+    for (int i = 0; i < MAXWIN; i++) if (wins[i] == iw) return 1;
+    return 0;
+}
+
 /* input that landed on a Bob's overlay goes to the window under it: the
    one holding the mouse, else the active one, else the newest one there */
 static void handle_through_overlay(const disp_event_t *ev)
@@ -2553,7 +2612,7 @@ static void handle_through_overlay(const disp_event_t *ev)
     if (ev->type != DE_MOTION && ev->type != DE_BUTTON && ev->type != DE_KEY && ev->type != DE_TEXT) return;
     int gx, gy;
     disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
-    iwin_t *t = NULL;
+    iwin_t *t = hold_iw && win_open(hold_iw) && hold_iw->own ? hold_iw : NULL;
     for (int i = 0; i < MAXWIN && !t; i++) if (wins[i] && wins[i]->own && wins[i]->pressed) t = wins[i];
     for (int pass = 0; pass < 2 && !t; pass++)
         for (int i = 0; i < MAXWIN; i++) {
@@ -2604,20 +2663,18 @@ static void handle_event(const disp_event_t *ev)
         return;
     }
     iwin_t *iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
-    if (ev->type == DE_BUTTON) {                     /* the release goes where the press went */
-        static iwin_t *down_iw;
-        if (ev->down) down_iw = iw;
-        else if (down_iw && down_iw != iw && down_iw->own) {
-            for (int i = 0; i < MAXWIN; i++)
-                if (wins[i] == down_iw) {               /* still open: a window that opened under the pointer took it */
-                    int gx, gy, px, py;
-                    disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
-                    disp_position(down_iw->cv->disp, &px, &py);
-                    iw = down_iw; wx = gx - px; wy = gy - py;
-                    break;
-                }
-            down_iw = NULL;
+    if (ev->type == DE_MOTION && !(ev->qual & 0x7000)) hold_iw = NULL;   /* a release went astray */
+    if (ev->type == DE_BUTTON || (ev->type == DE_MOTION && hold_iw)) {
+        /* while a button is held the window that took the press keeps the
+           mouse, as the active window does on the Amiga: moves and the
+           release reach it wherever the pointer is */
+        if (hold_iw && hold_iw != iw && win_open(hold_iw) && hold_iw->own) {
+            int gx, gy, px, py;
+            disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
+            disp_position(hold_iw->cv->disp, &px, &py);
+            iw = hold_iw; wx = gx - px; wy = gy - py;
         }
+        if (ev->type == DE_BUTTON) hold_iw = ev->down ? iw : NULL;
     }
     if (!iw) return;
     uint32_t fl = rd32(iw->win + W_FLAGS);
@@ -2705,6 +2762,7 @@ static void handle_event(const disp_event_t *ev)
             if (!iw->active) activate(iw);
             if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_CLOSEGADGET) && wx < 20 && wy < iw->bt) { iw->pressed = 1; break; }
             if (!(fl & WFLG_BORDERLESS) && (fl & WFLG_DEPTHGADGET) && wx >= iw->w - 23 && wy < iw->bt) { iw->pressed = 3; break; }
+            if (iw->has_zoom && wy < iw->bt && wx >= zoom_x(iw) && wx < zoom_x(iw) + 23) { iw->pressed = 9; break; }
             uint32_t g = gadget_at(iw, wx, wy);
             if (iw->strgad && iw->strgad != g) { uint32_t old = iw->strgad; iw->strgad = 0; render_gadget(iw, old); }
             gtgad_t *gtg = g ? gt_find(g) : NULL;
@@ -2779,6 +2837,7 @@ static void handle_event(const disp_event_t *ev)
                 break;
             }
             if (p == 7) { post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0); break; }
+            if (p == 9) { if (wy >= 0 && wy < iw->bt && wx >= zoom_x(iw) && wx < zoom_x(iw) + 23) zip_window(iw); break; }
             if (p == 8) break;
             if (p == 4) { if (gt_find(iw->pgad)) gt_mouse(iw, gt_find(iw->pgad), wx, wy, 2, (uint32_t)ev->qual); break; }
             if (p == 5) { if (bo_input(iw, iw->pgad, wx, wy, 2, (uint32_t)ev->qual, 0) == 1) iw->pressed = 5; break; }
@@ -2986,7 +3045,7 @@ static const native_def_t intuition_natives[] = {
     { "ModifyIDCMP", i_ModifyIDCMP }, { "SetWindowTitles", i_SetWindowTitles }, { "RefreshWindowFrame", i_RefreshWindowFrame },
     { "ActivateWindow", i_ActivateWindow }, { "WindowToFront", i_WindowToFront }, { "WindowToBack", i_WindowToBack },
     { "MoveWindowInFrontOf", i_MoveWindowInFrontOf },
-    { "MoveWindow", i_MoveWindow }, { "SizeWindow", i_SizeWindow }, { "ChangeWindowBox", i_ChangeWindowBox },
+    { "MoveWindow", i_MoveWindow }, { "SizeWindow", i_SizeWindow }, { "ChangeWindowBox", i_ChangeWindowBox }, { "ZipWindow", i_ZipWindow },
     { "WindowLimits", i_WindowLimits }, { "ReportMouse", i_ReportMouse }, { "BeginRefresh", i_BeginRefresh }, { "EndRefresh", i_EndRefresh },
     { "SetPointer", i_Nop }, { "ClearPointer", i_Nop }, { "SetWindowPointerA", i_Nop },
     { "SetMenuStrip", i_SetMenuStrip }, { "ClearMenuStrip", i_ClearMenuStrip }, { "ResetMenuStrip", i_ResetMenuStrip },
