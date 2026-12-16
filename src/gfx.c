@@ -567,6 +567,8 @@ NATIVE(ly_EndUpdate) { gfx_end_update(A(0), (int)D(0)); return 0; }
 
 static int clipbuf[MAXRR][4];
 
+static int layer_box(uint32_t layer, int *ox, int *oy, int *x0, int *y0, int *x1, int *y1, int bw, int bh);
+
 static int tgt_get(uint32_t rp, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
@@ -630,6 +632,7 @@ static int tgt_get(uint32_t rp, tgt_t *t)
     t->x1 = (int)t->bpr * 8 - 1;
     t->y1 = (int)rd16(bm + 2) - 1;
     t->mask = (uint8_t)(rd8(rp + RP_MASK) & ((1u << t->depth) - 1));
+    if (lay && layer_box(lay, &t->ox, &t->oy, &t->x0, &t->y0, &t->x1, &t->y1, t->x1, t->y1)) {}
     return t->depth > 0;
 }
 
@@ -648,6 +651,7 @@ static inline int tread(tgt_t *t, int x, int y)
         if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
         return t->cv->pix[(size_t)y * t->cv->w + x];
     }
+    x += t->ox; y += t->oy;                      /* a program's layer on a bitmap: its origin */
     if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
     if (t->cbuf) return nearest_pen(t->pal, 256, rd32(t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4) & 0xFFFFFF);
     int pen = 0;
@@ -675,6 +679,7 @@ static inline void tput(tgt_t *t, int x, int y, int pen, int compl)
         t->cv->dirty = 1;
         return;
     }
+    x += t->ox; y += t->oy;
     if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
     if (t->cbuf) {
         uint32_t a = t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4;
@@ -703,8 +708,9 @@ static inline uint32_t tget_rgb(tgt_t *t, int x, int y)
         size_t o = (size_t)ay * t->cv->w + ax;
         return t->cv->rgb ? t->cv->rgb[o] : (t->pal ? t->pal : default_pal())[t->cv->pix[o]];
     }
-    if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
-    if (t->cbuf) return rd32(t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4) & 0xFFFFFF;
+    int ax = x + t->ox, ay = y + t->oy;
+    if (ax < t->x0 || ay < t->y0 || ax > t->x1 || ay > t->y1) return 0;
+    if (t->cbuf) return rd32(t->cbuf + (uint32_t)ay * t->cbpr + (uint32_t)ax * 4) & 0xFFFFFF;
     return (t->pal ? t->pal : default_pal())[tread(t, x, y)];
 }
 
@@ -724,8 +730,9 @@ static inline void tput_rgb(tgt_t *t, int x, int y, uint32_t c)
         t->cv->dirty = 1;
         return;
     }
-    if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
-    if (t->cbuf) { wr32(t->cbuf + (uint32_t)y * t->cbpr + (uint32_t)x * 4, 0xFF000000u | c); return; }
+    int ax = x + t->ox, ay = y + t->oy;
+    if (ax < t->x0 || ay < t->y0 || ax > t->x1 || ay > t->y1) return;
+    if (t->cbuf) { wr32(t->cbuf + (uint32_t)ay * t->cbpr + (uint32_t)ax * 4, 0xFF000000u | c); return; }
     tput(t, x, y, nearest_pen(t->pal ? t->pal : default_pal(), 1 << t->depth, c), 0);
 }
 
@@ -1733,6 +1740,11 @@ static void ellipse_points(tgt_t *t, int cx, int cy, int a, int b, int pen, int 
 {
     if (a < 0) a = -a;
     if (b < 0) b = -b;
+    if (!a || !b) {                /* flat: a line (or one point), each pixel once */
+        for (int y = -b; y <= b; y++)
+            for (int x = -a; x <= a; x++) tput(t, cx + x, cy + y, pen, compl);
+        return;
+    }
     int64_t a2 = (int64_t)a * a, b2 = (int64_t)b * b;
     int x = 0, y = b;
     int64_t d = b2 - a2 * b + a2 / 4;
@@ -2311,7 +2323,7 @@ uint32_t gfx_color_at(const void *h, int x, int y, int pen)
 }
 
 /* a palette canvas that is to show true colour gets its colour layer */
-static void canvas_want_rgb(canvas_t *cv)
+void canvas_want_rgb(canvas_t *cv)
 {
     if (cv->rgb) return;
     const uint32_t *pal = cv->scr ? cv->scr->pal : default_pal();
@@ -2368,6 +2380,13 @@ static int blit_color(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w,
     return 1;
 }
 
+/* the screen whose own layer bm_tgt() gave for its BitMap (not a backfill proxy) */
+static gscreen_t *screen_tgt(uint32_t bm, const tgt_t *t)
+{
+    gscreen_t *sc = t->cv && g_screen_sync ? screen_of_bm(bm) : NULL;
+    return sc && t->cv == (sc->bg ? sc->bg : sc->cv) ? sc : NULL;
+}
+
 static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint32_t minterm)
 {
     if (w <= 0 || h <= 0) return;
@@ -2407,7 +2426,11 @@ NATIVE(g_BltBitMapRastPort)
 {
     tgt_t s, d;
     bm_tgt(A(0), &s);
-    if (tgt_get(A(1), &d)) blit(&s, (int16_t)D(0), (int16_t)D(1), &d, (int16_t)D(2), (int16_t)D(3), (int16_t)D(4), (int16_t)D(5), D(6));
+    int xs = (int16_t)D(0), ys = (int16_t)D(1), w = (int16_t)D(4), h = (int16_t)D(5);
+    gscreen_t *ss = w > 0 && h > 0 ? screen_tgt(A(0), &s) : NULL;   /* what the screen shows */
+    if (ss) g_screen_sync(ss, xs, ys, xs + w - 1, ys + h - 1, SS_PULL);
+    if (tgt_get(A(1), &d)) blit(&s, xs, ys, &d, (int16_t)D(2), (int16_t)D(3), w, h, D(6));
+    if (ss) g_screen_sync(ss, 0, 0, 0, 0, SS_RESTORE);
     gfx_after_draw();
     return 0;
 }
@@ -2418,7 +2441,15 @@ NATIVE(g_BltBitMap)
     bm_tgt(A(0), &s);
     bm_tgt(A(1), &d);
     d.mask = (uint8_t)D(7);
-    blit(&s, (int16_t)D(0), (int16_t)D(1), &d, (int16_t)D(2), (int16_t)D(3), (int16_t)D(4), (int16_t)D(5), D(6));
+    int xs = (int16_t)D(0), ys = (int16_t)D(1), xd = (int16_t)D(2), yd = (int16_t)D(3), w = (int16_t)D(4), h = (int16_t)D(5);
+    /* a screen's BitMap is what the screen shows, windows and all */
+    gscreen_t *ss = w > 0 && h > 0 ? screen_tgt(A(0), &s) : NULL;
+    gscreen_t *ds = w > 0 && h > 0 ? screen_tgt(A(1), &d) : NULL;
+    if (ss) g_screen_sync(ss, xs, ys, xs + w - 1, ys + h - 1, SS_PULL);
+    if (ds) g_screen_sync(ds, xd, yd, xd + w - 1, yd + h - 1, SS_PULL);
+    blit(&s, xs, ys, &d, xd, yd, w, h, D(6));
+    if (ds) g_screen_sync(ds, 0, 0, 0, 0, SS_PUSH);
+    if (ss) g_screen_sync(ss, 0, 0, 0, 0, SS_RESTORE);
     D(0) = (uint32_t)d.depth;
     return 0;
 }
@@ -2514,6 +2545,10 @@ NATIVE(g_WaitTOF)
 
 NATIVE(g_VBeamPos) { D(0) = (uint32_t)((now_ms() * 15625 / 1000) % 312); return 0; }
 
+static int g_BltTemplate(cpu_t *c);
+static int g_ExtendFont(cpu_t *c);
+static int g_StripFont(cpu_t *c);
+
 static const native_def_t gfx_natives[] = {
     { "SetAPen", g_SetAPen }, { "SetBPen", g_SetBPen }, { "SetDrMd", g_SetDrMd }, { "SetABPenDrMd", g_SetABPenDrMd },
     { "SetOutlinePen", g_SetOutlinePen }, { "SetWriteMask", g_SetWriteMask }, { "SetMaxPen", g_Nop },
@@ -2521,6 +2556,7 @@ static const native_def_t gfx_natives[] = {
     { "Move", g_Move }, { "Draw", g_Draw }, { "PolyDraw", g_PolyDraw }, { "RectFill", g_RectFill },
     { "EraseRect", g_EraseRect }, { "SetRast", g_SetRast }, { "WritePixel", g_WritePixel }, { "ReadPixel", g_ReadPixel }, { "Flood", g_Flood },
     { "LockLayerRom", g_Nop }, { "UnlockLayerRom", g_Nop },
+    { "BltTemplate", g_BltTemplate }, { "ExtendFont", g_ExtendFont }, { "StripFont", g_StripFont },
     { "Text", g_Text }, { "TextLength", g_TextLength }, { "TextExtent", g_TextExtent }, { "TextFit", g_TextFit },
     { "OpenFont", g_OpenFont }, { "CloseFont", g_CloseFont }, { "SetFont", g_SetFont }, { "AskFont", g_AskFont },
     { "AddFont", g_AddFont }, { "RemFont", g_RemFont },
@@ -2594,12 +2630,277 @@ void gfx_lib_init(uint32_t gb)
     wr8(gb + 236, 0x0F);                      /* ChipRevBits0: AGA */
 }
 
+/* ------------------------------------------------------------------ */
+/* Layers a program makes itself (CreateUpfrontLayer and the rest): on a
+ * screen's BitMap they draw on the screen's canvas, on any other BitMap into
+ * its planes, at their own origin and clipped to their bounds.  An upfront
+ * layer on a screen keeps what it covered and gives it back when deleted. */
+
+#define LY_FRONT 0
+#define LY_BACK 4
+#define LY_RP 12
+#define LY_BOUNDS 16
+#define LY_FLAGS 30
+#define LY_SUPERBM 32
+#define LY_LAYERINFO 68
+#define LY_BACKFILL 118
+#define LY_WIDTH 134
+#define LY_HEIGHT 136
+#define LAYERS_NOBACKFILL 1
+
+typedef struct {
+    uint32_t layer, rp, bm, li;
+    canvas_t *cv;
+    int x0, y0, x1, y1;
+    uint8_t *spix;
+    uint32_t *srgb;
+} ulayer_t;
+#define MAXUL 64
+static ulayer_t uls[MAXUL];
+
+static ulayer_t *ul_find(uint32_t layer)
+{
+    if (!layer) return NULL;
+    for (int i = 0; i < MAXUL; i++) if (uls[i].layer == layer) return &uls[i];
+    return NULL;
+}
+
+static int layer_box(uint32_t layer, int *ox, int *oy, int *x0, int *y0, int *x1, int *y1, int bw, int bh)
+{
+    ulayer_t *u = ul_find(layer);
+    if (!u) return 0;
+    *ox = u->x0; *oy = u->y0;
+    *x0 = u->x0 < 0 ? 0 : u->x0; *y0 = u->y0 < 0 ? 0 : u->y0;
+    *x1 = u->x1 > bw ? bw : u->x1; *y1 = u->y1 > bh ? bh : u->y1;
+    return 1;
+}
+
+static void ul_save(ulayer_t *u, int restore)
+{
+    canvas_t *cv = u->cv;
+    if (!cv) return;
+    int x0 = u->x0 < 0 ? 0 : u->x0, y0 = u->y0 < 0 ? 0 : u->y0;
+    int x1 = u->x1 >= cv->w ? cv->w - 1 : u->x1, y1 = u->y1 >= cv->h ? cv->h - 1 : u->y1;
+    if (x1 < x0 || y1 < y0) return;
+    size_t w = (size_t)(x1 - x0 + 1), n = w * (size_t)(y1 - y0 + 1);
+    if (!restore) {
+        free(u->spix); free(u->srgb);
+        u->spix = malloc(n);
+        u->srgb = cv->rgb ? malloc(n * 4) : NULL;
+    }
+    if (!u->spix) return;
+    for (int y = y0; y <= y1; y++) {
+        size_t o = (size_t)y * cv->w + x0, k = (size_t)(y - y0) * w;
+        if (restore) {
+            memcpy(cv->pix + o, u->spix + k, w);
+            if (cv->rgb && u->srgb) memcpy(cv->rgb + o, u->srgb + k, w * 4);
+        } else {
+            memcpy(u->spix + k, cv->pix + o, w);
+            if (u->srgb) memcpy(u->srgb + k, cv->rgb + o, w * 4);
+        }
+    }
+    cv->dirty = 1;
+}
+
+static void ul_bind(ulayer_t *u)
+{
+    gscreen_t *sc = screen_of_bm(u->bm);
+    u->cv = sc ? (sc->bg ? sc->bg : sc->cv) : NULL;
+    if (u->cv) gfx_bind(u->rp, u->cv, u->x0, u->y0, u->x0, u->y0, u->x1, u->y1);
+    wr16(u->layer + LY_BOUNDS, (uint32_t)u->x0); wr16(u->layer + LY_BOUNDS + 2, (uint32_t)u->y0);
+    wr16(u->layer + LY_BOUNDS + 4, (uint32_t)u->x1); wr16(u->layer + LY_BOUNDS + 6, (uint32_t)u->y1);
+    wr16(u->layer + LY_WIDTH, (uint32_t)(u->x1 - u->x0 + 1)); wr16(u->layer + LY_HEIGHT, (uint32_t)(u->y1 - u->y0 + 1));
+}
+
+/* the layer's new area: its backfill hook, else pen 0 (LAYERS_NOBACKFILL: nothing) */
+static void ul_fill(ulayer_t *u, int x0, int y0, int x1, int y1)
+{
+    uint32_t hook = rd32(u->layer + LY_BACKFILL);
+    if (hook == LAYERS_NOBACKFILL || x1 < x0 || y1 < y0) return;
+    tgt_t t;
+    if (hook && mem_valid(hook, 16) && rd32(hook + 8)) {
+        static uint32_t msg;
+        if (!msg) msg = mem_alloc(20, MEMF_PUBLIC | MEMF_CLEAR);
+        wr32(msg, u->layer);
+        wr16(msg + 4, (uint32_t)(u->x0 + x0)); wr16(msg + 6, (uint32_t)(u->y0 + y0));
+        wr16(msg + 8, (uint32_t)(u->x0 + x1)); wr16(msg + 10, (uint32_t)(u->y0 + y1));
+        wr32(msg + 12, (uint32_t)x0); wr32(msg + 16, (uint32_t)y0);
+        cpu_t *c = &g_cpu;
+        uint32_t sd[8], sa[8];
+        memcpy(sd, c->d, sizeof sd); memcpy(sa, c->a, sizeof sa);
+        c->a[0] = hook; c->a[1] = msg; c->a[2] = u->rp;
+        cpu_call(c, rd32(hook + 8));
+        memcpy(c->d, sd, sizeof sd); memcpy(c->a, sa, sizeof sa);
+        return;
+    }
+    if (tgt_get(u->rp, &t)) t_fill(&t, x0, y0, x1, y1, 0, 0);
+}
+
+static uint32_t ul_create(uint32_t li, uint32_t bm, int x0, int y0, int x1, int y1, uint32_t flags,
+                          uint32_t hook, uint32_t sbm, int front)
+{
+    int i = 0;
+    while (i < MAXUL && uls[i].layer) i++;
+    if (i == MAXUL || !bm || !mem_valid(bm, 40) || x1 < x0 || y1 < y0) return 0;
+    ulayer_t *u = &uls[i];
+    memset(u, 0, sizeof *u);
+    u->layer = mem_alloc(160, MEMF_PUBLIC | MEMF_CLEAR);
+    u->rp = mem_alloc(RP_SIZE, MEMF_PUBLIC);
+    if (!u->layer || !u->rp) return 0;
+    gfx_init_rastport(u->rp);
+    wr32(u->rp + RP_LAYER, u->layer);
+    wr32(u->rp + RP_BITMAP, sbm ? sbm : bm);
+    u->bm = bm; u->li = li;
+    u->x0 = x0; u->y0 = y0; u->x1 = x1; u->y1 = y1;
+    wr32(u->layer + LY_RP, u->rp);
+    wr16(u->layer + LY_FLAGS, flags);
+    wr32(u->layer + LY_SUPERBM, sbm);
+    wr32(u->layer + LY_LAYERINFO, li);
+    wr32(u->layer + LY_BACKFILL, hook);
+    if (li && mem_valid(li, 4)) {                   /* Layer_Info.top_layer: front to back */
+        uint32_t top = rd32(li);
+        if (front || !top) {
+            wr32(u->layer + LY_BACK, top);
+            if (top) wr32(top + LY_FRONT, u->layer);
+            wr32(li, u->layer);
+        } else {
+            uint32_t l = top;
+            while (rd32(l + LY_BACK)) l = rd32(l + LY_BACK);
+            wr32(l + LY_BACK, u->layer);
+            wr32(u->layer + LY_FRONT, l);
+        }
+    }
+    ul_bind(u);
+    if (front) ul_save(u, 0);
+    ul_fill(u, 0, 0, x1 - x0, y1 - y0);
+    gfx_after_draw();
+    return u->layer;
+}
+
+static void ul_delete(ulayer_t *u)
+{
+    if (u->spix) ul_save(u, 1);
+    gfx_unbind(u->rp);
+    if (u->li && mem_valid(u->li, 4)) {
+        uint32_t f = rd32(u->layer + LY_FRONT), b = rd32(u->layer + LY_BACK);
+        if (f) wr32(f + LY_BACK, b); else if (rd32(u->li) == u->layer) wr32(u->li, b);
+        if (b) wr32(b + LY_FRONT, f);
+    }
+    gfx_forget_layer(u->layer);
+    mem_free(u->rp, RP_SIZE);
+    mem_free(u->layer, 160);
+    free(u->spix); free(u->srgb);
+    memset(u, 0, sizeof *u);
+    gfx_after_draw();
+}
+
+NATIVE(ly_CreateUpfrontLayer) { D(0) = ul_create(A(0), A(1), (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), D(4), 0, A(2), 1); return 0; }
+NATIVE(ly_CreateBehindLayer) { D(0) = ul_create(A(0), A(1), (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), D(4), 0, A(2), 0); return 0; }
+NATIVE(ly_CreateUpfrontHookLayer) { D(0) = ul_create(A(0), A(1), (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), D(4), A(3), A(2), 1); return 0; }
+NATIVE(ly_CreateBehindHookLayer) { D(0) = ul_create(A(0), A(1), (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), D(4), A(3), A(2), 0); return 0; }
+
+NATIVE(ly_DeleteLayer)
+{
+    ulayer_t *u = ul_find(A(1));
+    if (u) ul_delete(u);
+    D(0) = u ? DOSTRUE : 0;
+    return 0;
+}
+
+/* MoveLayer / SizeLayer / MoveSizeLayer: the new place is filled again */
+static int ul_movesize(uint32_t layer, int dx, int dy, int dw, int dh)
+{
+    ulayer_t *u = ul_find(layer);
+    if (!u) return 0;
+    if (u->x1 + dw < u->x0 || u->y1 + dh < u->y0) return 0;
+    int front = u->spix != NULL, ow = u->x1 - u->x0 + 1, oh = u->y1 - u->y0 + 1;
+    if (front) ul_save(u, 1);
+    u->x0 += dx; u->y0 += dy; u->x1 += dx + dw; u->y1 += dy + dh;
+    ul_bind(u);
+    if (front) ul_save(u, 0);
+    int w = u->x1 - u->x0 + 1, h = u->y1 - u->y0 + 1;
+    if (dx || dy) ul_fill(u, 0, 0, w - 1, h - 1);      /* moved: the program redraws it */
+    else {
+        if (w > ow) ul_fill(u, ow, 0, w - 1, h - 1);
+        if (h > oh) ul_fill(u, 0, oh, w - 1, h - 1);
+    }
+    gfx_after_draw();
+    return 1;
+}
+
+NATIVE(ly_MoveLayer) { D(0) = ul_movesize(A(1), (int16_t)D(0), (int16_t)D(1), 0, 0) ? DOSTRUE : 0; return 0; }
+NATIVE(ly_SizeLayer) { D(0) = ul_movesize(A(1), 0, 0, (int16_t)D(0), (int16_t)D(1)) ? DOSTRUE : 0; return 0; }
+NATIVE(ly_MoveSizeLayer) { D(0) = ul_movesize(A(0), (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3)) ? DOSTRUE : 0; return 0; }
+NATIVE(ly_UpfrontLayer) { D(0) = ul_find(A(1)) ? DOSTRUE : 0; return 0; }
+NATIVE(ly_BehindLayer) { D(0) = ul_find(A(1)) ? DOSTRUE : 0; return 0; }
+
+/* BltTemplate: a one-bit template drawn with the RastPort's pens and mode,
+   as Text draws a glyph */
+NATIVE(g_BltTemplate)
+{
+    uint32_t src = A(0), rp = A(1);
+    int sx = (int16_t)D(0), mod = (int16_t)D(1), dx = (int16_t)D(2), dy = (int16_t)D(3);
+    int w = (int16_t)D(4), h = (int16_t)D(5);
+    tgt_t t;
+    if (w > 0 && h > 0 && w <= 4096 && h <= 4096 && tgt_get(rp, &t)) {
+        int fg = rd8(rp + RP_FGPEN), bg = rd8(rp + RP_BGPEN), mode = rp_mode(rp);
+        int jam2 = mode & JAM2, compl = mode & COMPLEMENT, inv = (mode & INVERSVID) != 0;
+        for (int r = 0; r < h; r++) {
+            uint32_t row = src + (uint32_t)(r * mod);
+            for (int c = 0; c < w; c++) {
+                int bit = sx + c;
+                uint32_t a = row + (uint32_t)(bit >> 3);
+                int on = mem_valid(a, 1) && (rd8(a) & (0x80 >> (bit & 7)));
+                if (inv) on = !on;
+                if (on) tput(&t, dx + c, dy + r, compl ? 0 : fg, compl);
+                else if (jam2 && !compl) tput(&t, dx + c, dy + r, bg, 0);
+            }
+        }
+    }
+    gfx_after_draw();
+    return 0;
+}
+
+/* ExtendFont: give the font a TextFontExtension (in tf_Message.mn_ReplyPort) */
+NATIVE(g_ExtendFont)
+{
+    uint32_t tf = A(0);
+    D(0) = 0;
+    if (!tf || !mem_valid(tf, 52)) return 0;
+    uint32_t ext = rd32(tf + 14);
+    if (ext && mem_valid(ext, 24) && rd16(ext) == 0xF00D && rd32(ext + 4) == tf) { D(0) = DOSTRUE; return 0; }
+    ext = mem_alloc(24, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!ext) return 0;
+    wr16(ext, 0xF00D);                               /* tfe_MatchWord */
+    wr32(ext + 4, tf);                               /* tfe_BackPtr */
+    wr32(ext + 8, rd32(tf + 14));                    /* tfe_OrigReplyPort */
+    wr32(ext + 12, A(1));                            /* tfe_Tags */
+    wr32(tf + 14, ext);
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(g_StripFont)
+{
+    uint32_t tf = A(0), ext = tf && mem_valid(tf, 52) ? rd32(tf + 14) : 0;
+    if (ext && mem_valid(ext, 24) && rd16(ext) == 0xF00D && rd32(ext + 4) == tf) {
+        wr32(tf + 14, rd32(ext + 8));
+        mem_free(ext, 24);
+    }
+    return 0;
+}
+
 void gfx_init(void)
 {
     hle_register("graphics.library", gfx_natives);
     hle_register("diskfont.library", diskfont_natives);
     static const native_def_t gfx_layers_natives[] = { { "InstallClipRegion", ly_InstallClipRegion },
-        { "BeginUpdate", ly_BeginUpdate }, { "EndUpdate", ly_EndUpdate }, { 0, 0 } };
+        { "BeginUpdate", ly_BeginUpdate }, { "EndUpdate", ly_EndUpdate },
+        { "CreateUpfrontLayer", ly_CreateUpfrontLayer }, { "CreateBehindLayer", ly_CreateBehindLayer },
+        { "CreateUpfrontHookLayer", ly_CreateUpfrontHookLayer }, { "CreateBehindHookLayer", ly_CreateBehindHookLayer },
+        { "DeleteLayer", ly_DeleteLayer }, { "MoveLayer", ly_MoveLayer }, { "SizeLayer", ly_SizeLayer },
+        { "MoveSizeLayer", ly_MoveSizeLayer }, { "UpfrontLayer", ly_UpfrontLayer }, { "BehindLayer", ly_BehindLayer },
+        { 0, 0 } };
     hle_register("layers.library", gfx_layers_natives);
     rtg_init();
     if (!default_font) default_font = 0;      /* created when graphics.library opens */

@@ -566,6 +566,29 @@ NATIVE(i_LockPubScreen)
     return 0;
 }
 
+/* GetPrefs / GetDefPrefs: Intuition's default Preferences (1.x layout) */
+NATIVE(i_GetPrefs)
+{
+    uint32_t p = A(0);
+    int n = (int16_t)D(0);
+    uint8_t d[232];
+    memset(d, 0, sizeof d);
+    d[0] = 8;                                       /* FontHeight: TOPAZ_EIGHTY */
+    d[3] = 0x96; d[2] = 0x25;                       /* BaudRate 9600 */
+    d[11] = 0x00; d[9] = 0xC3; d[10] = 0x50;        /* KeyRptSpeed 0.05 s */
+    d[19] = 0x00; d[17] = 0x07; d[18] = 0xA1; d[19] = 0x20;   /* KeyRptDelay 0.5 s */
+    d[25] = 0x07; d[26] = 0xA1; d[27] = 0x20;       /* DoubleClick 0.5 s */
+    d[109] = 1;                                     /* PointerTicks */
+    static const uint16_t col[4] = { 0x0AAA, 0x0000, 0x0FFF, 0x068B };   /* color0..3 */
+    for (int i = 0; i < 4; i++) { d[110 + 2 * i] = (uint8_t)(col[i] >> 8); d[111 + 2 * i] = (uint8_t)col[i]; }
+    d[102] = 0x0E; d[103] = 0x44; d[104] = 0x00; d[105] = 0x00; d[106] = 0x0E; d[107] = 0xEC;   /* pointer colours */
+    if (p && n > 0) for (int i = 0; i < n && i < (int)sizeof d; i++) if (mem_valid(p + (uint32_t)i, 1)) wr8(p + (uint32_t)i, d[i]);
+    D(0) = p;
+    return 0;
+}
+
+NATIVE(i_SetMouseQueue) { D(0) = 5; return 0; }   /* the old length */
+
 NATIVE(i_OpenWorkBench) { wb_init(); D(0) = wb.guest; return 0; }
 
 /* LockPubScreenList: a List with the Workbench's PubScreenNode (the one
@@ -2616,6 +2639,82 @@ static void screen_writeback(gscreen_t *s, const uint32_t *before, const uint32_
     s->zdirty = 1;
 }
 
+/* BltBitMap() into or out of a screen's BitMap meets the screen as shown.
+   SS_PULL: the screen's layer takes, in the box, the pixels of the windows over
+   it (what was there is kept aside); SS_PUSH: each pixel of the box under a
+   window goes back into that window and the layer gets its own back;
+   SS_RESTORE: the layer gets its own back only (the box was just read). */
+static struct { gscreen_t *s; int x0, y0, x1, y1; uint8_t *pix; uint32_t *rgb; } sync_stk[4];
+static int sync_n;
+
+static int top_window_at(iwin_t **list, int n, int x, int y)
+{
+    for (int k = n - 1; k >= 0; k--) {
+        iwin_t *u = list[k];
+        if (x >= u->x && y >= u->y && x < u->x + u->cv->w && y < u->y + u->cv->h) return k;
+    }
+    return -1;
+}
+
+static void screen_sync(gscreen_t *s, int x0, int y0, int x1, int y1, int mode)
+{
+    canvas_t *bg = s->bg;
+    iwin_t *list[MAXWIN];
+    int n = bg ? screen_windows(s, list) : 0;
+    if (mode == SS_PULL) {
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (bg && x1 >= bg->w) x1 = bg->w - 1;
+        if (bg && y1 >= bg->h) y1 = bg->h - 1;
+        if (sync_n == 4) return;
+        int i = sync_n++;
+        sync_stk[i].s = s; sync_stk[i].pix = NULL; sync_stk[i].rgb = NULL;
+        sync_stk[i].x0 = x0; sync_stk[i].y0 = y0; sync_stk[i].x1 = x1; sync_stk[i].y1 = y1;
+        if (!n || x1 < x0 || y1 < y0) return;            /* nothing covers the layer */
+        int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        sync_stk[i].pix = malloc((size_t)w * h);
+        if (bg->rgb) sync_stk[i].rgb = malloc((size_t)w * h * 4);
+        for (int y = 0; y < h; y++) {
+            memcpy(sync_stk[i].pix + (size_t)y * w, bg->pix + (size_t)(y0 + y) * bg->w + x0, (size_t)w);
+            if (bg->rgb) memcpy(sync_stk[i].rgb + (size_t)y * w, bg->rgb + (size_t)(y0 + y) * bg->w + x0, (size_t)w * 4);
+        }
+        for (int k = 0; k < n; k++) {                    /* bottom to top: the topmost pixel stays */
+            iwin_t *u = list[k];
+            if (bg->rgb && !u->cv->rgb) canvas_want_rgb(u->cv);
+            cv_copy(bg, x0 > u->x ? x0 : u->x, y0 > u->y ? y0 : u->y, u->cv,
+                    (x0 > u->x ? x0 : u->x) - u->x, (y0 > u->y ? y0 : u->y) - u->y,
+                    (x1 < u->x + u->cv->w - 1 ? x1 : u->x + u->cv->w - 1) - (x0 > u->x ? x0 : u->x) + 1,
+                    (y1 < u->y + u->cv->h - 1 ? y1 : u->y + u->cv->h - 1) - (y0 > u->y ? y0 : u->y) + 1);
+        }
+        return;
+    }
+    if (!sync_n || sync_stk[sync_n - 1].s != s) return;
+    int i = --sync_n;
+    x0 = sync_stk[i].x0; y0 = sync_stk[i].y0; x1 = sync_stk[i].x1; y1 = sync_stk[i].y1;
+    uint8_t *sp = sync_stk[i].pix;
+    uint32_t *sr = sync_stk[i].rgb;
+    if (!sp) return;
+    int w = x1 - x0 + 1;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            int k = top_window_at(list, n, x, y);
+            if (k < 0) continue;
+            size_t o = (size_t)y * bg->w + x, so = (size_t)(y - y0) * w + (x - x0);
+            if (mode == SS_PUSH) {
+                canvas_t *wc = list[k]->cv;
+                size_t wo = (size_t)(y - list[k]->y) * wc->w + (x - list[k]->x);
+                wc->pix[wo] = bg->pix[o];
+                if (wc->rgb) wc->rgb[wo] = bg->rgb ? bg->rgb[o] : s->pal[bg->pix[o]];
+                wc->dirty = 1;
+            }
+            bg->pix[o] = sp[so];
+            if (sr) bg->rgb[o] = sr[so];
+        }
+    free(sp);
+    free(sr);
+    if (mode == SS_PUSH) s->zdirty = 1;
+}
+
 static void compose_all(void)
 {
     for (int i = 0; i < 8; i++) if (cscreens[i] && cscreens[i]->bg) compose_screen(cscreens[i]);
@@ -2785,6 +2884,14 @@ static void handle_event(const disp_event_t *ev)
         return;
     }
     iwin_t *iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
+    if (ev->type == DE_KEY || ev->type == DE_TEXT)     /* keys go to the active window, wherever the pointer is */
+        for (int i = 0; i < MAXWIN; i++) {
+            iwin_t *w = wins[i];
+            if (w && w->active && w->layered && w->scr->cv && w->scr->cv->disp == ev->d) {
+                iw = w; wx = ev->x - w->x; wy = ev->y - w->y;
+                break;
+            }
+        }
     if (ev->type == DE_MOTION && !(ev->qual & 0x7000)) hold_iw = NULL;   /* a release went astray */
     if (ev->type == DE_BUTTON || (ev->type == DE_MOTION && hold_iw)) {
         /* while a button is held the window that took the press keeps the
@@ -3151,7 +3258,7 @@ static const native_def_t intuition_natives[] = {
     { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
     { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "InitRequester", i_InitRequester }, { "FreeRemember", i_FreeRemember },
-    { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench },
+    { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench }, { "GetPrefs", i_GetPrefs }, { "GetDefPrefs", i_GetPrefs }, { "SetMouseQueue", i_SetMouseQueue },
     { "AlohaWorkbench", i_Nop },   /* Workbench says hello: nothing to send it */
     { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },
@@ -3195,6 +3302,7 @@ void intui_init(void)
     hle_register("graphics.library", gel_natives);
     g_compose_hook = compose_all;
     g_screen_writeback = screen_writeback;
+    g_screen_sync = screen_sync;
 }
 
 void intui_lib_init(uint32_t base)

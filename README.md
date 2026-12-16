@@ -401,6 +401,43 @@ memoria a zero. All'uscita il codice di SAS/C rilegge una lista che sta in
 uno stack ormai sovrascritto: su un Amiga vero, senza MMU, quella lettura
 passa senza danni, e ora anche qui.
 
+### Personal Paint 7.1
+
+Personal Paint 7.1c di Cloanto (che ne permette l'uso privato e non
+commerciale, ma non la ridistribuzione: non è nel repository) gira senza
+modifiche: si disegna a mano libera, con linee, cerchi e rettangoli nei
+colori della tavolozza, i menu si aprono portando il puntatore sulla riga
+più alta dello schermo e premendo il tasto destro, come su un Amiga vero, e
+il requester di salvataggio scrive un IFF ILBM corretto (ByteRun1, 640×512 a
+8 colori, letto e ridisegnato fuori da ami68x identico). Carica anche le
+immagini, riaprendo lo schermo nel formato giusto (`Clown.pic`, 320×200 a
+256 colori). Per arrivarci sono servite:
+
+* la lista `MemList` di ExecBase, con un `MemHeader` per la memoria chip e
+  uno per la fast, e `mh_Free` sempre aggiornato: Personal Paint la legge
+  per decidere quanta memoria usare (senza, apriva in "Memory save mode");
+* le risorse di exec (`AddResource`, `OpenResource`, `RemResource`) e una
+  `draco.resource`: il DraCo è l'Amiga compatibile senza chip custom, come
+  ami68x, e le librerie di blitting di Personal Paint che la trovano fanno
+  tutto con la CPU e graphics.library invece di programmare il blitter a
+  `$DFF000`;
+* i layer creati dal programma su una BitMap qualsiasi
+  (`CreateUpfrontLayer`, `CreateBehindLayer`, le versioni con hook,
+  `DeleteLayer`, `MoveLayer`, `SizeLayer`, `UpfrontLayer`...), che Personal
+  Paint usa per disegnare nell'immagine; `BltTemplate`, `ExtendFont` e
+  `StripFont`, `GetPrefs` e `SetMouseQueue`;
+* `BltBitMap` dentro e fuori dalla BitMap di uno schermo vede lo schermo
+  come si mostra: quello che il programma copia nella BitMap finisce anche
+  nelle finestre che la coprono, e quello che ne legge viene dalle finestre
+  (Personal Paint copia lì l'immagine e calcola così l'evidenziazione delle
+  liste), mentre lo strato dello schermo sotto le finestre resta com'era;
+* i tasti vanno alla finestra attiva, non a quella sotto il puntatore, anche
+  sugli schermi dei programmi; e `DrawEllipse` con raggio zero disegna un
+  punto invece di non finire più.
+
+Il test `pittura` (vbcc, in `tests/run_gui.sh`) verifica tutte queste cose
+con un programma scritto apposta.
+
 Per indagare su programmi che si fermano: `-t` traccia le chiamate al
 sistema; con `AMI68X_PCTRACE=1` la Guru Meditation elenca gli ultimi 64
 blocchi eseguiti (tutti con `-i`) e il codice attorno al punto del crash;
@@ -855,8 +892,9 @@ tradotta inline.
 ## Limiti attuali
 
 * **Interfaccia grafica parziale:** solo font bitmap (niente font scalabili/outline); gli hook
-  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; dei layer veri c'è solo quanto serve alle finestre
-  (niente `CreateUpfrontLayer` per layer creati a mano).
+  `FilterFunc`/`HookFunc`/`IntuiMsgFunc` di ASL vengono ignorati; dei layer creati dal programma c'è quanto
+  serve a disegnarci, spostarli e toglierli (niente backing store dei layer
+  smart refresh né SuperBitMap su layer fatti a mano).
 * **Multitasking cooperativo:** i task cambiano solo dentro le chiamate al
   sistema, quindi un ciclo di puro calcolo che non chiama mai il sistema non
   cede il processore. Le priorità valgono come su exec: va avanti il task
@@ -879,7 +917,9 @@ tradotta inline.
   né collisioni).
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
-  richiede un emulatore completo: ami68x lo riconosce e lo dice.
+  richiede un emulatore completo: ami68x lo riconosce e lo dice. Per i
+  programmi che lo controllano ami68x si presenta come una macchina senza
+  chip custom (c'è la `draco.resource`, come sul DraCo).
 
 ## Prossimi passi
 

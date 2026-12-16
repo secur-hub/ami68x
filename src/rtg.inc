@@ -238,6 +238,7 @@ static rtglock_t rtglocks[MAXLOCK];
 static uint32_t next_lock_handle = 0x4C4F0001u;
 
 /* set by intuition: write a changed screen rectangle back into the window layers */
+void (*g_screen_sync)(gscreen_t *s, int x0, int y0, int x1, int y1, int mode);
 void (*g_screen_writeback)(gscreen_t *s, const uint32_t *before, const uint32_t *after, int w, int h);
 
 NATIVE(cgx_LockBitMapTagList)

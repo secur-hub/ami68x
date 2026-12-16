@@ -14,6 +14,7 @@ volatile int g_sigint;
 #define EB_ATTNFLAGS 296
 #define EB_DEVICELIST 350
 #define EB_LIBLIST 378
+#define EB_RESLIST 336
 #define EB_PORTLIST 392
 #define EB_SEMLIST 532
 
@@ -464,6 +465,8 @@ NATIVE(ex_AddPort)
 }
 
 NATIVE(ex_RemPort)  { list_remove(A(1)); return 0; }
+NATIVE(ex_AddResource)  { enqueue(g_execbase + EB_RESLIST, A(1)); return 0; }
+NATIVE(ex_OpenResource) { D(0) = find_name(g_execbase + EB_RESLIST, A(1)); return 0; }
 NATIVE(ex_FindPort) { D(0) = find_name(g_execbase + EB_PORTLIST, A(1)); return 0; }
 
 static uint32_t create_port(void)
@@ -1009,7 +1012,7 @@ static const native_def_t exec_natives[] = {
     { "CloseLibrary", ex_CloseLibrary }, { "SetFunction", ex_SetFunction }, { "SumLibrary", ex_Nop },
     { "AddDevice", ex_AddDevice }, { "RemDevice", ex_Zero }, { "OpenDevice", ex_OpenDevice }, { "CloseDevice", ex_CloseDevice },
     { "DoIO", ex_DoIO }, { "SendIO", ex_SendIO }, { "CheckIO", ex_CheckIO }, { "WaitIO", ex_WaitIO }, { "AbortIO", ex_AbortIO },
-    { "AddResource", ex_Nop }, { "RemResource", ex_Nop }, { "OpenResource", ex_Zero },
+    { "AddResource", ex_AddResource }, { "RemResource", ex_Remove }, { "OpenResource", ex_OpenResource },
     { "RawIOInit", ex_Nop }, { "RawMayGetChar", ex_RawMayGetChar }, { "RawPutChar", ex_RawPutChar },
     { "RawDoFmt", ex_RawDoFmt }, { "GetCC", ex_GetCC }, { "TypeOfMem", ex_TypeOfMem },
     { "Procure", ex_Zero }, { "Vacate", ex_Nop }, { "OpenLibrary", ex_OpenLibrary },
@@ -1078,6 +1081,31 @@ void exec_init(void)
     static const int lists[] = { 322, 336, 350, 364, 378, 392, 406, 420, 532 };
     for (unsigned i = 0; i < sizeof lists / sizeof *lists; i++) list_init(eb + lists[i]);
     list_addtail(eb + EB_LIBLIST, eb);
+    {   /* MemList: fast RAM first, as exec sorts it by priority */
+        static const char *const nm[2] = { "chip memory", "expansion memory" };
+        uint32_t h[2];
+        for (int i = 1; i >= 0; i--) {
+            h[i] = mem_alloc(32, MEMF_PUBLIC | MEMF_CLEAR);
+            wr8(h[i] + LN_TYPE, 10);                       /* NT_MEMORY */
+            wr8(h[i] + LN_PRI, i ? 0 : (uint32_t)-10);
+            wr32(h[i] + LN_NAME, guest_strdup(nm[i]));
+            wr16(h[i] + 14, i ? 1 | 4 : 1 | 2);            /* MEMF_PUBLIC|MEMF_FAST / |MEMF_CHIP */
+            wr32(h[i] + 20, i ? FAST_BASE : 0x1000);       /* mh_Lower */
+            wr32(h[i] + 24, i ? FAST_BASE + g_fast_size : CHIP_BASE + CHIP_SIZE);   /* mh_Upper */
+            list_addtail(eb + 322, h[i]);
+        }
+        mem_set_headers(h[0], h[1]);
+    }
+    {   /* draco.resource: the DraCo is the Amiga-compatible machine without
+           custom chips, as ami68x is. Programs that look for it (Personal
+           Paint's blitting libraries, for one) then do all their drawing with
+           the CPU and graphics.library instead of programming the blitter. */
+        uint32_t r = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
+        wr8(r + LN_TYPE, 8);                                   /* NT_RESOURCE */
+        wr32(r + LN_NAME, guest_strdup("draco.resource"));
+        wr16(r + 16, 34);                                      /* lib_PosSize */
+        enqueue(eb + EB_RESLIST, r);
+    }
 
 #ifdef _WIN32
     signal(SIGINT, on_sigint);

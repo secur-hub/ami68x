@@ -92,6 +92,23 @@ void mem_alloc_init(void)
 
 static inline uint32_t round8(uint32_t n) { return (n + 7) & ~7u; }
 
+/* ExecBase->MemList: a MemHeader per heap, mh_Free kept up to date (some
+   programs read it there instead of calling AvailMem) */
+static uint32_t memhdr[2], used[2];
+
+static void mh_update(int i)
+{
+    if (memhdr[i]) wr32(memhdr[i] + 28, heaps[i].hi - heaps[i].lo - used[i]);
+}
+
+void mem_set_headers(uint32_t chip, uint32_t fast)
+{
+    memhdr[0] = chip; memhdr[1] = fast;
+    mh_update(0); mh_update(1);
+}
+
+static int heap_of(uint32_t a) { return a >= heaps[1].lo && a < heaps[1].hi; }
+
 /* Small blocks (up to QMAX bytes) are kept on per-size free lists when
  * freed and handed out again first: programs allocate and free lots of
  * small, equal-sized blocks, and the span list stays short.  The lists are
@@ -135,6 +152,7 @@ uint32_t mem_alloc(uint32_t size, uint32_t flags)
     if (!(flags & MEMF_CHIP)) a = heap_take(1, n, rev);
     if (!a) a = heap_take(0, n, rev);
     if (a && (flags & MEMF_CLEAR)) memset(H(a), 0, n);
+    if (a) { int i = heap_of(a); used[i] += n; mh_update(i); }
     return a;
 }
 
@@ -144,6 +162,8 @@ void mem_free(uint32_t addr, uint32_t size)
     uint32_t n = round8(size);
     for (int i = 0; i < 2; i++) {
         if (addr >= heaps[i].lo && addr + n <= heaps[i].hi) {
+            used[i] -= n < used[i] ? n : used[i];
+            mh_update(i);
             if (n <= QMAX && !(addr & 7)) {
                 wr32(addr, qhead[i][n / 8]);
                 qhead[i][n / 8] = addr;
