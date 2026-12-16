@@ -211,7 +211,8 @@ static int bo_builtin(uint32_t cl)
 static int bo_isa(uint32_t obj, int id)
 {
     if (!obj || !bo_class[id]) return 0;
-    for (uint32_t cl = OCLASS(obj); cl; cl = rd32(cl + CL_SUPER)) if (cl == bo_class[id]) return 1;
+    if (!mem_valid(obj - 4, 4)) return 0;
+    for (uint32_t cl = OCLASS(obj); cl && mem_valid(cl, CL_SUPER + 4); cl = rd32(cl + CL_SUPER)) if (cl == bo_class[id]) return 1;
     return 0;
 }
 
@@ -236,7 +237,17 @@ static uint32_t bo_call(uint32_t cl, uint32_t obj, uint32_t msg)
     return r;
 }
 
-static uint32_t bo_do(uint32_t obj, uint32_t msg) { return obj ? bo_call(OCLASS(obj), obj, msg) : 0; }
+/* Intuition sends the gadget methods (GM_*, ids below 0x100) to the hook in
+ * Gadget.MutualExclude, which gadgetclass points at the object's class: a
+ * program may make a GTYP_CUSTOMGADGET by hand with a hook of its own (the
+ * Commodore Installer does), with no BOOPSI object around it */
+static uint32_t bo_do(uint32_t obj, uint32_t msg)
+{
+    if (!obj) return 0;
+    uint32_t hook = rd32(obj + 30);
+    if (rd32(msg) < 0x100 && hook && hook != OCLASS(obj) && mem_valid(hook, 16)) return bo_call(hook, obj, msg);
+    return bo_call(OCLASS(obj), obj, msg);
+}
 static uint32_t bo_super(uint32_t cl, uint32_t obj, uint32_t msg) { return bo_call(rd32(cl + CL_SUPER), obj, msg); }
 
 /* a message in guest memory: up to 8 longwords */
@@ -1042,6 +1053,7 @@ static uint32_t bo_dispatch(uint32_t cl, uint32_t o, uint32_t msg)
             uint32_t ob = bo_super(cl, o, msg);
             if (!ob) return 0;
             wr16(ob + G_TYPE, 5);                          /* GTYP_CUSTOMGADGET */
+            wr32(ob + 30, OCLASS(ob));                     /* MutualExclude: the dispatcher hook */
             wr16(ob + G_FLAGS, GFLG_EXTENDED | 3);
             gadget_set(ob, rd32(msg + 4), 1);
             return ob;
@@ -1605,8 +1617,30 @@ NATIVE(i_DoGadgetMethodA)
     return 0;
 }
 
-NATIVE(i_ObtainGIRPort) { D(0) = A(0) ? rd32(A(0) + 12) : 0; return 0; }
-NATIVE(i_ReleaseGIRPort) { gfx_after_draw(); return 0; }
+/* a gadget draws in a copy of the window's RastPort, as on the Amiga: what it
+ * changes there (pens, an area pattern for ghosting) stays out of the window's */
+#define GIR_MAX 16
+static uint32_t gir_rp[GIR_MAX];
+static int gir_used[GIR_MAX];
+static uint32_t gir_obtain(uint32_t rp)
+{
+    if (!rp) return 0;
+    for (int i = 0; i < GIR_MAX; i++) {
+        if (gir_used[i]) continue;
+        if (!gir_rp[i]) gir_rp[i] = mem_alloc(100, MEMF_PUBLIC | MEMF_CLEAR);
+        for (uint32_t k = 0; k < 100; k += 4) wr32(gir_rp[i] + k, rd32(rp + k));
+        gir_used[i] = 1;
+        return gir_rp[i];
+    }
+    return rp;                                             /* too deep: the window's own */
+}
+static void gir_release(uint32_t rp)
+{
+    for (int i = 0; i < GIR_MAX; i++) if (gir_used[i] && gir_rp[i] == rp) gir_used[i] = 0;
+}
+
+NATIVE(i_ObtainGIRPort) { D(0) = A(0) ? gir_obtain(rd32(A(0) + 12)) : 0; return 0; }
+NATIVE(i_ReleaseGIRPort) { gir_release(A(0)); gfx_after_draw(); return 0; }
 
 NATIVE(i_PointInImage)
 {
@@ -1634,8 +1668,10 @@ static const native_def_t boopsi_natives[] = {
 /* GM_RENDER for a custom gadget */
 static void bo_render(iwin_t *iw, uint32_t g, int how)
 {
-    uint32_t w[4] = { GM_RENDER, gad_info(iw), gad_rp(iw), (uint32_t)how };
+    uint32_t rp = gir_obtain(gad_rp(iw));
+    uint32_t w[4] = { GM_RENDER, gad_info(iw), rp, (uint32_t)how };
     bo_do_n(g, 4, w);
+    gir_release(rp);
 }
 
 /* an InputEvent for GM_GOACTIVE / GM_HANDLEINPUT */

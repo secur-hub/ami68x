@@ -1769,6 +1769,64 @@ NATIVE(dos_DateToStr)
     return 0;
 }
 
+/* StrToDate(struct DateTime *): the date and time strings back to a DateStamp */
+NATIVE(dos_StrToDate)
+{
+    uint32_t dt = D(1);
+    static const char *mon[] = { "jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec" };
+    static const char *wd[] = { "sunday","monday","tuesday","wednesday","thursday","friday","saturday" };
+    int fmt = rd8(dt + 12), ok = 1;
+    time_t now = time(NULL);
+    int64_t days = (int64_t)rd32(dt), mins = (int64_t)rd32(dt + 4), ticks = (int64_t)rd32(dt + 8);
+    if (rd32(dt + 18)) {
+        char *s = host_str(rd32(dt + 18));
+        int a = 0, b = 0, y = 0;
+        char m[16] = "";
+        int64_t today = (int64_t)((now - AMIGA_EPOCH) / 86400);
+        if (!strcasecmp(s, "today")) days = today;
+        else if (!strcasecmp(s, "yesterday")) days = today - 1;
+        else if (!strcasecmp(s, "tomorrow")) days = today + 1;
+        else {
+            int w = -1;
+            for (int i = 0; i < 7; i++) if (!strcasecmp(s, wd[i])) w = i;
+            if (w >= 0) {                              /* the last such day */
+                struct tm tm; time_t t = now; gmtime_r(&t, &tm);
+                int back = (tm.tm_wday - w + 7) % 7;
+                days = today - (back ? back : 7);
+            } else {
+                int mo = -1, d = 0, yr = 0;
+                if (fmt == 0 && sscanf(s, "%d-%15[^-]-%d", &a, m, &y) == 3) {
+                    for (int i = 0; i < 12; i++) if (!strncasecmp(m, mon[i], 3)) mo = i;
+                    d = a; yr = y;
+                } else if (sscanf(s, "%d-%d-%d", &a, &b, &y) == 3) {
+                    if (fmt == 1) { yr = a; mo = b - 1; d = y; }        /* FORMAT_INT yy-mm-dd */
+                    else if (fmt == 2) { mo = a - 1; d = b; yr = y; }   /* USA mm-dd-yy */
+                    else { d = a; mo = b - 1; yr = y; }                 /* CDN dd-mm-yy */
+                }
+                if (mo < 0 || mo > 11 || d < 1 || d > 31) ok = 0;
+                else {
+                    if (yr < 100) yr += yr < 78 ? 2000 : 1900;
+                    int64_t yy = yr - (mo < 2), era = yy / 400, yoe = yy - era * 400;   /* days from the civil date */
+                    int64_t doy = (153 * (mo + (mo > 1 ? -2 : 10)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+                    days = era * 146097 + doe - 719468 - 2922;   /* 1970-01-01 = 0, the Amiga's 1978-01-01 = 2922 */
+                }
+            }
+        }
+        free(s);
+    }
+    if (ok && rd32(dt + 22)) {
+        char *s = host_str(rd32(dt + 22));
+        int h = 0, mi = 0, se = 0;
+        int n = sscanf(s, "%d:%d:%d", &h, &mi, &se);
+        if (n < 2 || h > 23 || mi > 59 || se > 59) ok = 0;
+        else { mins = h * 60 + mi; ticks = (int64_t)se * 50; }
+        free(s);
+    }
+    if (ok) { wr32(dt, (uint32_t)days); wr32(dt + 4, (uint32_t)mins); wr32(dt + 8, (uint32_t)ticks); }
+    D(0) = ok ? DOSTRUE : 0;
+    return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Patterns: AmigaDOS wildcards, matched by backtracking                */
 
@@ -2781,6 +2839,7 @@ NATIVE(dos_RemSegment)
     return 0;
 }
 
+static char *path_command(const char *name);
 static char *find_command(const char *name)
 {
     char *p;
@@ -2807,6 +2866,7 @@ static char *find_command(const char *name)
         if (is_file(p)) return p;
         free(p);
     }
+    if ((p = path_command(name))) return p;       /* Path's directories */
     const char *cdir = assign_lookup("C");
     if (cdir) {
         p = amiga_to_host(name, cdir);
@@ -3171,6 +3231,19 @@ static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
     while (*p == ' ' || *p == '\t') p++;
     if (!*p || *p == ';' || *p == '\n') return 0;
 
+    /* ">NIL: command": a redirection before the command goes after it */
+    if (*p == '>' || *p == '<') {
+        const char *q = p;
+        while (*q == '>' || *q == '<') q++;
+        while (*q == ' ') q++;
+        while (*q && *q != ' ' && *q != '\t') q++;
+        char moved[4096];
+        const char *rest = q;
+        while (*rest == ' ' || *rest == '\t') rest++;
+        snprintf(moved, sizeof moved, "%s %.*s", rest, (int)(q - p), p);
+        return shell_line(c, moved, in, out);
+    }
+
     /* Run <command>: in a process of its own */
     if (!strncasecmp(p, "run", 3) && (p[3] == ' ' || p[3] == '\t')) {
         int32_t num = spawn_shell(c, p + 4, 0, out, 0);
@@ -3258,14 +3331,446 @@ static int32_t shell_line(cpu_t *c, const char *line, uint32_t in, uint32_t out)
     return rc;
 }
 
+/* ---- scripts: Execute, the Startup-Sequence ----
+ * The Shell of AmigaOS 3.x runs these itself: If/Else/EndIf, Skip/Lab,
+ * FailAt, Quit, Set/SetEnv and $variables, Path, Execute with its .KEY
+ * template and <name$default> parameters. */
+
+static int32_t sh_last_rc;                         /* the last command's return code */
+
+/* the whole text of an Amiga file (malloc'd), NULL if it cannot be read */
+static char *read_amiga_text(const char *aname)
+{
+    uint32_t fh = open_amiga(aname, MODE_OLDFILE);
+    if (!fh) return NULL;
+    hfile_t *h = hf_get(fh);
+    size_t cap = 8192, n = 0;
+    char *b = malloc(cap);
+    for (;;) {
+        if (n + 4097 > cap) { cap *= 2; b = realloc(b, cap); }
+        int32_t r = hf_read(h, (uint8_t *)b + n, 4096);
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    hf_close(h);
+    b[n] = 0;
+    return b;
+}
+
+/* a variable: the Shell's local ones first, then ENV: */
+static char *sh_var(const char *name)
+{
+    var_t *v = var_find(name);
+    if (v) return strdup(v->value);
+    size_t len;
+    char *e = env_file_read("ENV", name, &len);
+    if (!e) {                                      /* ENV: on a handler's device */
+        char an[300];
+        snprintf(an, sizeof an, "ENV:%.290s", name);
+        if (assign_lookup("ENV")) return NULL;
+        e = read_amiga_text(an);
+        if (!e) return NULL;
+    }
+    char *nl = strchr(e, '\n');
+    if (nl) *nl = 0;
+    return e;
+}
+
+static void sh_set_local(const char *name, const char *val)
+{
+    var_t *v = var_find(name);
+    if (v) { free(v->value); v->value = strdup(val); }
+    else if (nvars < 128) { vars[nvars].name = strdup(name); vars[nvars].value = strdup(val); nvars++; }
+}
+
+static void sh_unset_local(const char *name)
+{
+    var_t *v = var_find(name);
+    if (!v) return;
+    free(v->name); free(v->value);
+    *v = vars[--nvars];
+}
+
+/* $name and ${name} replaced by their values (unknown ones stay) */
+static void sh_expand(const char *in, char *out, size_t max)
+{
+    size_t o = 0;
+    for (const char *p = in; *p && o < max - 1;) {
+        if (*p == '*' && p[1] == '$') { out[o++] = '$'; p += 2; continue; }
+        if (*p == '$' && (isalnum((unsigned char)p[1]) || p[1] == '_' || p[1] == '{')) {
+            const char *q = p + 1;
+            int br = *q == '{';
+            if (br) q++;
+            char nm[64];
+            size_t k = 0;
+            while ((isalnum((unsigned char)*q) || *q == '_' || *q == '.' ) && k < sizeof nm - 1) nm[k++] = *q++;
+            nm[k] = 0;
+            if (br && *q == '}') q++;
+            char *v = sh_var(nm);
+            if (v) {
+                for (char *t = v; *t && o < max - 1; t++) out[o++] = *t;
+                free(v);
+                p = q;
+                continue;
+            }
+        }
+        out[o++] = *p++;
+    }
+    out[o] = 0;
+}
+
+/* the words of a line, quotes taken off */
+static int sh_words(const char *line, char w[][256], int maxw)
+{
+    int n = 0;
+    const char *p = line;
+    while (*p && n < maxw) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == ';') break;
+        size_t k = 0;
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"') { if (*p == '*' && p[1]) { p++; if (*p == 'n' || *p == 'N') { if (k < 255) w[n][k++] = '\n'; p++; continue; } } if (k < 255) w[n][k++] = *p; p++; }
+            if (*p == '"') p++;
+        } else {
+            while (*p && *p != ' ' && *p != '\t') { if (k < 255) w[n][k++] = *p; p++; }
+        }
+        w[n++][k] = 0;
+    }
+    return n;
+}
+
+static int sh_exists(const char *name)
+{
+    uint32_t l = dos_lock_amiga(name);
+    if (!l) return 0;
+    any_unlock(l);
+    return 1;
+}
+
+/* If's condition */
+static int sh_condition(char w[][256], int n)
+{
+    int neg = 0, val = 0, r = 0, i = 1;
+    for (; i < n; i++) {
+        if (!strcasecmp(w[i], "NOT")) neg = !neg;
+        else if (!strcasecmp(w[i], "VAL")) val = 1;
+        else break;
+    }
+    if (i >= n) return neg;
+    if (!strcasecmp(w[i], "WARN")) r = sh_last_rc >= 5;
+    else if (!strcasecmp(w[i], "ERROR")) r = sh_last_rc >= 10;
+    else if (!strcasecmp(w[i], "FAIL")) r = sh_last_rc >= 20;
+    else if (!strcasecmp(w[i], "EXISTS")) r = i + 1 < n && sh_exists(w[i + 1]);
+    else if (i + 2 < n || (i + 2 <= n && i + 1 < n)) {
+        const char *a = w[i], *op = i + 1 < n ? w[i + 1] : "", *b = i + 2 < n ? w[i + 2] : "";
+        for (int k = i + 3; k < n; k++) if (!strcasecmp(w[k], "VAL")) val = 1;
+        if (!strcasecmp(op, "NOT")) { neg = !neg; op = b; b = i + 3 < n ? w[i + 3] : ""; }
+        long d = val ? strtol(a, NULL, 0) - strtol(b, NULL, 0) : strcasecmp(a, b);
+        if (!strcasecmp(op, "EQ")) r = d == 0;
+        else if (!strcasecmp(op, "GT")) r = d > 0;
+        else if (!strcasecmp(op, "GE")) r = d >= 0;
+    }
+    return neg ? !r : r;
+}
+
+/* Path [dir ...] [ADD|SHOW|RESET|REMOVE]: directories on the disks too */
+static char *sh_path[32];
+static int nsh_path;
+
+static char *path_command(const char *name)
+{
+    for (int i = 0; i < nsh_path; i++) {
+        char an[600];
+        size_t l = strlen(sh_path[i]);
+        snprintf(an, sizeof an, "%s%s%s", sh_path[i], l && sh_path[i][l - 1] != ':' ? "/" : "", name);
+        char *h = handler_command(an);
+        if (h) return h;
+        h = amiga_to_host(an, cur_dir_host());
+        if (is_file(h)) return h;
+        free(h);
+    }
+    return NULL;
+}
+
+static int32_t sh_path_cmd(char w[][256], int n, uint32_t out)
+{
+    int reset = 0, rem = 0, show = n == 1;
+    for (int i = 1; i < n; i++) {
+        if (!strcasecmp(w[i], "RESET")) reset = 1;
+        else if (!strcasecmp(w[i], "REMOVE")) rem = 1;
+        else if (!strcasecmp(w[i], "SHOW")) show = 1;
+    }
+    if (reset) { for (int i = 0; i < nsh_path; i++) free(sh_path[i]); nsh_path = 0; }
+    for (int i = 1; i < n; i++) {
+        if (!strcasecmp(w[i], "RESET") || !strcasecmp(w[i], "REMOVE") || !strcasecmp(w[i], "SHOW") ||
+            !strcasecmp(w[i], "ADD") || !strcasecmp(w[i], "QUIET")) continue;
+        int k = 0;
+        while (k < nsh_path && strcasecmp(sh_path[k], w[i])) k++;
+        if (rem) { if (k < nsh_path) { free(sh_path[k]); sh_path[k] = sh_path[--nsh_path]; } continue; }
+        if (k == nsh_path && nsh_path < 32) sh_path[nsh_path++] = strdup(w[i]);
+    }
+    if (show) {
+        out_str(out, "Current_Directory\n");
+        for (int i = 0; i < nsh_path; i++) { out_str(out, sh_path[i]); out_str(out, "\n"); }
+        out_str(out, "C:\n");
+    }
+    return 0;
+}
+
+static int32_t run_script_lines(cpu_t *c, char *text, const char *args, uint32_t in, uint32_t out, int as_file);
+
+/* Execute file [args]: its .KEY template filled from the arguments */
+static int32_t sh_execute(cpu_t *c, const char *file, const char *args, uint32_t in, uint32_t out)
+{
+    char *text = read_amiga_text(file);
+    if (!text) {
+        char s[400];
+        snprintf(s, sizeof s, "S:%.390s", file);
+        if (!strchr(file, ':')) text = read_amiga_text(s);
+    }
+    if (!text) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "EXECUTE: can't open %.300s\n", file);
+        out_str(out, msg);
+        dos_ioerr_set(ERROR_OBJECT_NOT_FOUND);
+        return 20;
+    }
+    int32_t rc = run_script_lines(c, text, args, in, out, 1);
+    free(text);
+    return rc;
+}
+
+/* the .KEY template's parameters: values from the arguments */
+typedef struct { char name[32]; int sw, key, req; char val[256]; int set; } shkey_t;
+
+static int sh_keys(const char *tmpl, const char *args, shkey_t *k, int maxk)
+{
+    int n = 0;
+    char t[512];
+    snprintf(t, sizeof t, "%s", tmpl);
+    for (char *save = NULL, *it = strtok_r(t, ",", &save); it && n < maxk; it = strtok_r(NULL, ",", &save)) {
+        while (*it == ' ') it++;
+        memset(&k[n], 0, sizeof k[n]);
+        char *sl = strchr(it, '/'), *eq = strchr(it, '=');
+        if (eq && (!sl || eq < sl)) *eq = 0;          /* NAME=ALIAS/K: the first name */
+        snprintf(k[n].name, sizeof k[n].name, "%.*s", sl ? (int)(sl - it) : (int)strlen(it), it);
+        for (char *q = sl; q && *q; q++) {
+            if (*q != '/') continue;
+            char f = (char)toupper((unsigned char)q[1]);
+            if (f == 'S') k[n].sw = 1; else if (f == 'K') k[n].key = 1; else if (f == 'A') k[n].req = 1;
+        }
+        n++;
+    }
+    char w[32][256];
+    int nw = sh_words(args, w, 32), used[32] = { 0 };
+    for (int i = 0; i < nw; i++)                      /* keywords and switches */
+        for (int j = 0; j < n; j++) {
+            size_t l = strlen(k[j].name);
+            if (!l || strncasecmp(w[i], k[j].name, l)) continue;
+            if (k[j].sw && !w[i][l]) { snprintf(k[j].val, sizeof k[j].val, "%s", k[j].name); k[j].set = used[i] = 1; break; }
+            if (w[i][l] == '=') { snprintf(k[j].val, sizeof k[j].val, "%s", w[i] + l + 1); k[j].set = used[i] = 1; break; }
+            if (!w[i][l] && i + 1 < nw && !k[j].sw) { snprintf(k[j].val, sizeof k[j].val, "%s", w[i + 1]); k[j].set = used[i] = used[i + 1] = 1; break; }
+        }
+    for (int i = 0, j = 0; i < nw; i++) {            /* the rest in order */
+        if (used[i]) continue;
+        while (j < n && (k[j].set || k[j].sw || k[j].key)) j++;
+        if (j >= n) break;
+        snprintf(k[j].val, sizeof k[j].val, "%.255s", w[i]);
+        k[j].set = 1;
+    }
+    return n;
+}
+
+/* <name>, <name$default> (with the script's own brackets and dollar) */
+static void sh_params(const char *in, char *out, size_t max, shkey_t *k, int nk, char bra, char ket, char dol, shkey_t *defs, int nd)
+{
+    size_t o = 0;
+    for (const char *p = in; *p && o < max - 1;) {
+        if (*p == bra) {
+            const char *e = strchr(p + 1, ket);
+            if (e) {
+                char nm[128], def[256] = "";
+                size_t l = (size_t)(e - p - 1);
+                if (l >= sizeof nm) l = sizeof nm - 1;
+                memcpy(nm, p + 1, l); nm[l] = 0;
+                char *d = strchr(nm, dol);
+                int hasdef = d != NULL;
+                if (d) { *d = 0; snprintf(def, sizeof def, "%s", d + 1); }
+                int known = 0;
+                const char *v = NULL;
+                for (int i = 0; i < nk; i++) if (!strcasecmp(k[i].name, nm)) { known = 1; if (k[i].set) v = k[i].val; }
+                if (!v) for (int i = 0; i < nd; i++) if (!strcasecmp(defs[i].name, nm)) { known = 1; v = defs[i].val; }
+                if (!strcmp(nm, "$$")) { known = 1; v = "1"; }
+                if (known || hasdef) {
+                    if (!v) v = def;
+                    for (; *v && o < max - 1; v++) out[o++] = *v;
+                    p = e + 1;
+                    continue;
+                }
+            }
+        }
+        out[o++] = *p++;
+    }
+    out[o] = 0;
+}
+
+/* commands that would program the Amiga's hardware, done by ami68x already */
+static int sh_skipped(const char *cmd)
+{
+    const char *b = cmd;
+    for (const char *q = cmd; *q; q++) if (*q == ':' || *q == '/') b = q + 1;
+    if (!strcasecmp(b, "SetPatch")) return 1;     /* patches for the ROM: ami68x's libraries need none */
+    return !strncasecmp(cmd, "DEVS:Monitors/", 14); /* monitor drivers: the display is the host's */
+}
+
+static int32_t run_script_lines(cpu_t *c, char *text, const char *args, uint32_t in, uint32_t out, int as_file)
+{
+    char *lines[4096];
+    int nl = 0;
+    for (char *save = NULL, *l = strtok_r(text, "\n", &save); l && nl < 4096; l = strtok_r(NULL, "\n", &save)) {
+        size_t k = strlen(l);
+        if (k && l[k - 1] == '\r') l[k - 1] = 0;
+        lines[nl++] = l;
+    }
+    shkey_t keys[32], defs[16];
+    int nk = 0, nd = 0, first = 0;
+    char bra = '<', ket = '>', dol = '$';
+    if (as_file) {                                 /* the directives at the top */
+        for (; first < nl && lines[first][0] == '.'; first++) {
+            char w[4][256];
+            int n = sh_words(lines[first], w, 4);
+            if (!n) continue;
+            if (!strcasecmp(w[0], ".KEY") || !strcasecmp(w[0], ".K")) {
+                const char *t = lines[first] + strlen(w[0]);
+                while (*t == ' ' || *t == '\t') t++;
+                nk = sh_keys(t, args ? args : "", keys, 32);
+            } else if ((!strcasecmp(w[0], ".BRA")) && n > 1) bra = w[1][0];
+            else if ((!strcasecmp(w[0], ".KET")) && n > 1) ket = w[1][0];
+            else if ((!strcasecmp(w[0], ".DOLLAR") || !strcasecmp(w[0], ".DOL")) && n > 1) dol = w[1][0];
+            else if ((!strcasecmp(w[0], ".DEF") || !strcasecmp(w[0], ".DEFAULT")) && n > 2 && nd < 16) {
+                snprintf(defs[nd].name, sizeof defs[nd].name, "%.31s", w[1]);
+                snprintf(defs[nd].val, sizeof defs[nd].val, "%s", w[2]);
+                nd++;
+            }
+        }
+    }
+    int failat = 10, depth = 0, off = 0;           /* off: If levels whose branch is not taken */
+    int32_t rc = 0;
+    unsigned char taken[64] = { 0 };
+    for (int i = first; i < nl; i++) {
+        if (shell_state()->end) break;
+        char pl[4096], line[4096], w[16][256];
+        if (as_file && nk + nd) sh_params(lines[i], pl, sizeof pl, keys, nk, bra, ket, dol, defs, nd);
+        else snprintf(pl, sizeof pl, "%s", lines[i]);
+        sh_expand(pl, line, sizeof line);
+        int n = sh_words(line, w, 16);
+        if (!n) continue;
+        const char *cmd = w[0];
+        if (!strcasecmp(cmd, "If")) {
+            if (depth < 64) { taken[depth] = !off && sh_condition(w, n); if (!taken[depth] && !off) off = depth + 1; }
+            depth++;
+            continue;
+        }
+        if (!strcasecmp(cmd, "Else")) {
+            if (depth && (!off || off == depth)) {
+                if (off == depth) { off = 0; taken[depth - 1] = 1; }
+                else off = depth;
+            }
+            continue;
+        }
+        if (!strcasecmp(cmd, "EndIf")) {
+            if (depth) { if (off == depth) off = 0; depth--; }
+            continue;
+        }
+        if (off) continue;
+        if (!strcasecmp(cmd, "Lab")) continue;
+        if (!strcasecmp(cmd, "Skip")) {
+            const char *lab = n > 1 && strcasecmp(w[1], "BACK") ? w[1] : "";
+            int back = n > 1 && !strcasecmp(w[n - 1], "BACK"), found = -1;
+            for (int j = back ? first : i + 1; j < nl && found < 0; j++) {
+                char lw[2][256];
+                int m = sh_words(lines[j], lw, 2);
+                if (m && !strcasecmp(lw[0], "Lab") && (!*lab || (m > 1 && !strcasecmp(lw[1], lab)))) found = j;
+            }
+            if (found < 0) { out_str(out, "SKIP: label not found\n"); rc = 10; break; }
+            i = found;
+            depth = 0; off = 0;
+            continue;
+        }
+        if (!strcasecmp(cmd, "Quit")) { rc = n > 1 ? atoi(w[1]) : 0; break; }
+        if (!strcasecmp(cmd, "FailAt")) {
+            if (n > 1) failat = atoi(w[1]);
+            else { char m[64]; snprintf(m, sizeof m, "Fail limit: %d\n", failat); out_str(out, m); }
+            continue;
+        }
+        int32_t r = 0;
+        if (!strcasecmp(cmd, "Set") || !strcasecmp(cmd, "SetEnv")) {
+            int env = !strcasecmp(cmd, "SetEnv");
+            if (n > 1) {
+                const char *v = line;                  /* the value: the rest of the line as written */
+                while (*v == ' ' || *v == '\t') v++;
+                v += strlen(cmd); while (*v == ' ' || *v == '\t') v++;
+                if (*v == '"') { v = w[2]; }
+                else { v += strlen(w[1]); while (*v == ' ' || *v == '\t') v++; }
+                char val[1024];
+                snprintf(val, sizeof val, "%s", n > 2 ? v : "");
+                size_t l = strlen(val);
+                while (l && (val[l - 1] == ' ' || val[l - 1] == '\t')) val[--l] = 0;
+                if (env) {
+                    char an[300];
+                    snprintf(an, sizeof an, "ENV:%.290s", w[1]);
+                    if (assign_lookup("ENV")) env_file_write("ENV", w[1], val, l);
+                    else { uint32_t fh = open_amiga(an, MODE_NEWFILE); if (fh) { out_str(fh, val); hf_close(hf_get(fh)); } }
+                } else sh_set_local(w[1], val);
+            }
+        } else if (!strcasecmp(cmd, "UnSet")) { if (n > 1) sh_unset_local(w[1]); }
+        else if (!strcasecmp(cmd, "UnSetEnv")) {
+            if (n > 1) { char an[300]; snprintf(an, sizeof an, "ENV:%.290s", w[1]); char *h = amiga_to_host(an, cur_dir_host()); if (h) { unlink(h); free(h); } }
+        } else if (!strcasecmp(cmd, "Get") || !strcasecmp(cmd, "GetEnv")) {
+            char *v = n > 1 ? (!strcasecmp(cmd, "Get") && var_find(w[1]) ? strdup(var_find(w[1])->value) : sh_var(w[1])) : NULL;
+            if (v) { out_str(out, v); out_str(out, "\n"); free(v); } else r = 5;
+        } else if (!strcasecmp(cmd, "Path")) r = sh_path_cmd(w, n, out);
+        else if (!strcasecmp(cmd, "Stack") || !strcasecmp(cmd, "Alias") || !strcasecmp(cmd, "UnAlias")) r = 0;
+        else if (!strcasecmp(cmd, "Ask")) r = 0;
+        else if (sh_skipped(cmd)) r = 0;
+        else {
+            const char *b = cmd;
+            for (const char *q = cmd; *q; q++) if (*q == ':' || *q == '/') b = q + 1;
+            if (!strcasecmp(b, "Execute") && n > 1) {
+                const char *a = strstr(line, w[1]);       /* the arguments after the file's name */
+                a = a ? a + strlen(w[1]) : "";
+                if (*a == '"') a++;
+                r = sh_execute(c, w[1], a, in, out);
+            } else {
+                r = shell_line(c, line, in, out);
+                if (r < 0) r = 20;
+            }
+        }
+        sh_last_rc = rc = r;
+        if (r >= failat) {
+            char m[300];
+            snprintf(m, sizeof m, "%.200s failed returncode %d\n", cmd, (int)r);
+            if (as_file) out_str(out, m);
+            break;
+        }
+    }
+    return rc;
+}
+
 static int32_t shell_script(cpu_t *c, const char *text, uint32_t in, uint32_t out)
 {
-    int32_t rc = 0;
-    char *copy = strdup(text), *save = NULL;
-    for (char *l = strtok_r(copy, "\n", &save); l; l = strtok_r(NULL, "\n", &save))
-        rc = shell_line(c, l, in, out);
+    char *copy = strdup(text);
+    int32_t rc = run_script_lines(c, copy, NULL, in, out, 0);
     free(copy);
     return rc;
+}
+
+/* ami68x -M DH0=disk.hdf DH0: boots the disk: its S:Startup-Sequence */
+int dos_boot_script(const char *file)
+{
+    uint32_t pr = cur_proc();
+    return sh_execute(&g_cpu, file, "", rd32(pr + PR_CIS), rd32(pr + PR_COS));
 }
 
 /* ------------------------------------------------------------------ */
@@ -3926,16 +4431,117 @@ NATIVE(dos_AssignPath)
     return 0;
 }
 
+/* Multi-directory assigns (Assign LIBS: SYS:Classes ADD): a name not
+ * found in the first directory is looked for in the ones added */
+typedef struct { char name[32]; char *dir[8]; int n; } multi_t;
+static multi_t multis[16];
+static int nmultis;
+
+static void multi_add(const char *name, const char *dir)
+{
+    multi_t *m = NULL;
+    for (int i = 0; i < nmultis && !m; i++) if (!strcasecmp(multis[i].name, name)) m = &multis[i];
+    if (!m && nmultis < 16) { m = &multis[nmultis++]; memset(m, 0, sizeof *m); snprintf(m->name, sizeof m->name, "%.31s", name); }
+    if (!m || m->n >= 8) return;
+    for (int i = 0; i < m->n; i++) if (!strcasecmp(m->dir[i], dir)) return;
+    m->dir[m->n++] = strdup(dir);
+}
+
+/* the k-th other spelling of an Amiga name through its assign's added directories */
+static int multi_alt(const char *aname, int k, char *out, size_t max)
+{
+    const char *colon = strchr(aname, ':');
+    if (!colon || colon == aname) return 0;
+    for (int i = 0; i < nmultis; i++) {
+        if (strlen(multis[i].name) != (size_t)(colon - aname) || strncasecmp(multis[i].name, aname, (size_t)(colon - aname))) continue;
+        if (k >= multis[i].n) return 0;
+        const char *d = multis[i].dir[k];
+        size_t l = strlen(d);
+        snprintf(out, max, "%s%s%s", d, l && d[l - 1] != ':' && colon[1] ? "/" : "", colon + 1);
+        return 1;
+    }
+    return 0;
+}
+
+int dos_multi_alt(const char *aname, int k, char *out, size_t max) { return multi_alt(aname, k, out, max); }
+
+/* a dos call taking a name in D1, tried again in the added directories */
+static int multi_retry(cpu_t *c, int (*fn)(cpu_t *))
+{
+    uint32_t name = D(1), d2 = D(2), d3 = D(3);
+    int r = fn(c);
+    if (D(0) || !nmultis || !name) return r;
+    char *n = host_str(name), alt[600];
+    for (int k = 0; multi_alt(n, k, alt, sizeof alt); k++) {
+        uint32_t g = guest_strdup(alt);
+        D(1) = g; D(2) = d2; D(3) = d3;
+        r = fn(c);
+        mem_free(g, (uint32_t)strlen(alt) + 1);
+        if (D(0)) break;
+    }
+    D(1) = name;
+    free(n);
+    return r;
+}
+
+NATIVE(dos_AssignAdd)
+{
+    char *name = host_str(D(1));
+    uint32_t g = mem_alloc(512, MEMF_PUBLIC | MEMF_CLEAR);
+    D(0) = 0;
+    if (D(2) && dos_call3(dos_NameFromLock, D(2), g, 512)) {
+        char *dir = host_str(g);
+        char an[40];
+        snprintf(an, sizeof an, "%.30s:", name);
+        uint32_t l = dos_lock_amiga(an);
+        if (l) { any_unlock(l); multi_add(name, dir); any_unlock(D(2)); }
+        else {                                  /* no such assign yet: this is the first directory */
+            uint32_t gn = guest_strdup(name);
+            dos_call3(dos_AssignLock, gn, D(2), 0);
+            mem_free(gn, (uint32_t)strlen(name) + 1);
+        }
+        free(dir);
+        D(0) = DOSTRUE;
+    }
+    mem_free(g, 512);
+    free(name);
+    return 0;
+}
+
+/* AssignLate/AssignPath to a handler's directory: a lock on it now */
+NATIVE(dos_AssignLate)
+{
+    char *name = host_str(D(1)), *path = host_str(D(2));
+    uint32_t l = dos_lock_amiga(path);
+    D(0) = 0;
+    if (l) {
+        uint32_t gn = guest_strdup(name);
+        D(0) = (uint32_t)dos_call3(dos_AssignLock, gn, l, 0);
+        mem_free(gn, (uint32_t)strlen(name) + 1);
+    }
+    free(name); free(path);
+    return 0;
+}
+
+static int dos_Open(cpu_t *c);
+static int dos_Lock(cpu_t *c);
+static int dos_LoadSeg(cpu_t *c);
+NATIVE(dos_Open_m) { return multi_retry(c, dos_Open); }
+NATIVE(dos_Lock_m) { return multi_retry(c, dos_Lock); }
+NATIVE(dos_LoadSeg_m) { return multi_retry(c, dos_LoadSeg); }
+
+NATIVE(dos_AddBuffers) { D(0) = DOSTRUE; dos_ioerr_set((uint32_t)(D(2) > 0 ? D(2) : 30)); return 0; }
+
 #include "dos_handler.inc"
 #include "adffs.inc"
 
 static const native_def_t dos_natives[] = {
-    { "Open", dos_Open }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
+    { "Open", dos_Open_m }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
     { "Input", dos_Input }, { "Output", dos_Output }, { "Seek", dos_Seek },
-    { "DeleteFile", dos_DeleteFile }, { "Rename", dos_Rename }, { "Lock", dos_Lock }, { "UnLock", dos_UnLock },
+    { "DeleteFile", dos_DeleteFile }, { "Rename", dos_Rename }, { "Lock", dos_Lock_m }, { "UnLock", dos_UnLock },
     { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info }, { "Inhibit", dos_Inhibit },
     { "CreateDir", dos_CreateDir }, { "CurrentDir", dos_CurrentDir }, { "IoErr", dos_IoErr },
-    { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg }, { "UnLoadSeg", dos_UnLoadSeg },
+    { "Exit", dos_Exit }, { "LoadSeg", dos_LoadSeg_m }, { "UnLoadSeg", dos_UnLoadSeg },
 { "SetComment", dos_SetComment }, { "SetProtection", dos_SetProtection },
     { "DateStamp", dos_DateStamp }, { "Delay", dos_Delay }, { "WaitForChar", dos_WaitForChar },
     { "ParentDir", dos_ParentDir }, { "IsInteractive", dos_IsInteractive }, { "Execute", dos_Execute },
@@ -3959,10 +4565,10 @@ static const native_def_t dos_natives[] = {
     { "GetProgramName", dos_GetProgramName }, { "SetPrompt", dos_True }, { "GetPrompt", dos_GetPrompt },
     { "SetProgramDir", dos_Zero }, { "GetProgramDir", dos_GetProgramDir },
     { "StartNotify", dos_StartNotify }, { "EndNotify", dos_EndNotify },
-    { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath },
+    { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath }, { "AssignAdd", dos_AssignAdd }, { "AssignLate", dos_AssignLate }, { "AddBuffers", dos_AddBuffers },
     { "ErrorReport", dos_ErrorReport }, { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_UnLockDosList }, { "AttemptLockDosList", dos_LockDosList },
     { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_FindDosEntry },
-    { "IsFileSystem", dos_IsFileSystem }, { "CompareDates", dos_CompareDates }, { "DateToStr", dos_DateToStr },
+    { "IsFileSystem", dos_IsFileSystem }, { "CompareDates", dos_CompareDates }, { "DateToStr", dos_DateToStr }, { "StrToDate", dos_StrToDate },
     { "CheckSignal", dos_CheckSignal }, { "ReadArgs", dos_ReadArgs }, { "FindArg", dos_FindArg },
     { "ReadItem", dos_ReadItem }, { "StrToLong", dos_StrToLong }, { "MatchFirst", dos_MatchFirst },
     { "FindSegment", dos_FindSegment }, { "AddSegment", dos_AddSegment }, { "RemSegment", dos_RemSegment },
@@ -4016,6 +4622,17 @@ void dos_wb_start(uint32_t seglist, const char *progpath, int nfiles, char **fil
     for (uint32_t k = 0; k < n; k++) {
         char full[PATH_MAX];
         const char *src = k ? files[k - 1] : progpath;
+        const char *colon = strchr(src, ':');
+        struct stat hst;
+        if (colon && stat(src, &hst) != 0) {          /* DF0:Install/Italiano: on a mounted disk */
+            const char *sl = strrchr(src, '/');
+            size_t dl = sl ? (size_t)(sl - src) : (size_t)(colon - src + 1);
+            char dir[PATH_MAX];
+            snprintf(dir, sizeof dir, "%.*s", (int)dl, src);
+            boot_wb_lock(msg + 40 + 8 * k, dir);       /* its handler answers once the program runs */
+            wr32(msg + 44 + 8 * k, guest_strdup(sl ? sl + 1 : colon + 1));
+            continue;
+        }
         if (!realpath(src, full)) snprintf(full, sizeof full, "%s", src);
         char dir[PATH_MAX];
         snprintf(dir, sizeof dir, "%s", full);

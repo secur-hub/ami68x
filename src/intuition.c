@@ -8,6 +8,7 @@
 #include "os.h"
 #include "gfx.h"
 #include <stdlib.h>
+#include <ctype.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -3189,6 +3190,22 @@ static void scripted(void)
         } else if (!strcmp(f[1], "resize") && nf > 3 && iw->own) {
             disp_resize(iw->cv->disp, atoi(f[2]), atoi(f[3]));
             ev.type = DE_RESIZE; ev.w = atoi(f[2]); ev.h = atoi(f[3]); handle(&ev);
+        } else if (!strcmp(f[1], "snapall") && nf > 2) {   /* every window: prefix-serial-title */
+            gfx_present_all();
+            for (int k = 0; k < MAXWIN; k++) {
+                iwin_t *w = wins[k];
+                if (!w) continue;
+                char t[40] = "", nm[128];
+                uint32_t tp = rd32(w->win + 32);          /* Window.Title */
+                for (int j = 0; tp && j < 39 && rd8(tp + (uint32_t)j); j++) {
+                    int ch = rd8(tp + (uint32_t)j);
+                    t[j] = isalnum(ch) ? (char)ch : '_';
+                    t[j + 1] = 0;
+                }
+                snprintf(nm, sizeof nm, "%.40s-%d-%s", f[2], w->serial, t);
+                if (w->own) snapshot(w->cv, nm);
+            }
+            if (iw && !iw->own) snapshot(iw->scr->cv, f[2]);
         } else if (!strcmp(f[1], "snap") && nf > 2) {
             gfx_present_all();
             snapshot(iw->own ? iw->cv : iw->scr->cv, f[2]);

@@ -157,9 +157,9 @@ def main():
            "#include \"lvo.h\"", ""]
     table = []
     for lib, fd in LIBS:
-        path = os.path.join(fd_dir, fd)
+        path = os.path.join(LOCAL_FD, fd)      # tools/fd first: missing from amitools, or fixed
         if not os.path.exists(path):
-            path = os.path.join(LOCAL_FD, fd)
+            path = os.path.join(fd_dir, fd)
         if not os.path.exists(path):
             continue
         bias, funcs = parse(path)

@@ -51,7 +51,7 @@
 
 typedef struct {
     uint32_t dn;          /* the DosList entry (guest memory) */
-    char *handler;        /* host path of the handler to load, NULL: none */
+    char *handler;        /* host path of the handler to load ("\001" + an Amiga name: on a disk), NULL: none */
     int failed;           /* the handler did not start: do not try again */
     char *image;          /* a disk image that ami68x's own file system serves (adffs.inc) */
     uint32_t devdn;       /* a volume of such a disk: the device it is in */
@@ -207,9 +207,9 @@ static uint32_t hd_start(int i)
     if (!seg && m->image) seg = afs_seglist();
     if (!seg) {
         int err = 0;
-        seg = load_seg(m->handler, &err);
+        seg = m->handler[0] == 1 ? dos_load_seg_any(m->handler + 1, &err) : load_seg(m->handler, &err);
         if (!seg) {
-            warn("%s: cannot load the handler %s", name, m->handler);
+            warn("%s: cannot load the handler %s", name, m->handler + (m->handler[0] == 1));
             m->failed = 1;
             free(name);
             dos_ioerr_set(err ? (uint32_t)err : ERROR_OBJECT_NOT_FOUND);
@@ -883,7 +883,7 @@ static char *hd_handler_path(const char *value, const char *dir)
         snprintf(buf, sizeof buf, "%s/%s", dir, fp);
         if (is_file(buf)) return strdup(buf);
     }
-    return NULL;
+    return handler_command(value);                 /* on a disk: L:Queue-Handler loaded from it */
 }
 
 static int hd_add(uint32_t dn, char *handler)

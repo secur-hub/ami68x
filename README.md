@@ -694,6 +694,54 @@ Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
 a programma avviato, il `Delete` integrato della mini-shell lavora solo
 sull'host.
 
+### Avviare un disco intero: Startup-Sequence e installazione su HDF
+
+Dato il nome del solo device, ami68x avvia il disco come un Amiga: esegue
+`S:Startup-Sequence` (e quindi `S:User-Startup`, IPrefs, `LoadWB`...):
+
+```sh
+tools/mkadf.py wb31.hdf -n Workbench --size 134217728   # un HDF vuoto da 128 MB (FFS)
+ami68x -n -w -M DF0=install.adf -M DF1=workbench.adf -M DF2=locale.adf \
+       -M DF3=extras.adf -M DF4=fonts.adf -M DF5=storage.adf -M DH0=wb31.hdf \
+       DF0:Installer DF0:Install/Italiano               # l'Installer, come dal Workbench
+ami68x -M DH0=wb31.hdf DH0:                              # poi: avvio dall'HDF
+```
+
+Così si può installare AmigaOS 3.1 con l'**Installer vero** dai propri
+dischetti su un HDF e poi usarlo come disco di sistema. All'avvio da disco
+`SYS:`, `C:`, `S:`, `L:`, `DEVS:`, `FONTS:`, `LIBS:` ed `ENVARC:`
+(`Prefs/Env-Archive`) puntano al disco, `RAM:` parte vuota, e se su `LIBS:`
+ci sono `workbench.library` e `locale.library` si usano quelle (con la
+`locale.library` del disco e `ENVARC:Sys/locale.prefs` il Workbench parla
+italiano, con date e numeri locali).
+
+Gli script girano con un interprete nativo: `If`/`Else`/`EndIf` (`EXISTS`,
+`WARN`, `ERROR`, `FAIL`, `NOT`, `EQ`/`GT`/`GE`, `VAL`), `Skip`/`Lab`,
+`Quit`, `FailAt`, variabili locali e globali (`Set`, `SetEnv`, `Get`,
+`GetEnv`, `UnSet`, `$var`), `Path ... ADD`, `Execute` con `.KEY`, `.BRA`,
+`.KET`, `.DOLLAR`, `.DEF` e `<nome$predefinito>`, e redirezioni scritte
+prima del comando (`Run >NIL: prog`). `SetPatch` e i driver di
+`DEVS:Monitors` vengono saltati (non servono). Ci sono anche gli assign
+multipli (`Assign ADD`, `Assign DEFER`/`PATH`): `Open`, `Lock` e `LoadSeg`
+cercano in tutte le cartelle di un assign, come fa MUI con
+`Assign ADD LIBS: MUI:Libs`. Gli handler di `L:` (come `Queue-Handler`) si
+caricano dal disco.
+
+Per l'Installer servivano i gadget personalizzati costruiti a mano (con il
+loro hook in `MutualExclude`) e `ObtainGIRPort` che dia una copia del
+RastPort; per il resto di AmigaOS: `AddBuffers`, `StrToDate`, gli oggetti con
+nome di utility (`AddDataTypes`), `Pack`/`UnpackStructureTags`,
+`Allocate`/`Deallocate`, `ReadPixelLine8`, `WriteChunkyPixels`,
+`Get`/`SetRPAttrsA`, `ScalerDiv` ed `expansion.library` con le BootNodes.
+
+Provati sull'HDF così installato: Directory Opus 5.107 (lister, barra dei
+pulsanti, date in italiano), ToolManager 2.1 in `WBStartup`, MUI 3.8,
+NoWinED, le preferenze di MagicMenu 3.1, SnoopDos, iTidy, Annotate.
+HippoPlayer no: suona programmando direttamente Paula e i CIA. Con un
+`wbpattern.prefs` in `ENVARC:Sys` la finestra del Workbench e i cassetti
+hanno lo sfondo dall'avvio, e un tema (`-I`) dà le icone a colori anche ai
+cassetti che non ne hanno una nel set (con il suo `def_drawer`).
+
 ## Perché non come WinUAE
 
 | | WinUAE | ami68x |
@@ -963,9 +1011,9 @@ tradotta inline.
   programma chiama il sistema, quindi un programma che calcola senza mai
   chiamarlo li riceve in ritardo. I datatypes non salvano (`SaveDTObjectA`),
   niente animazioni né testo.
-* La mini-shell non ha script, variabili, alias né altri comandi integrati oltre
-  a `Delete`, `Mount` e `Resident`: la `Startup-Sequence` di un dischetto
-  ancora non gira.
+* Gli script della shell non hanno `Alias`, `Ask` interattivo né le pipe;
+  il `C:Execute` originale chiede una CLI della ROM, quindi gli script
+  passano per l'interprete nativo.
 * `workbench.library` e `icon.library` di AmigaOS 3.1 stanno nella ROM
   Kickstart, non sui dischetti: di serie ami68x usa le sue; quelle da disco
   girano con `-L`. I GEL mostrano solo i Bob (niente sprite hardware
@@ -978,9 +1026,8 @@ tradotta inline.
 
 ## Prossimi passi
 
-1. Una shell con script (`Execute`, `If`, `Skip`, variabili) per far girare la
-   `Startup-Sequence` di un dischetto.
-2. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+1. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
 
 ## Struttura
 
