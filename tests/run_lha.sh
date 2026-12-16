@@ -31,5 +31,18 @@ out=$("$R/tests/lhatest" prova.lha .) || status=1
 echo "$out" | grep -q "^60 members, 0 failed" && echo "ok    lha: $out" || { echo "FAIL  lha: $out"; status=1; }
 out=$("$R/tests/lhatest" -bad prova.lha) || status=1
 echo "$out" | grep -q " 0 came out" && echo "ok    lha: $out" || { echo "FAIL  lha: $out"; status=1; }
+# ami68x -X: the same archive extracted to a directory; and two archives after
+# some code, as in an Aminet .run (lha.run), both found
+if [ -x "$R/ami68x" ]; then
+    "$R/ami68x" -X prova.lha estratto >/dev/null || status=1
+    if diff -r lh51 estratto/lh51 >/dev/null && diff -r lh72 estratto/lh72 >/dev/null; then echo "ok    lha: -X estrae 60 file"
+    else echo "FAIL  lha: -X"; status=1; fi
+    python3 "$R/tools/gen_lha.py" a.lha --method lh5 --level 0 uno.txt >/dev/null
+    python3 "$R/tools/gen_lha.py" b.lha --method lh6 --level 1 testo.txt >/dev/null
+    python3 -c "import sys; open('auto.run','wb').write(b'\0\0\x03\xf3' + bytes(3000) + open('a.lha','rb').read() + bytes(64) + open('b.lha','rb').read())"
+    "$R/ami68x" -X auto.run run >/dev/null || status=1
+    if cmp -s uno.txt run/uno.txt && cmp -s testo.txt run/testo.txt; then echo "ok    lha: -X di un .run con due archivi"
+    else echo "FAIL  lha: -X di un .run"; status=1; fi
+fi
 cd "$R" && rm -rf "$W"
 exit $status

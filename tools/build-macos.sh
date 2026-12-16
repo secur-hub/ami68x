@@ -53,9 +53,10 @@ otool -L ami68x
 
 OUT=$DEPS/zip/ami68x-macos
 rm -rf "$DEPS/zip"
-mkdir -p "$OUT/libs"
+mkdir -p "$OUT/libs" "$OUT/tools"
 cp ami68x "$OUT/"
 cp libs/workbench.library libs/icon.library libs/LEGGIMI.txt "$OUT/libs/"
+cp tools/crea-hdf-wb31.py tools/mkadf.py "$OUT/tools/"
 cp dist/macos/LEGGIMI.txt "$OUT/LEGGIMI.txt"
 rm -f ami68x-macos.zip
 (cd "$DEPS/zip" && zip -qry ../../ami68x-macos.zip ami68x-macos)

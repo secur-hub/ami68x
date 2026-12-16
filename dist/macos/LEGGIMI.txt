@@ -29,6 +29,21 @@ IPrefs e LoadWB come un Amiga.
 
   ./ami68x -M DH0=wb31.hdf DH0:
 
+Un hard disk con AmigaOS 3.1 installato dai TUOI dischetti (gli ADF di
+Install, Workbench, Locale, Extras, Fonts e Storage 3.1, per esempio da
+Amiga Forever), con programmi freeware da Aminet e il Workbench in
+italiano: serve Python 3 (python.org, o
+quello di Homebrew), poi
+
+  python3 tools/crea-hdf-wb31.py --adf cartella-con-gli-adf --out wb31.hdf
+  ./ami68x -M DH0=wb31.hdf DH0:
+
+  Lo script fa partire l'Installer originale (premendone i bottoni da
+  solo; con --interattivo li premi tu), scarica da Aminet Directory Opus 5,
+  NoWinED, MUI 3.8, SnoopDos, ToolManager e altri, e prepara sfondi, icone
+  e la barra di ToolManager (--sfondo immagine.png per uno sfondo tuo).
+  L'HDF contiene AmigaOS, che è di Cloanto: è per uso personale.
+
   Doppio clic sulle icone per aprire i cassetti e lanciare i programmi;
   le icone si trascinano col mouse. Le finestre si spostano trascinando la
   barra del titolo, si ridimensionano col gadget in basso a destra, e il

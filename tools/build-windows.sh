@@ -41,9 +41,10 @@ make windows SDL2_WIN="$SDL2" PNG_WIN="$PNG" -j4
 
 OUT=$PWD/build-win-deps/zip/ami68x-windows
 rm -rf "$PWD/build-win-deps/zip"
-mkdir -p "$OUT/libs"
+mkdir -p "$OUT/libs" "$OUT/tools"
 cp ami68x.exe "$OUT/"
 cp libs/workbench.library libs/icon.library libs/LEGGIMI.txt "$OUT/libs/"
+cp tools/crea-hdf-wb31.py tools/mkadf.py "$OUT/tools/"
 sed 's/$/\r/' dist/windows/LEGGIMI.txt > "$OUT/LEGGIMI.txt"
 rm -f ami68x-windows.zip
 (cd "$PWD/build-win-deps/zip" && python3 -c "
