@@ -1675,6 +1675,15 @@ void dos_defer_assign(const char *name, const char *target, int quiet)
 }
 int dos_deferred_assigns(void) { return ndefer; }
 
+/* ami68x -w DF0:Installer DF0:Install/Italiano: the WBArg locks on the disk */
+static uint32_t wbl_at[16];
+static char *wbl_dir[16];
+static int nwbl;
+static void boot_wb_lock(uint32_t at, const char *dir)
+{
+    if (nwbl < 16) { wbl_at[nwbl] = at; wbl_dir[nwbl++] = strdup(dir); }
+}
+
 NATIVE(afs_boot)
 {
     for (int i = 0; i < ndefer; i++) {
@@ -1685,6 +1694,27 @@ NATIVE(afs_boot)
             if (l) any_unlock(l);
             if (!defer_quiet[i]) fprintf(stderr, "ami68x: -A %s=%s: %s\n", defer_name[i], defer_target[i], l ? "not on a mounted device" : "not found");
         }
+    }
+    for (int i = 0; i < nwbl; i++) {
+        uint32_t l = dos_lock_amiga(wbl_dir[i]);
+        if (!l) fprintf(stderr, "ami68x: -w: %s: not found\n", wbl_dir[i]);
+        wr32(wbl_at[i], l);
+    }
+    size_t bl = boot_prog ? strlen(boot_prog) : 0;
+    if (bl && boot_prog[bl - 1] == ':') {         /* "DH0:": the disk boots, as an Amiga does */
+        /* the Workbench and the locale (catalogs, dates, the language) of
+           the disk itself: ami68x's own are only stand-ins for these */
+        static const char *const own[] = { "workbench.library", "locale.library" };
+        for (unsigned k = 0; sys_on_disk && k < sizeof own / sizeof *own; k++) {
+            char ln[64];
+            snprintf(ln, sizeof ln, "LIBS:%s", own[k]);
+            uint32_t l = os_is_prefer_disk(own[k]) ? 0 : dos_lock_amiga(ln);
+            if (l) { any_unlock(l); os_prefer_disk(own[k]); }
+        }
+        char ss[300];
+        snprintf(ss, sizeof ss, "%sS/Startup-Sequence", boot_prog);
+        D(0) = (uint32_t)dos_boot_script(ss);
+        return 0;                                  /* back to the stub: rts, the end of the boot process */
     }
     uint32_t seg = boot_seg;
     if (!seg) {
@@ -1717,6 +1747,7 @@ uint32_t dos_boot_seglist(const char *aname, uint32_t seg)
     wr32(a + 4, 0);
     wr16(a + 8, 0x4EB9);                           /* jsr Boot */
     wr32(a + 10, stub);
+    wr16(a + 14, 0x4E75);                          /* rts: a booted disk's script ended */
     return MKBADDR(a + 4);
 }
 
@@ -1742,6 +1773,27 @@ int dos_handler_list(const char *aname, void (*cb)(void *ud, const char *name, i
     mem_free(fib, FIB_SIZE);
     hd_pkt(port, ACTION_FREE_LOCK, l, 0, 0, 0, NULL);
     return n;
+}
+
+/* expansion.library's eb_MountList: a BootNode for each disk that is not
+ * a floppy (DF0:...), as the autoboot hard disks of an Amiga; GuessBootDev
+ * (the Workbench Installer) looks there for the hard disk */
+void dos_boot_nodes(uint32_t list)
+{
+    int pri = 0;
+    for (int k = 0; k < nmounts; k++) {
+        uint32_t dn = mounts[k].dn;
+        if ((int32_t)rd32(dn + 4) != DLT_DEVICE || (!mounts[k].image && !mounts[k].handler)) continue;
+        char *n = dn_name(dn);
+        int floppy = (n[0] == 'D' || n[0] == 'd') && (n[1] == 'F' || n[1] == 'f') && isdigit((unsigned char)n[2]);
+        free(n);
+        if (floppy) continue;
+        uint32_t bn = mem_alloc(20, MEMF_PUBLIC | MEMF_CLEAR);
+        wr8(bn + LN_TYPE, 16);                     /* NT_BOOTNODE */
+        wr8(bn + LN_PRI, (uint32_t)(pri-- & 0xFF));
+        wr32(bn + 16, dn);                         /* bn_DeviceNode */
+        list_addtail(list, bn);
+    }
 }
 
 const char *dos_handler_volume(int i)

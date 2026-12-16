@@ -2528,6 +2528,92 @@ NATIVE(g_ReadPixelArray8)
     return 0;
 }
 
+/* WriteChunkyPixels(rp, xstart, ystart, xstop, ystop, array, bytesperrow) */
+NATIVE(g_WriteChunkyPixels)
+{
+    tgt_t t;
+    int x0 = (int)(D(0) & 0xFFFF), y0 = (int)(D(1) & 0xFFFF), x1 = (int)(D(2) & 0xFFFF), y1 = (int)(D(3) & 0xFFFF);
+    uint32_t arr = A(2), bpr = D(4);
+    if (x1 >= x0 && y1 >= y0 && tgt_get(A(0), &t))
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) tput(&t, x, y, rd8(arr + (uint32_t)(y - y0) * bpr + (uint32_t)(x - x0)), 0);
+    gfx_after_draw();
+    return 0;
+}
+
+/* ScalerDiv(factor, numerator, denominator): factor * numerator / denominator, rounded */
+NATIVE(g_ScalerDiv)
+{
+    uint32_t f = D(0) & 0xFFFF, n = D(1) & 0xFFFF, d = D(2) & 0xFFFF;
+    D(0) = d ? (f * n + d / 2) / d : 0;
+    if (!D(0) && f && n) D(0) = 1;
+    return 0;
+}
+
+/* Get/SetRPAttrsA: RPTAG_Font, APen, BPen, DrMd, OutlinePen, WriteMask, MaxPen, DrawBounds */
+NATIVE(g_GetRPAttrsA)
+{
+    uint32_t rp = A(0), tl = A(1);
+    for (int g = 0; tl && g < 64; g++, tl += 8) {
+        uint32_t tag = rd32(tl), dst = rd32(tl + 4), v;
+        if (tag == 0) break;
+        if (tag == 2) { tl = dst - 8; continue; }      /* TAG_MORE */
+        if (tag < 0x80000000u || !dst) continue;
+        switch (tag & 0xFF) {
+        case 0: v = rd32(rp + RP_FONT); break;
+        case 2: v = rd8(rp + RP_FGPEN); break;
+        case 3: v = rd8(rp + RP_BGPEN); break;
+        case 4: v = rd8(rp + RP_DRAWMODE); break;
+        case 5: v = rd8(rp + RP_AOLPEN); break;
+        case 6: v = rd8(rp + RP_MASK); break;
+        case 7: { tgt_t t; v = tgt_get(rp, &t) && !t.tc && t.depth ? (1u << t.depth) - 1 : 255; break; }
+        case 8: {
+            tgt_t t;
+            if (tgt_get(rp, &t)) {
+                wr16(dst, (uint32_t)(t.x0 - t.ox)); wr16(dst + 2, (uint32_t)(t.y0 - t.oy));
+                wr16(dst + 4, (uint32_t)(t.x1 - t.ox)); wr16(dst + 6, (uint32_t)(t.y1 - t.oy));
+            } else { wr16(dst, 0); wr16(dst + 2, 0); wr16(dst + 4, 0xFFFF); wr16(dst + 6, 0xFFFF); }
+            continue;
+        }
+        default: continue;
+        }
+        wr32(dst, v);
+    }
+    return 0;
+}
+
+NATIVE(g_SetRPAttrsA)
+{
+    uint32_t rp = A(0), tl = A(1);
+    for (int g = 0; tl && g < 64; g++, tl += 8) {
+        uint32_t tag = rd32(tl), v = rd32(tl + 4);
+        if (tag == 0) break;
+        if (tag == 2) { tl = v - 8; continue; }
+        if (tag < 0x80000000u) continue;
+        switch (tag & 0xFF) {
+        case 0: { fontinfo_t f; if (font_info(v, &f)) {
+            wr32(rp + RP_FONT, f.tf); wr16(rp + RP_TXHEIGHT, (uint32_t)f.ysize);
+            wr16(rp + RP_TXWIDTH, (uint32_t)f.xsize); wr16(rp + RP_TXBASELINE, (uint32_t)f.base); } break; }
+        case 2: wr8(rp + RP_FGPEN, v); break;
+        case 3: wr8(rp + RP_BGPEN, v); break;
+        case 4: wr8(rp + RP_DRAWMODE, v); break;
+        case 5: wr8(rp + RP_AOLPEN, v); wr16(rp + RP_FLAGS, rd16(rp + RP_FLAGS) | 0x8); break;
+        case 6: wr8(rp + RP_MASK, v); break;
+        }
+    }
+    return 0;
+}
+
+NATIVE(g_ReadPixelLine8)
+{
+    tgt_t t;
+    int x0 = (int)(D(0) & 0xFFFF), y = (int)(D(1) & 0xFFFF), w = (int)(D(2) & 0xFFFF);
+    if (tgt_get(A(0), &t))
+        for (int x = 0; x < w; x++) wr8(A(2) + (uint32_t)x, (uint32_t)tread(&t, x0 + x, y));
+    D(0) = (uint32_t)w;
+    return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Frame pacing                                                        */
 
@@ -2582,7 +2668,8 @@ static const native_def_t gfx_natives[] = {
     { "GetBitMapAttr", g_GetBitMapAttr }, { "AllocRaster", g_AllocRaster }, { "FreeRaster", g_FreeRaster },
     { "BltClear", g_BltClear }, { "BltBitMapRastPort", g_BltBitMapRastPort }, { "BltBitMap", g_BltBitMap },
     { "ClipBlit", g_ClipBlit }, { "BltMaskBitMapRastPort", g_BltMaskBitMapRastPort }, { "WritePixelArray8", g_WritePixelArray8 }, { "WritePixelLine8", g_WritePixelLine8 },
-    { "ReadPixelArray8", g_ReadPixelArray8 },
+    { "ReadPixelArray8", g_ReadPixelArray8 }, { "ReadPixelLine8", g_ReadPixelLine8 },
+    { "WriteChunkyPixels", g_WriteChunkyPixels }, { "ScalerDiv", g_ScalerDiv }, { "GetRPAttrsA", g_GetRPAttrsA }, { "SetRPAttrsA", g_SetRPAttrsA },
     { "WaitTOF", g_WaitTOF }, { "WaitBlit", g_Nop }, { "OwnBlitter", g_Nop }, { "DisownBlitter", g_Nop },
     { "VBeamPos", g_VBeamPos }, { "LoadView", g_Nop }, { "MakeVPort", g_Zero }, { "MrgCop", g_Zero },
     { 0, 0 }

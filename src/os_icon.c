@@ -684,6 +684,14 @@ bad:
     return 0;
 }
 
+/* whether a .info file has colour pictures of its own (GlowIcons or NewIcons) */
+static int own_colour(const uint8_t *b, size_t len)
+{
+    for (size_t i = 0; i + 4 <= len; i++)
+        if ((b[i] == 'F' && !memcmp(b + i, "FACE", 4)) || (b[i] == 'I' && !memcmp(b + i, "IM1=", 4))) return 1;
+    return 0;
+}
+
 uint32_t icon_get(const char *name)
 {
     char path[1024];
@@ -693,7 +701,12 @@ uint32_t icon_get(const char *name)
     uint8_t *b = dos_read_file(path, &len, &err);   /* on the host or on a disk image */
     if (!b) { dos_ioerr_set(205); return 0; }       /* ERROR_OBJECT_NOT_FOUND */
     cicon_t th = { 0 };
-    if (len > DO_TYPE) theme_lookup(name, b[DO_TYPE], &th);
+    if (len > DO_TYPE && !theme_lookup(name, b[DO_TYPE], &th) && b[DO_TYPE] == 2 && !own_colour(b, len)) {
+        /* a drawer the theme has no icon for, with no colours of its own:
+           the theme's def_drawer, so that it is as big as its neighbours */
+        static const char *const drawer[] = { "def_drawer", NULL };
+        if (ntsrcs) theme_find(drawer, NULL, 0, 0, &th, NULL, NULL);
+    }
     uint32_t d = parse_icon(b, len, &th);
     free(b);
     return d;

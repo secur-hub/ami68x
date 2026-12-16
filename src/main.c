@@ -11,6 +11,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <ucontext.h>
 
 static int show_stats;
@@ -179,6 +180,23 @@ static void mkdirs(const char *p)
     mkdir(tmp, 0755);
 }
 
+/* what is in a directory, deleted (RAM: of a disk that boots starts empty) */
+static void empty_dir(const char *p)
+{
+    DIR *d = opendir(p);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char sub[PATH_MAX];
+        snprintf(sub, sizeof sub, "%s/%s", p, e->d_name);
+        struct stat st;
+        if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) { empty_dir(sub); rmdir(sub); }
+        else remove(sub);
+    }
+    closedir(d);
+}
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -232,7 +250,6 @@ int main(int argc, char **argv)
         *strrchr(progdir, '/') = 0;
         if (!*progdir) snprintf(progdir, sizeof progdir, "/");
     }
-    if (on_device && wb) { fprintf(stderr, "ami68x: -w: the program must be a host file\n"); return 20; }
 
 #ifdef _WIN32
     win_fault_handler(on_win_fault);
@@ -254,11 +271,14 @@ int main(int argc, char **argv)
     if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, "/");
     dos_add_assign("SYS", cwd);
     const char *td = getenv("TMPDIR");
-    snprintf(tmp, sizeof tmp, "%s/ami68x-ram-%u", td && *td ? td : "/tmp", (unsigned)getuid());
+    size_t pl = strlen(prog);
+    int disk_boot = on_device && pl && prog[pl - 1] == ':';   /* ami68x -M DH0=wb.hdf DH0: */
+    snprintf(tmp, sizeof tmp, "%s/ami68x-ram-%u%s", td && *td ? td : "/tmp", (unsigned)getuid(), disk_boot ? "-boot" : "");
     mkdirs(tmp);
+    if (disk_boot) empty_dir(tmp);                /* a fresh RAM:, as after a reset */
     dos_add_assign("RAM", tmp);
     snprintf(tmp + strlen(tmp), sizeof tmp - strlen(tmp), "/T");
-    mkdirs(tmp);
+    if (!disk_boot) mkdirs(tmp);                  /* a booting disk's Startup-Sequence makes it */
     dos_add_assign("T", tmp);
     const char *home = getenv("HOME");
     snprintf(tmp, sizeof tmp, "%s/.ami68x/env", home ? home : "/tmp");
@@ -297,7 +317,8 @@ int main(int argc, char **argv)
          * directories are on it (unless -A says otherwise), the host
          * directory is the volume Work: */
         static const char *const boot[][2] = { { "SYS", "" }, { "C", "C" }, { "S", "S" }, { "L", "L" },
-                                               { "DEVS", "Devs" }, { "FONTS", "Fonts" } };
+                                               { "DEVS", "Devs" }, { "FONTS", "Fonts" }, { "LIBS", "Libs" },
+                                               { "ENVARC", "Prefs/Env-Archive" } };
         char dev[64], t[96];
         snprintf(dev, sizeof dev, "%.*s", (int)(strchr(prog, ':') - prog + 1), prog);
         for (unsigned b = 0; b < sizeof boot / sizeof *boot; b++) {
@@ -341,7 +362,8 @@ int main(int argc, char **argv)
     const char *pname = strrchr(prog, '/') ? strrchr(prog, '/') + 1 : prog;
     char *args = join_args(argc - i - 1, argv + i + 1);
     uint32_t stacksize = stack_kb * 1024;
-    if (wb) {                                     /* the stack size in the program's icon */
+    if (wb && !on_device) {                       /* the stack size in the program's icon (on a disk
+                                                     it could only be read once the handler runs) */
         char aname[PATH_MAX];
         dos_to_amiga(progpath, aname, sizeof aname);
         uint32_t dob = icon_get(aname);

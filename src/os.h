@@ -209,6 +209,9 @@ void intui_lib_init(uint32_t base);
 void intui_class_library_init(uint32_t base);
 void intui_shutdown(void);
 void     os_prefer_disk(const char *name);
+int      os_is_prefer_disk(const char *name);
+int      dos_boot_script(const char *file);
+int      dos_multi_alt(const char *aname, int k, char *out, size_t max);
 const char *icon_volume_path(int ram);       /* the Disk.info of RAM: (1) or SYS: (0) */
 int      exec_linger_for(const char *name, int rc);
 uint32_t os_open_library(const char *name, uint32_t version);
@@ -230,7 +233,8 @@ uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist
 uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err);
 /* files by Amiga name, on the host or on a handler's device (os_dos.c) */
 uint8_t *dos_read_file(const char *aname, size_t *len, int *err);   /* malloc'd */
-void dos_cur_dir_name(char *out, size_t max);   /* "Workbench3.1:Utilities" */
+void dos_cur_dir_name(char *out, size_t max);
+void dos_boot_nodes(uint32_t list);              /* expansion.library's eb_MountList */   /* "Workbench3.1:Utilities" */
 int icon_theme_add(const char *path);           /* -I: an icon set, directory or LhA archive */
 int      dos_write_file(const char *aname, const void *p, size_t n);
 uint32_t dos_load_seg_handler(const char *aname, int *err, int *handled);

@@ -40,15 +40,25 @@ class Disk:
         self.now = amiga_now()
         bits = nblocks - 2
         self.nbm = (bits + (BS // 4 - 1) * 32 - 1) // ((BS // 4 - 1) * 32)
-        if self.nbm > 25:
-            sys.exit("mkadf: too big (more than 25 bitmap blocks)")
         self.bm = [self.alloc(self.root) for _ in range(self.nbm)]
+        # past 25 bitmap blocks (some 50 MB): bitmap extension blocks, each
+        # with 127 more and the next extension block last
+        rest = self.bm[25:]
+        self.bmext = [self.alloc(self.root) for _ in range((len(rest) + BS // 4 - 2) // (BS // 4 - 1))]
+        for k, e in enumerate(self.bmext):
+            b = bytearray(BS)
+            for j, p in enumerate(rest[k * (BS // 4 - 1):(k + 1) * (BS // 4 - 1)]):
+                self.put(b, 4 * j, p)
+            self.put(b, BS - 4, self.bmext[k + 1] if k + 1 < len(self.bmext) else 0)
+            self.blocks[e] = b
         root = bytearray(BS)
         self.put(root, 0, T_HEADER)
         self.put(root, 12, HT)
         self.put(root, BS - 200, 0xFFFFFFFF)
-        for i, b in enumerate(self.bm):
+        for i, b in enumerate(self.bm[:25]):
             self.put(root, BS - 196 + 4 * i, b)
+        if self.bmext:
+            self.put(root, BS - 96, self.bmext[0])
         for off in (BS - 92, BS - 40, BS - 28):
             self.stamp(root, off)
         self.setname(root, name)

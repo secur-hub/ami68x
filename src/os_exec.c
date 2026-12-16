@@ -143,6 +143,38 @@ NATIVE(ex_Alert)
     return 0;
 }
 
+/* Allocate/Deallocate: a MemHeader's free list of MemChunks (8-byte units) */
+NATIVE(ex_Allocate)
+{
+    uint32_t mh = A(0), size = (D(0) + 7) & ~7u;
+    D(0) = 0;
+    if (!mh || !size || rd32(mh + 28) < size) return 0;
+    for (uint32_t prev = mh + 16, mc = rd32(mh + 16); mc; prev = mc, mc = rd32(mc)) {
+        uint32_t n = rd32(mc + 4);
+        if (n < size) continue;
+        if (n == size) wr32(prev, rd32(mc));
+        else { uint32_t rest = mc + size; wr32(rest, rd32(mc)); wr32(rest + 4, n - size); wr32(prev, rest); }
+        wr32(mh + 28, rd32(mh + 28) - size);
+        D(0) = mc;
+        return 0;
+    }
+    return 0;
+}
+
+NATIVE(ex_Deallocate)
+{
+    uint32_t mh = A(0), blk = A(1) & ~7u, size = (D(0) + (A(1) & 7) + 7) & ~7u;
+    if (!mh || !blk || !size) return 0;
+    uint32_t prev = mh + 16, mc = rd32(mh + 16);
+    while (mc && mc < blk) { prev = mc; mc = rd32(mc); }
+    wr32(blk, mc); wr32(blk + 4, size);
+    if (mc && blk + size == mc) { wr32(blk, rd32(mc)); wr32(blk + 4, size + rd32(mc + 4)); }   /* joins the next */
+    if (prev != mh + 16 && prev + rd32(prev + 4) == blk) { wr32(prev, rd32(blk)); wr32(prev + 4, rd32(prev + 4) + rd32(blk + 4)); }
+    else wr32(prev, blk);
+    wr32(mh + 28, rd32(mh + 28) + size);
+    return 0;
+}
+
 NATIVE(ex_ColdReboot) { fprintf(stderr, "*** ColdReboot() called\n"); os_exit(0); }
 
 NATIVE(ex_RawPutChar) { if (D(0) & 0xFF) fputc((int)(D(0) & 0xFF), stderr); return 0; }
@@ -725,11 +757,12 @@ static uint32_t load_disk_module(cpu_t *c, const char *name, int device)
     base = base ? base + 1 : strchr(name, ':') ? strchr(name, ':') + 1 : name;
     uint32_t have = find_lib_by_name(g_execbase + (device ? EB_DEVICELIST : EB_LIBLIST), base);
     if (have) return have;
-    char cand[4][300];
+    char cand[12][300];
     int nc = 0;
     if (strchr(name, ':')) snprintf(cand[nc++], sizeof cand[0], "%s", name);
     else {                                   /* "mui/Gauge.mui" is LIBS:mui/Gauge.mui, like exec does */
         snprintf(cand[nc++], sizeof cand[0], "%s:%s", device ? "DEVS" : "LIBS", name);
+        for (int k = 0; nc < 8 && dos_multi_alt(cand[0], k, cand[nc], sizeof cand[0]); k++) nc++;   /* LIBS: MUI:Libs ADD */
         snprintf(cand[nc++], sizeof cand[0], "PROGDIR:%s/%s", device ? "devs" : "libs", name);
         snprintf(cand[nc++], sizeof cand[0], "PROGDIR:%s", name);
         snprintf(cand[nc++], sizeof cand[0], "%s/%s", device ? "devs" : "libs", name);
@@ -1027,7 +1060,7 @@ static const native_def_t exec_natives[] = {
     { "ObtainSemaphoreShared", ex_ObtainSemaphore }, { "AllocVec", ex_AllocVec }, { "FreeVec", ex_FreeVec },
     { "CreatePool", ex_CreatePool }, { "DeletePool", ex_DeletePool }, { "AllocPooled", ex_AllocPooled },
     { "FreePooled", ex_FreePooled }, { "AttemptSemaphoreShared", ex_AttemptSemaphore },
-    { "ColdReboot", ex_ColdReboot }, { "StackSwap", ex_StackSwap },
+    { "ColdReboot", ex_ColdReboot }, { "Allocate", ex_Allocate }, { "Deallocate", ex_Deallocate }, { "StackSwap", ex_StackSwap },
     { "CachePreDMA", ex_Zero }, { "CachePostDMA", ex_Nop }, { "AddMemHandler", ex_Nop }, { "RemMemHandler", ex_Nop },
     { "MakeFunctions", ex_MakeFunctions }, { "MakeLibrary", ex_MakeLibrary },
     { "InitStruct", ex_InitStruct }, { "InitResident", ex_InitResident },

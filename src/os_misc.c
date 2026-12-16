@@ -150,6 +150,55 @@ NATIVE(ut_PackBoolTags)
     return 0;
 }
 
+/* Pack/UnpackStructureTags: a pack table (utility/pack.h) maps tags to fields of a structure.
+ * Entry: bit31 signed (flip for bits), bit30 no-unpack, bit29 no-pack, bits27-28 size
+ * (byte/word/long/bit), bits16-25 tag - tagbase, bits13-15 bit number, bits0-12 offset */
+static uint32_t pack_find(uint32_t table, uint32_t tag)
+{
+    if (!table) return 0;
+    uint32_t base = rd32(table), p = table + 4, e;
+    for (int guard = 0; guard < 4096 && (e = rd32(p)) != 0; guard++, p += 4) {
+        if (e == 0xFFFFFFFFu) { base = rd32(p + 4); p += 4; continue; }
+        if (base + ((e >> 16) & 0x3FF) == tag) return p;
+    }
+    return 0;
+}
+
+static int pack_tags(uint32_t pack, uint32_t table, uint32_t tl, int unpack)
+{
+    uint32_t t;
+    int n = 0;
+    while ((t = next_tag(&tl))) {
+        uint32_t ep = pack_find(table, rd32(t));
+        if (!ep) continue;
+        uint32_t e = rd32(ep), a = pack + (e & 0x1FFF), v = rd32(t + 4);
+        int sz = (int)((e >> 27) & 3), sgn = (int)(e >> 31), bit = (int)((e >> 13) & 7);
+        if (unpack ? (e & 0x40000000u) : (e & 0x20000000u)) continue;
+        if (unpack) {
+            uint32_t r;
+            switch (sz) {
+            case 0:  r = rd8(a);  if (sgn) r = (uint32_t)(int32_t)(int8_t)r; break;
+            case 1:  r = rd16(a); if (sgn) r = (uint32_t)(int32_t)(int16_t)r; break;
+            case 2:  r = rd32(a); break;
+            default: r = (rd8(a) >> bit) & 1; if (sgn) r ^= 1; break;
+            }
+            wr32(t + 4, r);
+        } else {
+            switch (sz) {
+            case 0:  wr8(a, v); break;
+            case 1:  wr16(a, v); break;
+            case 2:  wr32(a, v); break;
+            default: { int on = (v != 0) ^ sgn; uint32_t b = rd8(a); wr8(a, on ? b | (1u << bit) : b & ~(1u << bit)); break; }
+            }
+        }
+        n++;
+    }
+    return n;
+}
+
+NATIVE(ut_PackStructureTags)   { D(0) = (uint32_t)pack_tags(A(0), A(1), A(2), 0); return 0; }
+NATIVE(ut_UnpackStructureTags) { D(0) = (uint32_t)pack_tags(A(0), A(1), A(2), 1); return 0; }
+
 NATIVE(ut_AllocateTagItems)
 {
     uint32_t n = D(0);
@@ -268,10 +317,108 @@ NATIVE(ut_CheckDate)
 
 NATIVE(ut_GetUniqueID) { static uint32_t id = 1000; D(0) = ++id; return 0; }
 
+/* Named objects (utility V39): AddDataTypes keeps its DataType list in a
+ * "DataTypes" namespace.  The objects are guest memory (no_Object first,
+ * then the user space); names, namespaces and counts are kept here. */
+typedef struct { uint32_t obj, ns, user, size; char *name; int pri, added, uses; } nobj_t;
+static nobj_t nobjs[512];
+static int nnobjs;
+
+static nobj_t *nobj_of(uint32_t o)
+{
+    for (int i = 0; i < nnobjs; i++) if (nobjs[i].obj == o) return &nobjs[i];
+    return NULL;
+}
+
+NATIVE(ut_AllocNamedObjectA)
+{
+    char *name = A(0) ? host_str(A(0)) : strdup("");
+    uint32_t user = 0, usize = 0, t = A(1);
+    int pri = 0;
+    for (int g = 0; t && g < 64; g++) {
+        uint32_t tag = rd32(t), v = rd32(t + 4);
+        if (tag == 0) break;
+        if (tag == 2) { t = v; continue; }           /* TAG_MORE */
+        if (tag == 4001) usize = v;                   /* ANO_UserSpace */
+        else if (tag == 4002) pri = (int)(int32_t)v;  /* ANO_Priority */
+        t += 8;
+    }
+    D(0) = 0;
+    if (nnobjs >= 512) { free(name); return 0; }
+    uint32_t o = mem_alloc(8, MEMF_PUBLIC | MEMF_CLEAR);
+    if (usize) { user = mem_alloc(usize, MEMF_PUBLIC | MEMF_CLEAR); wr32(o, user); }
+    nobjs[nnobjs++] = (nobj_t){ o, 0, user, usize, name, pri, 0, 0 };
+    D(0) = o;
+    return 0;
+}
+
+NATIVE(ut_AddNamedObject)
+{
+    nobj_t *n = nobj_of(A(1));
+    D(0) = 0;
+    if (!n) return 0;
+    for (int i = 0; i < nnobjs; i++)
+        if (nobjs[i].added && nobjs[i].ns == A(0) && &nobjs[i] != n && !strcasecmp(nobjs[i].name, n->name)) return 0;
+    n->ns = A(0);
+    n->added = 1;
+    D(0) = DOSTRUE;
+    return 0;
+}
+
+NATIVE(ut_FindNamedObject)
+{
+    char *name = A(1) ? host_str(A(1)) : NULL;
+    int from = 0;
+    if (A(2)) for (int i = 0; i < nnobjs; i++) if (nobjs[i].obj == A(2)) from = i + 1;
+    D(0) = 0;
+    for (int i = from; i < nnobjs; i++)
+        if (nobjs[i].added && nobjs[i].ns == A(0) && (!name || !strcasecmp(nobjs[i].name, name))) {
+            nobjs[i].uses++;
+            D(0) = nobjs[i].obj;
+            break;
+        }
+    free(name);
+    return 0;
+}
+
+NATIVE(ut_ReleaseNamedObject) { nobj_t *n = nobj_of(A(0)); if (n && n->uses) n->uses--; return 0; }
+NATIVE(ut_RemNamedObject) { nobj_t *n = nobj_of(A(0)); if (n) n->added = 0; if (A(1)) exec_reply_msg(A(1)); return 0; }
+NATIVE(ut_AttemptRemNamedObject)
+{
+    nobj_t *n = nobj_of(A(0));
+    D(0) = 0;
+    if (n && !n->uses) { n->added = 0; D(0) = DOSTRUE; }
+    return 0;
+}
+NATIVE(ut_NamedObjectName)
+{
+    nobj_t *n = nobj_of(A(0));
+    static uint32_t buf;
+    if (!buf) buf = mem_alloc(256, MEMF_PUBLIC | MEMF_CLEAR);
+    D(0) = 0;
+    if (n) { guest_strncpy(buf, n->name, 256); D(0) = buf; }
+    return 0;
+}
+NATIVE(ut_FreeNamedObject)
+{
+    nobj_t *n = nobj_of(A(0));
+    if (!n) return 0;
+    if (n->user) mem_free(n->user, n->size);
+    mem_free(n->obj, 8);
+    free(n->name);
+    *n = nobjs[--nnobjs];
+    return 0;
+}
+
 static const native_def_t utility_natives[] = {
+    { "AllocNamedObjectA", ut_AllocNamedObjectA }, { "AddNamedObject", ut_AddNamedObject },
+    { "FindNamedObject", ut_FindNamedObject }, { "ReleaseNamedObject", ut_ReleaseNamedObject },
+    { "RemNamedObject", ut_RemNamedObject }, { "AttemptRemNamedObject", ut_AttemptRemNamedObject },
+    { "NamedObjectName", ut_NamedObjectName }, { "FreeNamedObject", ut_FreeNamedObject },
     { "SMult32", ut_SMult32 }, { "UMult32", ut_UMult32 }, { "SMult64", ut_SMult64 }, { "UMult64", ut_UMult64 },
     { "SDivMod32", ut_SDivMod32 }, { "UDivMod32", ut_UDivMod32 },
     { "ToUpper", ut_ToUpper }, { "ToLower", ut_ToLower }, { "Stricmp", ut_Stricmp }, { "Strnicmp", ut_Strnicmp },
+    { "PackStructureTags", ut_PackStructureTags }, { "UnpackStructureTags", ut_UnpackStructureTags },
     { "FindTagItem", ut_FindTagItem }, { "GetTagData", ut_GetTagData }, { "NextTagItem", ut_NextTagItem },
     { "TagInArray", ut_TagInArray }, { "PackBoolTags", ut_PackBoolTags },
     { "FilterTagItems", ut_FilterTagItems }, { "RefreshTagItemClones", ut_RefreshTagItemClones },
@@ -922,6 +1069,23 @@ void dev_beginio(cpu_t *c, uint32_t io)
 
 typedef struct { const char *name; uint32_t possize; int version; void (*init)(uint32_t base); } libspec_t;
 
+/* expansion.library: no Zorro boards; eb_MountList (offset 74) holds the
+ * hard disks, as after autoboot */
+static void expansion_lib_init(uint32_t base)
+{
+    list_init(base + 74);
+    list_init(base + 60);
+    dos_boot_nodes(base + 74);
+}
+NATIVE(exp_Zero) { D(0) = 0; return 0; }
+NATIVE(exp_True) { D(0) = DOSTRUE; return 0; }
+static const native_def_t expansion_natives[] = {
+    { "FindConfigDev", exp_Zero }, { "AllocConfigDev", exp_Zero }, { "MakeDosNode", exp_Zero },
+    { "AddBootNode", exp_True }, { "AddDosNode", exp_True }, { "ObtainConfigBinding", exp_Zero },
+    { "ReleaseConfigBinding", exp_Zero }, { "GetCurrentBinding", exp_Zero }, { "SetCurrentBinding", exp_Zero },
+    { 0, 0 }
+};
+
 /* Libraries a program may open.  intuition and graphics are implemented
  * (intuition.c, gfx.c); gadtools, asl, icon and workbench are stubs (every
  * call returns 0) because many tools open them just in case. */
@@ -938,7 +1102,7 @@ static const libspec_t known[] = {
     { "graphics.library", 552, 40, gfx_lib_init },
     { "gadtools.library", 64, 40, NULL },
     { "asl.library", 64, 40, NULL },
-    { "locale.library", 64, 38, NULL },
+    { "locale.library", 64, 40, NULL },
     { "layers.library", 64, 40, NULL },
     { "diskfont.library", 64, 40, NULL },
     { "icon.library", 64, 40, NULL },
@@ -948,6 +1112,7 @@ static const libspec_t known[] = {
     { "datatypes.library", 64, 44, NULL },
     { "keymap.library", 64, 40, NULL },
     { "commodities.library", 64, 40, NULL },
+    { "expansion.library", 92, 40, expansion_lib_init },
     { "colorwheel.gadget", 40, 40, intui_class_library_init },
     { "gradientslider.gadget", 40, 40, intui_class_library_init },
     { 0, 0, 0, NULL }
@@ -957,6 +1122,11 @@ static const libspec_t known[] = {
 static char *prefer_disk[16];
 static int nprefer_disk;
 void os_prefer_disk(const char *name) { if (nprefer_disk < 16) prefer_disk[nprefer_disk++] = strdup(name); }
+int os_is_prefer_disk(const char *name)
+{
+    for (int i = 0; i < nprefer_disk; i++) if (!strcasecmp(prefer_disk[i], name)) return 1;
+    return 0;
+}
 
 uint32_t os_open_library(const char *name, uint32_t version)
 {
@@ -1000,4 +1170,5 @@ void misc_init(void)
     hle_register("workbench.library", wb_natives);
     hle_register("commodities.library", cx_natives);
     hle_register("layers.library", layers_natives);
+    hle_register("expansion.library", expansion_natives);
 }
