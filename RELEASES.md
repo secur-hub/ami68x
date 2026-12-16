@@ -1,0 +1,275 @@
+# ami68x — note di rilascio / release notes
+
+Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
+
+## v0.2.10
+
+### Italiano
+
+Novità:
+- Workbench fino a 256 colori da ScreenMode; penne condivise come in graphics.library
+
+### English
+
+What is new:
+- Workbench up to 256 colors from ScreenMode; shared pens as in graphics.library
+
+## v0.2.9
+
+### Italiano
+
+Novità:
+- Sfondo di ami68x nell'HDF e negli zip; un'immagine grande riempie la finestra del Workbench, scalata
+- ShowConfig, MEmacs, Ed, KeyShow e MUI dall'HDF; palette MagicWB; uscita dal Workbench
+
+### English
+
+What is new:
+- ami68x backdrop in the HDF and in the zips; a large image fills the Workbench window, scaled
+- ShowConfig, MEmacs, Ed, KeyShow and MUI from the HDF; MagicWB palette; quitting the Workbench
+
+## v0.2.8
+
+### Italiano
+
+Novità:
+- tools/crea-hdf-wb31.py: un HDF con AmigaOS 3.1 dai propri dischetti, con programmi da Aminet
+- ScreenMode: MonitorSpec e DIPF giusti, GTSL_DispFunc; -I trova i set di icone nei dischi montati
+- NewIcons46.lha negli zip di Windows e macOS; LOCALE: sul disco del programma
+- MultiView mostra i documenti AmigaGuide; simboli Latin-1 nel font 8x8
+- Logo di ami68x: icona di ami68x.exe, delle finestre e del README
+
+### English
+
+What is new:
+- tools/crea-hdf-wb31.py: an HDF with AmigaOS 3.1 from your own floppies, with programs from Aminet
+- ScreenMode: correct MonitorSpec and DIPF, GTSL_DispFunc; -I finds icon sets on mounted disks
+- NewIcons46.lha in the Windows and macOS zips; LOCALE: on the program's disk
+- MultiView shows AmigaGuide documents; Latin-1 symbols in the 8x8 font
+- ami68x logo: icon for ami68x.exe, the windows and the README
+
+## v0.2.7
+
+### Italiano
+
+Novità:
+- ToolManager 2.1 funziona per intero: dock con testo o con le icone dei programmi (a colori con i temi -I), voci nel menu Strumenti del Workbench, AppIcon, avvio dei programmi da Workbench o da CLI
+- GadTools: CreateMenus accetta liste di sole voci (il menu Strumenti del Workbench)
+- dos.library: NewLoadSeg
+- CON: con l'opzione AUTO apre la finestra solo alla prima lettura o scrittura (niente più finestre Console vuote)
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+What's new:
+- ToolManager 2.1 works in full: dock with text or with program icons (in colour with the -I themes), items in the Workbench Strumenti (Tools) menu, AppIcons, launching programs from the Workbench or from the CLI
+- GadTools: CreateMenus accepts lists made only of items (the Workbench Strumenti (Tools) menu)
+- dos.library: NewLoadSeg
+- CON: with the AUTO option opens the window only on the first read or write (no more empty Console windows)
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
+## v0.2.6
+
+### Italiano
+
+Novità:
+- Avvio di un disco intero: `ami68x -M DH0=disco.hdf DH0:` esegue la Startup-Sequence con un interprete di script nativo (If/Skip/Execute, variabili, Path, Assign ADD)
+- L'Installer di AmigaOS 3.1 gira: si installa il Workbench dai propri dischetti su un HDF
+- Workbench in italiano dal disco (locale.library + locale.prefs), sfondi da WBPattern all'avvio
+- Provati: Directory Opus 5, ToolManager, MUI 3.8, NoWinED, MagicMenu prefs, SnoopDos, iTidy
+- Nuova build per macOS (ami68x-macos.zip): x86-64 con JIT, su Apple Silicon tramite Rosetta 2, su Intel nativa
+
+Allegati (aggiunti in automatico dopo la pubblicazione): ami68x-windows.zip, ami68x-macos.zip
+
+### English
+
+What's new:
+- Booting a whole disk: `ami68x -M DH0=disco.hdf DH0:` runs the Startup-Sequence with a native script interpreter (If/Skip/Execute, variables, Path, Assign ADD)
+- The AmigaOS 3.1 Installer runs: you can install the Workbench from your own floppies onto an HDF
+- Workbench in Italian from the disk (locale.library + locale.prefs), backdrops from WBPattern at startup
+- Tested: Directory Opus 5, ToolManager, MUI 3.8, NoWinED, MagicMenu prefs, SnoopDos, iTidy
+- New build for macOS (ami68x-macos.zip): x86-64 with JIT, on Apple Silicon through Rosetta 2, native on Intel
+
+Attachments (added automatically after publishing): ami68x-windows.zip, ami68x-macos.zip
+
+## v0.2.5
+
+### Italiano
+
+Novità:
+- Temi di icone: NewIcons e GlowIcons da Aminet con -I
+
+### English
+
+What is new:
+- Icon themes: NewIcons and GlowIcons from Aminet with -I
+
+## v0.2.4
+
+### Italiano
+
+Personal Paint 7.1 gira su ami68x: disegno, menu, salvataggio IFF e caricamento immagini.
+
+- ExecBase->MemList con la memoria chip e fast
+- draco.resource: nessun chip custom, si disegna con la CPU
+- layer creati dal programma (CreateUpfrontLayer...), BltTemplate, ExtendFont, GetPrefs
+- BltBitMap nella BitMap dello schermo vede anche le finestre
+- tasti alla finestra attiva
+- anche: WBPattern dal dischetto Extras con sfondi aggiornati subito
+
+Personal Paint non è incluso (licenza Cloanto per uso privato)
+
+### English
+
+Personal Paint 7.1 runs on ami68x: drawing, menus, IFF saving and image loading.
+
+- ExecBase->MemList with chip and fast memory
+- draco.resource: no custom chips, drawing is done with the CPU
+- layers created by the program (CreateUpfrontLayer...), BltTemplate, ExtendFont, GetPrefs
+- BltBitMap into the screen BitMap also sees the windows
+- keys go to the active window
+- also: WBPattern from the Extras floppy with backdrops updated immediately
+
+Personal Paint is not included (Cloanto licence for private use)
+
+## v0.2.3
+
+### Italiano
+
+Novità:
+- IPrefs con LoadWB, StartNotify e sfondi delle finestre
+
+### English
+
+What is new:
+- IPrefs with LoadWB, StartNotify and window backdrops
+
+## v0.2.2
+
+### Italiano
+
+Novità:
+- Gli ADF e gli HDF nella cartella Work: compaiono sul Workbench come dischi inseriti (DF1:, DF2:..., DH0:...); con -n non vengono montati.
+- Icone a colori: GlowIcon (il formato di AmigaOS 3.5/3.2) e NewIcons nei loro colori veri, con la trasparenza, anche mentre si trascinano. Non serve Picasso96.
+- Gadget di zoom sulle finestre (WA_Zoom, ZipWindow).
+- Trascinando un'icona fuori dalle finestre Amiga il rilascio del mouse non si perde più.
+
+Scarica ami68x-windows.zip qui sotto (viene allegato in automatico pochi minuti dopo la pubblicazione)
+
+### English
+
+What's new:
+- ADFs and HDFs in the Work: folder appear on the Workbench as inserted disks (DF1:, DF2:..., DH0:...); with -n they are not mounted.
+- Colour icons: GlowIcons (the AmigaOS 3.5/3.2 format) and NewIcons in their true colours, with transparency, even while being dragged. Picasso96 is not needed.
+- Zoom gadget on windows (WA_Zoom, ZipWindow).
+- When dragging an icon outside the Amiga windows, the mouse release is no longer lost.
+
+Download ami68x-windows.zip below (it is attached automatically a few minutes after publishing)
+
+## v0.2.1
+
+### Italiano
+
+Novità per Windows:
+
+- menu a comparsa vicino al puntatore (pulsante destro); escono dalla finestra Amiga e passano sopra le altre finestre di Windows. Con -b tornano sulla barra del titolo
+- doppio clic affidabile: il clic che attiva una finestra non va più perso
+- la finestra principale del Workbench ha gli slider
+- MultiView apre anche i file di testo
+- il dischetto ADF viene caricato in memoria all'avvio: i cassetti si aprono senza attese
+
+Scarica ami68x-windows.zip (viene allegato dopo la pubblicazione) e leggi LEGGIMI.txt
+
+### English
+
+What's new for Windows:
+
+- pop-up menus next to the pointer (right mouse button); they extend outside the Amiga window and over the other Windows windows. With -b they go back to the title bar
+- reliable double-click: the click that activates a window is no longer lost
+- the main Workbench window has sliders
+- MultiView also opens text files
+- the ADF floppy is loaded into memory at startup: drawers open without any wait
+
+Download ami68x-windows.zip (it is attached after publishing) and read LEGGIMI.txt
+
+## v0.2.0
+
+### Italiano
+
+Novità della 0.2.0:
+
+- Finestre Amiga senza cornice di Windows: si spostano dalla barra del titolo, si ridimensionano col gadget in basso a destra, il gadget di profondità le porta sopra o sotto (set AMI68X_HOSTFRAME=1 per riavere la cornice).
+- Menu in cima allo schermo, come su Amiga.
+- Le icone del Workbench si trascinano (GEL di graphics).
+- Lo scorrimento e il ridimensionamento non rovinano più la finestra.
+- Shell e MultiView partono dal Workbench; la cartella di ami68x.exe diventa Work:.
+- libs/icon.library di IconLib 46.4 (freeware, sperimentale, con -L icon.library).
+
+Scarica ami68x-windows.zip (allegato automaticamente qui sotto pochi minuti dopo la pubblicazione)
+
+### English
+
+What's new in 0.2.0:
+
+- Amiga windows without the Windows frame: move them by the title bar, resize them with the gadget at the bottom right, the depth gadget brings them to the front or sends them to the back (set AMI68X_HOSTFRAME=1 to get the frame back).
+- Menus at the top of the screen, as on the Amiga.
+- Workbench icons can be dragged (graphics GELs).
+- Scrolling and resizing no longer corrupt the window.
+- Shell and MultiView start from the Workbench; the folder of ami68x.exe becomes Work:.
+- libs/icon.library from IconLib 46.4 (freeware, experimental, with -L icon.library).
+
+Download ami68x-windows.zip (attached automatically below a few minutes after publishing)
+
+## v0.1.0
+
+### Italiano
+
+ami68x per Windows a 64 bit (Intel/AMD).
+
+**ami68x-windows.zip** contiene:
+- `ami68x.exe`: un file unico, niente da installare (SDL2 e libpng sono dentro, usa solo DLL di sistema)
+- `libs/workbench.library`: la 40.5 di Cloanto, offerta in download gratuito su [amigaforever.com](https://www.amigaforever.com/classic/download/); i diritti restano di Cloanto
+- `LEGGIMI.txt`: istruzioni
+
+Dal Prompt dei comandi o da PowerShell, nella cartella di `ami68x.exe`:
+
+```
+ami68x.exe programma_amiga [argomenti...]
+ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+```
+
+Il dischetto Workbench (ADF) non è incluso: serve il proprio.
+
+Windows può avvisare che il programma non è firmato (SmartScreen): "Ulteriori informazioni" → "Esegui comunque".
+
+Cosa c'è: CPU 68000/68020/68881 con JIT x86-64, exec/dos multitasking, Intuition e GadTools con finestre native, ASL, BOOPSI, font, icon.library, audio, datatypes, MUI, reqtools, handler AmigaDOS, dischetti e hard disk ADF/HDF, il Workbench 3.1 vero da `workbench.library`.
+
+Limiti: le icone del Workbench ancora non si trascinano; niente programmi che accedono direttamente all'hardware Amiga (servono un emulatore completo).
+
+### English
+
+ami68x for 64-bit Windows (Intel/AMD).
+
+**ami68x-windows.zip** contains:
+- `ami68x.exe`: a single file, nothing to install (SDL2 and libpng are built in, it uses only system DLLs)
+- `libs/workbench.library`: version 40.5 from Cloanto, offered as a free download at [amigaforever.com](https://www.amigaforever.com/classic/download/); the rights remain with Cloanto
+- `LEGGIMI.txt`: instructions
+
+From the Command Prompt or from PowerShell, in the folder of `ami68x.exe`:
+
+```
+ami68x.exe amiga_program [arguments...]
+ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+```
+
+The Workbench floppy (ADF) is not included: you need your own.
+
+Windows may warn that the program is not signed (SmartScreen): "More info" → "Run anyway".
+
+What's in it: 68000/68020/68881 CPU with x86-64 JIT, multitasking exec/dos, Intuition and GadTools with native windows, ASL, BOOPSI, fonts, icon.library, audio, datatypes, MUI, reqtools, AmigaDOS handlers, ADF/HDF floppies and hard disks, the real Workbench 3.1 from `workbench.library`.
+
+Limitations: Workbench icons cannot be dragged yet; no programs that access the Amiga hardware directly (those need a full emulator).

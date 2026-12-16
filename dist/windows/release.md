@@ -3,7 +3,7 @@ ami68x per Windows a 64 bit (Intel/AMD).
 **ami68x-windows.zip** contiene:
 - `ami68x.exe`: un file unico, niente da installare (SDL2 e libpng sono dentro, usa solo DLL di sistema)
 - `libs/workbench.library`: la 40.5 di Cloanto, offerta in download gratuito su [amigaforever.com](https://www.amigaforever.com/classic/download/); i diritti restano di Cloanto
-- `LEGGIMI.txt`: istruzioni
+- `LEGGIMI.txt`: istruzioni (in inglese `README.txt`)
 
 Dal Prompt dei comandi o da PowerShell, nella cartella di `ami68x.exe`:
 

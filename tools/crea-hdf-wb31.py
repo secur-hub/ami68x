@@ -27,6 +27,19 @@ Passi:
 
 Poi:  ami68x -M DH0=wb31.hdf DH0:
       ami68x -M DH0=wb31.hdf -I NewIcons46.lha DH0:      (icone a colori)
+
+English: builds an HDF with AmigaOS 3.1 installed from YOUR floppy disks
+(Install, Workbench, Locale, Extras, Fonts, Storage; e.g. from Cloanto's
+Amiga Forever; the .adf file names do not matter). It needs Python 3 and
+ami68x, which runs the original Installer by itself (--interattivo: you
+press its buttons), extracts the Aminet programs listed above (Directory
+Opus 5, NoWinED, MUI 3.8, SnoopDos, ToolManager 2.1, MagicMenu, MultiCX,
+iTidy, Annotate, LhA; each under its own licence) and copies them to the
+HDF. The Workbench is set up in Italian, with 256 colours, the first 8 from
+MagicWB (--senza-magicwb: the 4 greys of 3.1) and the ami68x wallpaper
+(--sfondo IMAGE for your own, --senza-sfondo for a generated marble).
+AmigaOS stays Cloanto's: the resulting HDF is for personal use only and
+must not be distributed.
 """
 import argparse
 import math

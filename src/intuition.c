@@ -771,6 +771,26 @@ static int ask(const char *title, const char *text, char **btn, int n);
  * language), asks whether to close the whole environment, and then does.
  * Workbench 3.1 itself would refuse while a program it started still uses
  * it (ToolManager's bar), with nothing but a beep. */
+/* the host's language for ami68x's own messages: Italian or English
+ * (AMI68X_LANG=it/en chooses; else Windows' UI language, or LC_ALL,
+ * LC_MESSAGES, LANG elsewhere) */
+#ifdef _WIN32
+int win_lang_italian(void);
+#endif
+static int host_italian(void)
+{
+    const char *v = getenv("AMI68X_LANG");
+    if (v && *v) return !strncmp(v, "it", 2);
+#ifdef _WIN32
+    return win_lang_italian();
+#else
+    static const char *const names[] = { "LC_ALL", "LC_MESSAGES", "LANG" };
+    for (int i = 0; i < 3; i++)
+        if ((v = getenv(names[i])) && *v) return !strncmp(v, "it", 2);
+    return 0;
+#endif
+}
+
 static int wb_quit_pick(iwin_t *iw, uint32_t cls, uint32_t code)
 {
     if (cls == IDCMP_MENUPICK) {
@@ -780,9 +800,12 @@ static int wb_quit_pick(iwin_t *iw, uint32_t cls, uint32_t code)
         for (uint32_t it = m ? rd32(m + 18) : 0; it && last < 63; it = rd32(it)) last++;   /* mu_FirstItem, mi_NextItem */
         if (last < 0 || (int)(code >> 5 & 0x3F) != last) return 0;
     } else if (cls != IDCMP_CLOSEWINDOW) return 0;
-    char *btn[2] = { (char *)"Esci", (char *)"Annulla" };
-    if (ask("ami68x", "Chiudere il Workbench e uscire da ami68x?\n"
-                      "Tutti i programmi aperti verranno chiusi.", btn, 2) == 0)
+    int it = host_italian();
+    char *btn[2] = { (char *)(it ? "Esci" : "Quit"), (char *)(it ? "Annulla" : "Cancel") };
+    if (ask("ami68x", it ? "Chiudere il Workbench e uscire da ami68x?\n"
+                           "Tutti i programmi aperti verranno chiusi."
+                         : "Close the Workbench and quit ami68x?\n"
+                           "All open programs will be closed.", btn, 2) == 0)
         os_shutdown(0);
     return 1;
 }

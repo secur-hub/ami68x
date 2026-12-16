@@ -12,6 +12,7 @@
 #include "win/sys/select.h"
 
 int win_dclick_ms(void) { return (int)GetDoubleClickTime(); }
+int win_lang_italian(void) { return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN; }
 
 static void slashes(char *p) { for (; *p; p++) if (*p == '\\') *p = '/'; }
 
