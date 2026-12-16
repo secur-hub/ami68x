@@ -1,3 +1,5 @@
+**Italiano** | [English](README.en.md) · [Note di rilascio / Release notes](RELEASES.md)
+
 <p align="center"><img src="dist/logo/ami68x.png" width="200" alt="ami68x"></p>
 
 # ami68x — un "Rosetta" per i programmi Amiga
@@ -626,7 +628,8 @@ Workbench funzionano:
   Directory Opus e di MUI hanno i loro colori invece del più vicino degli 8;
 * **uscire**: il menu Workbench ▸ Fine... o il gadget di chiusura della
   finestra del Workbench chiedono se chiudere tutto, e con "Esci" ami68x
-  termina insieme ai programmi aperti;
+  termina insieme ai programmi aperti. La domanda è in italiano o in
+  inglese secondo la lingua del sistema (`AMI68X_LANG=it` o `en` la sceglie);
 * **gadget di zoom**: le finestre con il gadget di ridimensionamento e
   quello di profondità hanno anche lo zoom (come su AmigaOS), che alterna
   la misura attuale con quella data da `WA_Zoom` o con la minima;
@@ -1108,7 +1111,9 @@ x86 anche fra un blocco e l'altro conta molto.
 | `benchflow` | codice 68000 | codice 68020 |
 |---|---:|---:|
 | registri nei registri x86 solo dentro il blocco | 319 ms | 285 ms |
-| **registri tenuti anche fra i blocchi** | **214 ms** | **178 ms** | Sui programmi reali conta anche il sistema: la
+| **registri tenuti anche fra i blocchi** | **214 ms** | **178 ms** |
+
+Sui programmi reali conta anche il sistema: la
 compilazione completa di un programma GadTools con vbcc (frontend,
 compilatore, assembler e linker come processi figli) richiede circa 150 ms.
 Un profilo con callgrind aveva mostrato che un terzo del tempo andava
