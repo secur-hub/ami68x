@@ -873,11 +873,21 @@ blitter da sé, tra `OwnBlitter()` e `DisownBlitter()`. ami68x ora li serve
   RastPort (`Draw`, `PolyDraw`, `RectFill`: Deluxe Paint inverte così un
   solo bitplane per il mirino e per lo strumento scelto), e un RastPort senza
   layer sulla BitMap di uno schermo disegna su quello che lo schermo mostra,
-  come su un Amiga, dove sono la stessa memoria.
+  come su un Amiga, dove sono la stessa memoria;
+* i requester di Intuition (`struct Requester`, con `Request` ed
+  `EndRequest`): Deluxe Paint costruisce così le sue finestre di dialogo
+  ("Choose Screen Format", "Load Picture"). Il requester ha il suo layer e il
+  suo RastPort (`ReqLayer`), i suoi gadget (anche aggiunti con `AddGList`
+  passando il requester), blocca i gadget della finestra finché è aperto e
+  manda `IDCMP_REQSET` e `IDCMP_REQCLEAR`; un gadget `ENDGADGET` lo chiude;
+* `DOSBase->dl_Root` con `RootNode` e `DosInfo`: i programmi scritti per
+  l'1.3 scorrono da sé `di_DevInfo` per elencare dischi e assign, senza
+  `LockDosList` (il bottone "Disks" del requester di Deluxe Paint).
 
 `AMI68X_CHIPLOG=1` scrive su stderr ogni accesso ai registri e ogni blit.
 Con Deluxe Paint IV ora si disegna: linee, rettangoli, cerchi pieni,
-riempimento, aerografo, palette, pennelli presi dallo schermo e stampati.
+riempimento, aerografo, palette, pennelli presi dallo schermo e stampati,
+e si carica un'immagine IFF dal suo requester "Load Picture".
 Restano fuori il copper, gli sprite, l'audio di Paula, i CIA e gli interrupt
 dei chip: servono ai giochi, non a questi programmi.
 

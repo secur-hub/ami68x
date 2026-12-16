@@ -20,7 +20,9 @@
 #define IDCMP_MOUSEMOVE      0x00000010u
 #define IDCMP_GADGETDOWN     0x00000020u
 #define IDCMP_GADGETUP       0x00000040u
+#define IDCMP_REQSET         0x00000080u
 #define IDCMP_MENUPICK       0x00000100u
+#define IDCMP_REQCLEAR       0x00001000u
 #define IDCMP_CLOSEWINDOW    0x00000200u
 #define IDCMP_RAWKEY         0x00000400u
 #define IDCMP_ACTIVEWINDOW   0x00040000u
@@ -108,6 +110,31 @@
 #define G_TEXT 26
 #define G_SPECIAL 34
 #define G_ID 38
+#define GTYP_REQGADGET 0x1000
+
+/* struct Requester */
+#define RQ_LEFT 4
+#define RQ_TOP 6
+#define RQ_WIDTH 8
+#define RQ_HEIGHT 10
+#define RQ_RELLEFT 12
+#define RQ_RELTOP 14
+#define RQ_GADGET 16
+#define RQ_BORDER 20
+#define RQ_TEXT 24
+#define RQ_FLAGS 28
+#define RQ_BACKFILL 30
+#define RQ_LAYER 32
+#define RQ_IMAGEBMAP 68
+#define RQ_RWINDOW 72
+#define RQ_IMAGE 76
+#define W_FIRSTREQUEST 36
+#define W_REQCOUNT 44
+#define POINTREL 0x0001
+#define PREDRAWN 0x0002
+#define USEREQIMAGE 0x0020
+#define NOREQBACKFILL 0x0040
+#define REQACTIVE 0x2000
 
 #define S_FIRSTWINDOW 4
 #define S_WIDTH 12
@@ -166,6 +193,11 @@ typedef struct {
     uint64_t sbm_last;
     int has_zoom, zoom[4];       /* WA_Zoom: the other box the zoom gadget switches to */
     uint32_t backfill;           /* WA_BackFill: the layer's hook that clears it (the Workbench's pattern) */
+    uint32_t req;                /* Request(): the requester shown in it (one at a time) */
+    int rx, ry, rw, rh;          /* its box, in window coordinates */
+    uint32_t rlayer, rrp;        /* its Layer and RastPort (Requester.ReqLayer) */
+    uint8_t *rsave;              /* what it covers, put back by EndRequest() */
+    uint32_t *rsave_rgb;
 } iwin_t;
 
 #define MAXWIN 32
@@ -963,10 +995,12 @@ static void print_itext(uint32_t rp, uint32_t it, int left, int top)
 static void gad_box(iwin_t *iw, uint32_t g, int *x, int *y, int *w, int *h)
 {
     uint32_t fl = rd16(g + G_FLAGS);
-    *x = (int16_t)rd16(g + G_LEFT) + ((fl & 0x10) ? iw->w - 1 : 0);
-    *y = (int16_t)rd16(g + G_TOP) + ((fl & 0x08) ? iw->h - 1 : 0);
-    *w = (int16_t)rd16(g + G_WIDTH) + ((fl & 0x20) ? iw->w : 0);
-    *h = (int16_t)rd16(g + G_HEIGHT) + ((fl & 0x40) ? iw->h : 0);
+    int bx = 0, by = 0, bw = iw->w, bh = iw->h;
+    if ((rd16(g + G_TYPE) & GTYP_REQGADGET) && iw->req) { bx = iw->rx; by = iw->ry; bw = iw->rw; bh = iw->rh; }   /* a requester's: its box */
+    *x = bx + (int16_t)rd16(g + G_LEFT) + ((fl & 0x10) ? bw - 1 : 0);
+    *y = by + (int16_t)rd16(g + G_TOP) + ((fl & 0x08) ? bh - 1 : 0);
+    *w = (int16_t)rd16(g + G_WIDTH) + ((fl & 0x20) ? bw : 0);
+    *h = (int16_t)rd16(g + G_HEIGHT) + ((fl & 0x40) ? bh : 0);
 }
 
 static uint32_t gad_rp(iwin_t *iw) { return iw->brp ? iw->brp : iw->rp; }
@@ -1052,7 +1086,8 @@ static void gad_select(iwin_t *iw, uint32_t g, int on)
         gfx_after_draw();
         return;
     }
-    render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+    if ((rd16(g + G_TYPE) & GTYP_REQGADGET) && iw->req) render_gadgets(iw, rd32(iw->req + 16), -1);
+    else render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
 }
 
 /* Like Intuition: the other gadgets in list order, then the GadTools ones
@@ -1915,33 +1950,41 @@ NATIVE(i_IntuiTextLength)
 }
 
 /* gadget lists: guest address of the link field before position 'pos' */
-static uint32_t gad_link(uint32_t win, int pos)
+static uint32_t gad_link(uint32_t head, int pos)
 {
-    uint32_t at = win + W_FIRSTGADGET;
+    uint32_t at = head;
     for (int i = 0; rd32(at) && (pos < 0 || i < pos); i++) at = rd32(at) + G_NEXT;
     return at;
 }
 
-static uint32_t add_glist(uint32_t win, uint32_t gad, int pos, int num)
+/* AddGList(): into the window's list, or into a requester's (ReqGadget) */
+static uint32_t add_glist(uint32_t win, uint32_t gad, int pos, int num, uint32_t req)
 {
-    uint32_t at = gad_link(win, pos);
+    uint32_t head = req ? req + RQ_GADGET : win + W_FIRSTGADGET;
+    uint32_t at = gad_link(head, pos);
     uint32_t last = gad;
     for (int i = 1; (num < 0 || i < num) && rd32(last + G_NEXT); i++) last = rd32(last + G_NEXT);
+    if (req) for (uint32_t g = gad;; g = rd32(g + G_NEXT)) { wr16(g + G_TYPE, rd16(g + G_TYPE) | GTYP_REQGADGET); if (g == last) break; }
     wr32(last + G_NEXT, rd32(at));
     wr32(at, gad);
     int idx = 0;
-    for (uint32_t g = rd32(win + W_FIRSTGADGET); g && g != gad; g = rd32(g + G_NEXT)) idx++;
+    for (uint32_t g = rd32(head); g && g != gad; g = rd32(g + G_NEXT)) idx++;
     return (uint32_t)idx;
 }
 
-NATIVE(i_AddGadget) { D(0) = add_glist(A(0), A(1), (int16_t)D(0), 1); return 0; }
-NATIVE(i_AddGList) { D(0) = add_glist(A(0), A(1), (int16_t)D(0), (int16_t)D(1)); return 0; }
+NATIVE(i_AddGadget) { D(0) = add_glist(A(0), A(1), (int16_t)D(0), 1, 0); return 0; }
+NATIVE(i_AddGList) { D(0) = add_glist(A(0), A(1), (int16_t)D(0), (int16_t)D(1), A(2) && mem_valid(A(2), 112) ? A(2) : 0); return 0; }
 
+/* RemoveGList(): out of the window's list, or of the requester it is in */
 static uint32_t remove_glist(uint32_t win, uint32_t gad, int num)
 {
     uint32_t at = win + W_FIRSTGADGET;
     int idx = 0;
     while (rd32(at) && rd32(at) != gad) { at = rd32(at) + G_NEXT; idx++; }
+    for (uint32_t req = rd32(win + W_FIRSTREQUEST); !rd32(at) && req; req = rd32(req)) {
+        at = req + RQ_GADGET; idx = 0;
+        while (rd32(at) && rd32(at) != gad) { at = rd32(at) + G_NEXT; idx++; }
+    }
     if (!rd32(at)) return (uint32_t)-1;
     uint32_t last = gad;
     for (int i = 1; (num < 0 || i < num) && rd32(last + G_NEXT); i++) last = rd32(last + G_NEXT);
@@ -3053,10 +3096,138 @@ static iwin_t *win_for_disp(disp_t *d, int sx, int sy, int *wx, int *wy)
     return best;
 }
 
+/* ------------------------------------------------------------------ */
+/* Requesters (struct Requester): a box drawn in the window, its own gadgets
+ * taking the window's input until EndRequest() or an ENDGADGET; what it
+ * covers comes back afterwards. Requester.ReqLayer has a RastPort that draws
+ * inside the box, in its coordinates (Deluxe Paint draws its file list
+ * there). */
+
+static void req_render(iwin_t *iw)
+{
+    uint32_t req = iw->req, rp = iw->rrp, fl = rd16(req + RQ_FLAGS);
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    if ((fl & PREDRAWN) && rd32(req + RQ_IMAGEBMAP))
+        gfx_bitmap_to_canvas(rd32(req + RQ_IMAGEBMAP), iw->cv, ox + iw->rx, oy + iw->ry, iw->rw, iw->rh);
+    else {
+        if (!(fl & NOREQBACKFILL)) gfx_rp_fill(rp, 0, 0, iw->rw - 1, iw->rh - 1, rd8(req + RQ_BACKFILL), JAM2);
+        if ((fl & USEREQIMAGE) && rd32(req + RQ_IMAGE)) bo_draw_image(rp, rd32(req + RQ_IMAGE), 0, 0, 0, iw->scr ? iw->scr->drawinfo : 0);
+        if (rd32(req + RQ_BORDER)) draw_border(rp, rd32(req + RQ_BORDER), 0, 0);
+        if (rd32(req + RQ_TEXT)) print_itext(rp, rd32(req + RQ_TEXT), 0, 0);
+    }
+    for (uint32_t g = rd32(req + RQ_GADGET); g; g = rd32(g + G_NEXT)) wr16(g + G_TYPE, rd16(g + G_TYPE) | GTYP_REQGADGET);
+    render_gadgets(iw, rd32(req + RQ_GADGET), -1);
+    iw->cv->dirty = 1;
+    gfx_after_draw();
+}
+
+static int req_begin(iwin_t *iw, uint32_t req)
+{
+    if (iw->req || !iw->cv) return 0;                   /* one at a time */
+    int w = (int16_t)rd16(req + RQ_WIDTH), h = (int16_t)rd16(req + RQ_HEIGHT), x, y;
+    uint32_t fl = rd16(req + RQ_FLAGS);
+    if (w <= 0 || h <= 0) return 0;
+    if (w > iw->w) w = iw->w;
+    if (h > iw->h) h = iw->h;
+    if (fl & POINTREL) {                                /* centred on the pointer, moved by RelLeft/RelTop */
+        x = (int16_t)rd16(iw->win + W_MOUSEX) - w / 2 + (int16_t)rd16(req + RQ_RELLEFT);
+        y = (int16_t)rd16(iw->win + W_MOUSEY) - h / 2 + (int16_t)rd16(req + RQ_RELTOP);
+    } else {
+        x = (int16_t)rd16(req + RQ_LEFT);
+        y = (int16_t)rd16(req + RQ_TOP);
+    }
+    if (x + w > iw->w) x = iw->w - w;
+    if (y + h > iw->h) y = iw->h - h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    canvas_t *cv = iw->cv;
+    iw->rsave = malloc((size_t)w * h);
+    iw->rsave_rgb = cv->rgb ? malloc((size_t)w * h * 4) : NULL;
+    for (int r = 0; r < h; r++) {
+        size_t o = (size_t)(oy + y + r) * cv->w + (size_t)(ox + x);
+        memcpy(iw->rsave + (size_t)r * w, cv->pix + o, (size_t)w);
+        if (iw->rsave_rgb) memcpy(iw->rsave_rgb + (size_t)r * w, cv->rgb + o, (size_t)w * 4);
+    }
+    iw->req = req; iw->rx = x; iw->ry = y; iw->rw = w; iw->rh = h;
+    /* its layer and RastPort, drawing in the box */
+    iw->rlayer = mem_alloc(200, MEMF_PUBLIC | MEMF_CLEAR);
+    iw->rrp = mem_alloc(RP_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    gfx_init_rastport(iw->rrp);
+    for (uint32_t k = RP_FONT; k < RP_SIZE; k += 2) wr16(iw->rrp + k, rd16(iw->rp + k));   /* the window's font */
+    wr32(iw->rrp + RP_LAYER, iw->rlayer);
+    wr32(iw->rrp + RP_BITMAP, rd32(iw->rp + RP_BITMAP));
+    wr32(iw->rlayer + 12, iw->rrp);
+    wr16(iw->rlayer + 16, (uint32_t)(iw->x + x)); wr16(iw->rlayer + 18, (uint32_t)(iw->y + y));
+    wr16(iw->rlayer + 20, (uint32_t)(iw->x + x + w - 1)); wr16(iw->rlayer + 22, (uint32_t)(iw->y + y + h - 1));
+    wr32(iw->rlayer + 40, iw->win);
+    gfx_bind(iw->rrp, cv, ox + x, oy + y, ox + x, oy + y, ox + x + w - 1, oy + y + h - 1);
+    wr32(req + RQ_LAYER, iw->rlayer);
+    wr32(req + RQ_RWINDOW, iw->win);
+    wr16(req + RQ_FLAGS, fl | REQACTIVE);
+    wr32(req, rd32(iw->win + W_FIRSTREQUEST));          /* OlderRequest */
+    wr32(iw->win + W_FIRSTREQUEST, req);
+    wr16(iw->win + W_REQCOUNT, rd16(iw->win + W_REQCOUNT) + 1);
+    if (iw->strgad) { uint32_t old = iw->strgad; iw->strgad = 0; render_gadget(iw, old); }
+    iw->pressed = 0;
+    req_render(iw);
+    post(iw, IDCMP_REQSET, 0, 0, req);
+    return 1;
+}
+
+static void req_end(iwin_t *iw)
+{
+    uint32_t req = iw->req;
+    if (!req) return;
+    int ox, oy;
+    win_origin(iw, &ox, &oy);
+    canvas_t *cv = iw->cv;
+    for (int r = 0; r < iw->rh && iw->rsave; r++) {
+        size_t o = (size_t)(oy + iw->ry + r) * cv->w + (size_t)(ox + iw->rx);
+        memcpy(cv->pix + o, iw->rsave + (size_t)r * iw->rw, (size_t)iw->rw);
+        if (iw->rsave_rgb && cv->rgb) memcpy(cv->rgb + o, iw->rsave_rgb + (size_t)r * iw->rw, (size_t)iw->rw * 4);
+    }
+    free(iw->rsave); free(iw->rsave_rgb);
+    iw->rsave = NULL; iw->rsave_rgb = NULL;
+    cv->dirty = 1;
+    if (iw->layered && iw->scr) iw->scr->zdirty = 1;
+    if (iw->strgad && (rd16(iw->strgad + G_TYPE) & GTYP_REQGADGET)) iw->strgad = 0;
+    if (iw->pressed && iw->pgad && (rd16(iw->pgad + G_TYPE) & GTYP_REQGADGET)) iw->pressed = 0;
+    gfx_unbind(iw->rrp);
+    mem_free(iw->rrp, RP_SIZE);
+    mem_free(iw->rlayer, 200);
+    iw->rrp = iw->rlayer = 0;
+    wr32(req + RQ_LAYER, 0);
+    wr16(req + RQ_FLAGS, rd16(req + RQ_FLAGS) & ~REQACTIVE);
+    for (uint32_t p = iw->win + W_FIRSTREQUEST; rd32(p); p = rd32(p))   /* out of the window's list (OlderRequest links) */
+        if (rd32(p) == req) { wr32(p, rd32(req)); break; }
+    if (rd16(iw->win + W_REQCOUNT)) wr16(iw->win + W_REQCOUNT, rd16(iw->win + W_REQCOUNT) - 1);
+    iw->req = 0;
+    gfx_after_draw();
+    post(iw, IDCMP_REQCLEAR, 0, 0, req);
+}
+
+NATIVE(i_Request)
+{
+    iwin_t *iw = A(1) ? find_win(A(1)) : NULL;
+    D(0) = iw && A(0) && req_begin(iw, A(0)) ? DOSTRUE : 0;
+    return 0;
+}
+
+NATIVE(i_EndRequest)
+{
+    iwin_t *iw = A(1) ? find_win(A(1)) : NULL;
+    if (iw && iw->req == A(0)) req_end(iw);
+    return 0;
+}
+
 static uint32_t gadget_at(iwin_t *iw, int x, int y)
 {
     uint32_t hit = 0;
-    for (uint32_t g = rd32(iw->win + W_FIRSTGADGET); g; g = rd32(g + G_NEXT)) {
+    /* a requester takes the window's input: only its own gadgets answer */
+    for (uint32_t g = iw->req ? rd32(iw->req + 16) : rd32(iw->win + W_FIRSTGADGET); g; g = rd32(g + G_NEXT)) {
         if (rd16(g + G_TYPE) & 0x8000) continue;
         if (rd16(g + G_FLAGS) & 0x100) continue;     /* disabled */
         int gx, gy, gw, gh;
@@ -3098,6 +3269,7 @@ static void string_key(iwin_t *iw, int ch, int raw)
         render_gadget(iw, g);
         bo_string_done(iw, g);
         if (rd16(g + G_ACTIVATION) & 1) post(iw, IDCMP_GADGETUP, (uint32_t)ch, 0, g);
+        if (ch == 13 && (rd16(g + G_ACTIVATION) & 4) && iw->req && (rd16(g + G_TYPE) & GTYP_REQGADGET)) { req_end(iw); return; }   /* GACT_ENDGADGET */
         if (ch == 9) {                                 /* activate the next string gadget */
             uint32_t first = rd32(iw->win + W_FIRSTGADGET), nx = rd32(g + G_NEXT);
             for (int pass = 0; pass < 2 && !iw->strgad; pass++)
@@ -3387,6 +3559,7 @@ static void handle_event(const disp_event_t *ev)
                 uint32_t g = iw->pgad, act = rd16(g + G_ACTIVATION);
                 if (!(act & 0x100)) gad_select(iw, g, 0);
                 if (iw->pinside && (act & 1)) post(iw, IDCMP_GADGETUP, 0, (uint32_t)ev->qual, g);
+                if (iw->pinside && (act & 4) && iw->req && (rd16(g + G_TYPE) & GTYP_REQGADGET)) req_end(iw);   /* GACT_ENDGADGET */
                 break;
             }
             post(iw, IDCMP_MOUSEBUTTONS, 0xE8, (uint32_t)ev->qual, 0);         /* SELECTUP */
@@ -3646,7 +3819,7 @@ static const native_def_t intuition_natives[] = {
     { "EasyRequestArgs", i_EasyRequestArgs }, { "AutoRequest", i_AutoRequest },
     { "BuildEasyRequestArgs", i_BuildEasyRequestArgs }, { "BuildSysRequest", i_BuildSysRequest },
     { "SysReqHandler", i_SysReqHandler }, { "FreeSysRequest", i_FreeSysRequest },
-    { "LockIBase", i_Zero }, { "UnlockIBase", i_Nop }, { "Request", i_Zero }, { "EndRequest", i_Nop },
+    { "LockIBase", i_Zero }, { "UnlockIBase", i_Nop }, { "Request", i_Request }, { "EndRequest", i_EndRequest },
     { 0, 0 }
 };
 

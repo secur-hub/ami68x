@@ -1061,7 +1061,7 @@ NATIVE(dt_AddDTObject)
     iwin_t *iw = find_win(win);
     D(0) = (uint32_t)-1;
     if (!iw || !o) return 0;
-    D(0) = add_glist(win, o, (int16_t)D(0), 1);
+    D(0) = add_glist(win, o, (int16_t)D(0), 1, 0);
     dt_layout_in(o, iw);
     return 0;
 }

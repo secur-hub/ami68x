@@ -455,7 +455,7 @@ static void asl_relayout(asls_t *S)
     S->tused = 0;
     S->prev = ncall(S, gt_CreateContext, 0, 0, S->ctx, 0, 0, 0);
     asl_layout(S);
-    add_glist(win, rd32(S->ctx), -1, -1);
+    add_glist(win, rd32(S->ctx), -1, -1, 0);
     render_gadgets(iw, rd32(S->ctx), -1);
     draw_frame(iw);
     gfx_after_draw();

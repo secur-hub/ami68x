@@ -1099,7 +1099,7 @@ static const native_def_t expansion_natives[] = {
  * (intuition.c, gfx.c); gadtools, asl, icon and workbench are stubs (every
  * call returns 0) because many tools open them just in case. */
 static const libspec_t known[] = {
-    { "dos.library", 70, 40, NULL },
+    { "dos.library", 70, 40, dos_root_init },
     { "utility.library", 34, 40, NULL },
     { "mathieeedoubbas.library", 34, 40, NULL },
     { "mathieeedoubtrans.library", 34, 40, NULL },
@@ -1158,6 +1158,7 @@ uint32_t os_open_library(const char *name, uint32_t version)
         return 0;
     }
     if (rd16(b + LIB_VERSION) < version) return 0;
+    if (b == g_dosbase) dos_root_refresh();
     wr16(b + LIB_OPENCNT, rd16(b + LIB_OPENCNT) + 1);
     return b;
 }

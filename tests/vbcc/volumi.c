@@ -28,6 +28,24 @@ int main(void)
     }
     UnLockDosList(LDF_VOLUMES | LDF_READ);
     for (int i = 0; i < n; i++) printf("volume: %s\n", names[i]);
+    /* the same volumes walking DosBase->dl_Root->rn_Info->di_DevInfo, as
+       programs written for 1.3 do (Deluxe Paint IV's file requester) */
+    {
+        struct RootNode *rn = (struct RootNode *)DOSBase->dl_Root;
+        struct DosInfo *di = rn ? BADDR(rn->rn_Info) : NULL;
+        int m = 0, bad = 0;
+        for (dl = di ? BADDR(di->di_DevInfo) : NULL; dl; dl = BADDR(dl->dol_Next)) {
+            UBYTE *b = BADDR(dl->dol_Name);
+            int found = 0;
+            if (dl->dol_Type != DLT_VOLUME) continue;
+            m++;
+            for (int i = 0; i < n; i++)
+                if (!strncmp(names[i], (char *)b + 1, b[0]) && (names[i][b[0]] == 0 || names[i][b[0]] == ' ')) found = 1;
+            if (!found) bad = 1;
+        }
+        if (di && m == n && !bad) printf("dl_Root: gli stessi volumi (%d)\n", m);
+        else printf("dl_Root: %d volumi, %s\n", m, di ? "diversi" : "nessun DosInfo");
+    }
     drive("DF0:");
     drive("DF1:");
     drive("DF2:");

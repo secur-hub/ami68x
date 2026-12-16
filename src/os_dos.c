@@ -4289,6 +4289,7 @@ static void hd_dl_append(uint32_t prev);
 static uint32_t hd_mount_dn(int i);
 static int hd_find(const char *name, size_t n);
 static char *dl_sig;                               /* what the list was built from */
+static uint32_t dos_rootnode, dos_info;            /* dl_Root and its DosInfo */
 
 static uint32_t dl_build(void)
 {
@@ -4356,7 +4357,30 @@ static uint32_t dl_build(void)
     }
     hd_dl_append(prev);
     dl_head = head;
+    if (dos_info) wr32(dos_info + 4, rd32(head));  /* di_DevInfo */
     return head;
+}
+
+/* dl_Root: programs written for 1.3 (Deluxe Paint IV's file requester among
+ * them) walk DosBase->dl_Root->rn_Info->di_DevInfo themselves to list the
+ * disks and assigns, without LockDosList */
+
+void dos_root_init(uint32_t base)
+{
+    dos_rootnode = mem_alloc(56, MEMF_PUBLIC | MEMF_CLEAR);
+    dos_info = mem_alloc(160, MEMF_PUBLIC | MEMF_CLEAR);
+    list_init(dos_rootnode + 32);                     /* rn_CliList */
+    wr32(dos_rootnode + 24, MKBADDR(dos_info));       /* rn_Info */
+    wr32(base + 34, dos_rootnode);                    /* dl_Root */
+}
+
+void dos_root_refresh(void)
+{
+    if (!dos_info) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    write_ds(dos_rootnode + 8, ts.tv_sec, 0);        /* rn_Time */
+    wr32(dos_info + 4, rd32(dl_build()));             /* di_DevInfo */
 }
 
 static int dl_match(uint32_t e, uint32_t flags)

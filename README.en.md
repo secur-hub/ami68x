@@ -874,11 +874,21 @@ serves them (`src/chip_custom.c`):
   RastPort itself (`Draw`, `PolyDraw`, `RectFill`: that is how Deluxe Paint
   inverts a single bitplane for its cross-hair and the chosen tool), and a
   RastPort with no layer on a screen's BitMap draws on what the screen shows,
-  as on an Amiga, where they are the same memory.
+  as on an Amiga, where they are the same memory;
+* Intuition requesters (`struct Requester`, with `Request` and
+  `EndRequest`): that is how Deluxe Paint builds its dialogs ("Choose
+  Screen Format", "Load Picture"). A requester has its own layer and
+  RastPort (`ReqLayer`) and its own gadgets (also added with `AddGList`
+  given the requester); it blocks the window's gadgets while it is up and
+  sends `IDCMP_REQSET` and `IDCMP_REQCLEAR`; an `ENDGADGET` gadget ends it;
+* `DOSBase->dl_Root` with a `RootNode` and a `DosInfo`: programs written for
+  1.3 walk `di_DevInfo` themselves to list disks and assigns, without
+  `LockDosList` (the "Disks" button of Deluxe Paint's requester).
 
 `AMI68X_CHIPLOG=1` prints every register access and every blit on stderr.
 Deluxe Paint IV now draws: lines, rectangles, filled circles, flood fill,
-airbrush, palette, brushes picked up from the screen and stamped. The
+airbrush, palette, brushes picked up from the screen and stamped, and an
+IFF picture loads from its "Load Picture" requester. The
 copper, sprites, Paula audio, the CIAs and chip interrupts are still left
 out: games need them, these programs do not.
 

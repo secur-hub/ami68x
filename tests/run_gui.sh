@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -233,6 +233,15 @@ for e in "MemList: chip si, fast si" "chip: tipo 10, limiti giusti si" "mh_Free 
          "GetPrefs: font 8, doppio clic 0.500000" "blit nella BitMap dello schermo: finestra 5, schermo 5, accanto 0" \
          "blit dalla BitMap dello schermo: 6 0" "tasto alla finestra attiva: si" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    pittura: $e"; else echo "FAIL  pittura: expected \"$e\""; echo "$out"; status=1; fi
+done
+
+# an Intuition requester (Request/EndRequest, as Deluxe Paint IV's own): its
+# layer, REQSET, the window's gadgets blocked meanwhile, an ENDGADGET ending it
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="400:click:250:107;700:click:70:57;1000:click:250:107;1300:close" timeout 30 "$A" richiesta 2>/dev/null)
+for e in "Request: si, FirstRequest si, ReqCount 1" "ReqLayer: si" "disegno nel requester: 3" "REQSET: 1" \
+         "gadget della finestra durante il requester: 0" "gadget del requester: 1, REQCLEAR: 1" \
+         "dopo: FirstRequest no, ReqCount 0" "gadget della finestra dopo: 1" "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    richiesta: $e"; else echo "FAIL  richiesta: expected \"$e\""; echo "$out"; status=1; fi
 done
 
 # a CON: console window: formatted output, an edited line, status reports, RAW mode
@@ -530,7 +539,7 @@ python3 "$MK" auto/Zcopia.adf -n Giochi >/dev/null
 head -c 901120 /dev/zero > auto/Vuoto.adf
 out=$(cd auto && timeout 60 "$A" -M DF0=Avvio.adf DF0:c/volumi 2>&1)
 for e in "volume: Avvio" "volume: Giochi" "volume: Lavoro" "DF0: contiene Avvio:" "DF1: contiene Giochi:" "DF2: vuoto" \
-         "DH0: contiene Lavoro:" "Giochi:leggimi: Questo e' un dischetto di prova." "fine"; do
+         "DH0: contiene Lavoro:" "Giochi:leggimi: Questo e' un dischetto di prova." "dl_Root: gli stessi volumi" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    volumi: $e"; else echo "FAIL  volumi: expected \"$e\""; echo "$out"; status=1; fi
 done
 if echo "$out" | grep -q "senza gestore"; then echo "FAIL  volumi: un volume senza gestore"; echo "$out"; status=1; else echo "ok    volumi: ogni volume ha il suo gestore"; fi
