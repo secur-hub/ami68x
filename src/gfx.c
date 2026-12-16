@@ -1090,6 +1090,9 @@ void gfx_screen_changed(gscreen_t *s)
     gfx_after_draw();
 }
 
+static void set_color(gscreen_t *s, int i, uint32_t rgb);
+void gfx_set_color(gscreen_t *s, int i, uint32_t rgb) { set_color(s, i, rgb); }
+
 static gscreen_t *screen_by_vp(uint32_t vp)
 {
     for (int i = 0; i < 16; i++) if (screens[i] && screens[i]->guest + 44 == vp) return screens[i];

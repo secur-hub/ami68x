@@ -155,6 +155,12 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   interruzione, Ctrl-\ e il gadget di chiusura danno fine file; funziona
   anche `WaitForChar`. Con `AMI68X_CONSOLE=terminal` (o senza display) `CON:`
   resta il terminale. Prova: `tests/vbcc/console.c`.
+* **console.device su una finestra del programma** (unità 0, 1 e 3 con
+  `io_Data` = la finestra, come fanno MEmacs ed Ed): c'è la `ConUnit` con
+  cursore e misure, `CMD_WRITE`, `CMD_READ` (anche asincrono con `SendIO` e
+  `AbortIO`), `CMD_CLEAR` e la keymap con `CD_ASKKEYMAP`. In modalità raw un
+  tasto che scrive un carattere arriva una volta sola (dall'host vengono sia
+  il tasto sia il testo).
 * **console.device come libreria** (`OpenDevice` con unità `CONU_LIBRARY`):
   `RawKeyConvert` con keymap USA (Shift, Caps Lock, Ctrl, sequenze CSI per
   frecce, tasti funzione e Help) e `CDInputHandler`; `layers.library` (le
@@ -606,6 +612,14 @@ Workbench funzionano:
   ami68x lo schermo è il desktop dell'host. I programmi che si staccano
   dalla shell come IPrefs (startup `cback`) trovano il proprio seglist in
   `cli_Module` e restano caricati;
+* **palette** (`palette.prefs`): IPrefs passa colori e penne a Intuition con
+  la funzione privata `SetIPrefs`, e ami68x ricolora subito lo schermo del
+  Workbench; il "reset" del Workbench che IPrefs chiede (`CloseWorkBench` e
+  `OpenWorkBench`) riesce sempre senza chiudere le finestre, perché i colori
+  sono già a posto. Così la palette MagicWB e lo sfondo convivono;
+* **uscire**: il menu Workbench ▸ Fine... o il gadget di chiusura della
+  finestra del Workbench chiedono se chiudere tutto, e con "Esci" ami68x
+  termina insieme ai programmi aperti;
 * **gadget di zoom**: le finestre con il gadget di ridimensionamento e
   quello di profondità hanno anche lo zoom (come su AmigaOS), che alterna
   la misura attuale con quella data da `WA_Zoom` o con la minima;
@@ -761,7 +775,10 @@ ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:    # GlowIcons da DH0:Icone
    MagicMenu, MultiCX, iTidy, Annotate e LhA, estratti da ami68x stesso
    (`ami68x -X archivio.lha cartella`, anche un `.run` autoestraente come
    `lha.run`) e copiati sull'HDF col `Copy` del Workbench;
-4. Workbench in italiano (`locale.prefs`), come sfondo l'immagine di ami68x
+4. Workbench in italiano (`locale.prefs`) con gli 8 colori di MagicWB
+   (`palette.prefs`; `--senza-magicwb` tiene i 4 grigi del 3.1, e le icone
+   MagicWB di MUI e degli altri programmi hanno i colori giusti solo con
+   la palette), come sfondo l'immagine di ami68x
    (`dist/logo/ami68x-sfondo.png`, negli zip `ami68x-sfondo.png`; `--sfondo`
    per un'immagine propria, `--senza-sfondo` per il marmo generato), icone disposte nei cassetti, `S:User-Startup` per
    MUI e DOpus, e ToolManager con una barra delle icone dei programmi
@@ -802,6 +819,17 @@ come da Workbench o da CLI), MUI 3.8, NoWinED, le preferenze di MagicMenu
 accetta anche un array di sole voci (così il Workbench costruisce il menu
 Strumenti), `NewLoadSeg` di dos.library, e una console `CON:` con l'opzione
 `AUTO` apre la finestra solo alla prima lettura o scrittura.
+Dai cassetti del 3.1 girano anche ShowConfig, MEmacs, Ed e KeyShow. Per
+loro: le eccezioni (line-A, line-F, istruzione illegale, `TRAP #n`) vanno al
+`tc_TrapCode` del task con il frame del 68030 invece di finire in una Guru
+(ShowConfig prova così le istruzioni della MMU); `$DFF004` e `$DFF07C` si
+leggono e dicono Alice e Lisa (chipset AGA PAL), e la memoria chip sta in
+`$1000-$1FFFFF`; `PubScreenStatus` e gli schermi pubblici con `SA_PubName`;
+`BuildEasyRequestArgs`, `BuildSysRequest`, `SysReqHandler` e
+`FreeSysRequest` (il requester è la finestra di messaggi dell'host e la
+risposta è già pronta, come chiede MUI); `pr_ReturnAddr` punta, come su un
+Amiga, alla parola con la misura dello stack (sp all'avvio + 4): le startup
+che ritrovano lo stack da lì all'uscita (KeyShow) tornano al posto giusto.
 HippoPlayer no: suona programmando direttamente Paula e i CIA. Con un
 `wbpattern.prefs` in `ENVARC:Sys` la finestra del Workbench e i cassetti
 hanno lo sfondo dall'avvio, e un tema (`-I`) dà le icone a colori anche ai

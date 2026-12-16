@@ -434,13 +434,39 @@ OP(op_rte)
     set_sr(c, sr);
 }
 
+/* An exception the running task catches: with a tc_TrapCode of its own, the
+ * CPU's frame (format 0: SR, PC, vector offset) is built in supervisor mode,
+ * the trap number pushed on top, and the handler runs, as exec does on a
+ * real Amiga (ShowConfig catches the line-F of a PMOVE to find the MMU).
+ * The handler drops the number and returns with RTE. 0: nobody catches it. */
+uint32_t (*g_trap_code)(void);
+
+static int exception(cpu_t *c, uint32_t vec, uint32_t pc)
+{
+    uint32_t h = g_trap_code ? g_trap_code() : 0;
+    if (!h || h & 1) return 0;
+    uint32_t sr = get_sr(c);
+    push16(c, vec * 4);
+    push32(c, pc);
+    push16(c, sr);
+    set_sr(c, (sr | 0x2000) & ~0x8000u);
+    push32(c, vec);
+    c->pc = h;
+    return 1;
+}
+
 OP(op_illegal)
 {
+    if (exception(c, (in->op & 0xF000) == 0xA000 ? 10 : (in->op & 0xF000) == 0xF000 ? 11 : 4, in->pc)) return;
     if ((in->op & 0xF000) == 0xF000)
         guru(c, "unimplemented line-F instruction $%04x at $%08x (FPU/MMU code?)", in->op, in->pc);
     guru(c, "illegal instruction $%04x at $%08x", in->op, in->pc);
 }
-OP(op_trap)    { guru(c, "TRAP #%d at $%08x (no trap handler)", in->imm, in->pc); }
+OP(op_trap)
+{
+    if (exception(c, 32 + (uint32_t)in->imm, c->pc)) return;
+    guru(c, "TRAP #%d at $%08x (no trap handler)", in->imm, in->pc);
+}
 OP(op_trapv)   { if (c->v) guru(c, "TRAPV at $%08x", in->pc); }
 OP(op_trapcc)  { if (test_cc(c, in->cc)) guru(c, "TRAPcc at $%08x", in->pc); }
 OP(op_stop)    { guru(c, "STOP instruction at $%08x", in->pc); }

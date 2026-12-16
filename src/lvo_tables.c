@@ -617,7 +617,7 @@ static const lvo_fn_t fn_intuition_library[] = {
     { "ObtainGIRPort", "gInfo/A0" },
     { "ReleaseGIRPort", "rp/A0" },
     { "GadgetMouse", "gadget/A0,gInfo/A1,mousePoint/A2" },
-    { "", "" },
+    { "SetIPrefs", "data/A0,length/D0,type/D1" },
     { "GetDefaultPubScreen", "nameBuffer/A0" },
     { "EasyRequestArgs", "window/A0,easyStruct/A1,idcmpPtr/A2,args/A3" },
     { "BuildEasyRequestArgs", "window/A0,easyStruct/A1,idcmp/D0,args/A3" },

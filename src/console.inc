@@ -25,6 +25,9 @@ typedef struct console {
     char csi[64];
     int ncsi;
     char spec[256];                    /* AUTO: the window still to open */
+    uint32_t unit;                     /* console.device on a program's window: its ConUnit */
+    uint32_t reads[16];                /* CMD_READ requests waiting for keys */
+    int nreads;
 } console_t;
 
 #define MAXCON 16
@@ -117,10 +120,13 @@ static void con_put(console_t *c, uint8_t chr)
     c->cx++;
 }
 
+static void condev_feed(console_t *c);
+
 /* input the program reads */
 static void con_input(console_t *c, const char *s, int n)
 {
     for (int i = 0; i < n && c->nin < (int)sizeof c->in; i++) c->in[c->nin++] = (uint8_t)s[i];
+    if (c->unit) condev_feed(c);
 }
 
 static void con_csi(console_t *c, char cmd)
@@ -241,7 +247,12 @@ static void con_key(console_t *c, int vanilla, int rawkey, uint32_t qual)
         uint8_t out[8];
         int n = 0;
         if (vanilla >= 0) out[n++] = (uint8_t)vanilla;
-        else if (rawkey >= 0 && !(rawkey & 0x80)) n = con_rawkey(rawkey, (int)qual, out);
+        else if (rawkey >= 0 && !(rawkey & 0x80)) {
+            n = con_rawkey(rawkey, (int)qual, out);
+            /* a key that types a character: the host sends that character
+             * as text too (DE_TEXT), so here it would come out twice */
+            if (n == 1 && out[0] >= 32 && out[0] != 127 && !(out[0] >= 0x80 && out[0] < 0xA0)) n = 0;
+        }
         con_input(c, (const char *)out, n);
         return;
     }
@@ -370,11 +381,14 @@ uint32_t con_window(void *cv) { console_t *c = cv; con_realize(c); return c->iw 
 /* the close gadget: end of file for Read(), and the end of a WAIT */
 static void con_window_gone(console_t *c) { c->closed = 1; }
 
+static void condev_sync(console_t *c);
+
 /* the window changed size: as many cells as fit */
 static void con_resized(console_t *c)
 {
     iwin_t *iw = c->iw;
     con_resize_grid(c, (iw->w - iw->bl - iw->br) / 8, (iw->h - iw->bt - iw->bb) / 8);
+    if (c->unit) condev_sync(c);
     gfx_rp_fill(iw->rp, iw->bl, iw->bt, iw->w - iw->br - 1, iw->h - iw->bb - 1, 0, JAM2);
     con_redraw(c);
     if (c->cursor_on) con_cursor(c, 1);
@@ -420,4 +434,162 @@ void con_close(void *cv)
     for (int i = 0; i < MAXCON; i++) if (consoles[i] == c) consoles[i] = NULL;
     free(c->ch); free(c->fg); free(c->bg); free(c->st);
     free(c);
+}
+
+/* ------------------------------------------------------------------ */
+/* console.device on a program's own window (OpenDevice unit 0, 1 or 3
+ * with io_Data = the Window): the same grid of cells, always raw. CMD_WRITE
+ * draws, CMD_READ gets the keys (as RAW: gives them, special keys as CSI
+ * sequences), waiting for them when there are none; the unit is a ConUnit
+ * with the window, the cursor and the size in characters. MEmacs is one. */
+
+#define CU_WINDOW 34
+#define CU_XCP 38
+#define CU_YCP 40
+#define CU_XMAX 42
+#define CU_YMAX 44
+#define CU_XRSIZE 46
+#define CU_YRSIZE 48
+#define CU_SIZE 296
+
+static console_t *condev_of(uint32_t unit)
+{
+    for (int i = 0; unit && i < MAXCON; i++) if (consoles[i] && consoles[i]->unit == unit) return consoles[i];
+    return NULL;
+}
+
+/* the ConUnit's cursor and size, as the program may read them */
+static void condev_sync(console_t *c)
+{
+    wr16(c->unit + CU_XCP, (uint32_t)c->cx); wr16(c->unit + CU_YCP, (uint32_t)c->cy);
+    wr16(c->unit + CU_XMAX, (uint32_t)(c->cols - 1)); wr16(c->unit + CU_YMAX, (uint32_t)(c->rows - 1));
+}
+
+int condev_open(uint32_t io)
+{
+    uint32_t win = rd32(io + IO_DATA);
+    iwin_t *iw = win ? find_win(win) : NULL;
+    if (!iw || con_of(iw)) return 0;
+    int slot = -1;
+    for (int i = 0; i < MAXCON && slot < 0; i++) if (!consoles[i]) slot = i;
+    if (slot < 0) return 0;
+    console_t *c = calloc(1, sizeof *c);
+    c->iw = iw;
+    c->owner = g_this_task;
+    c->raw = 1;
+    c->cursor_on = 1;
+    c->pen_fg = 1;
+    c->unit = mem_alloc(CU_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    list_init(c->unit + 20);                       /* its MsgPort's list */
+    wr32(c->unit + CU_WINDOW, win);
+    wr16(c->unit + CU_XRSIZE, 8); wr16(c->unit + CU_YRSIZE, 8);
+    con_resize_grid(c, (iw->w - iw->bl - iw->br) / 8, (iw->h - iw->bt - iw->bb) / 8);
+    con_clear_cells(c, 0, c->cols * c->rows);
+    condev_sync(c);
+    consoles[slot] = c;
+    wr32(io + IO_UNIT, c->unit);
+    return 1;
+}
+
+/* waiting reads get what has been typed */
+static void condev_feed(console_t *c)
+{
+    while (c->nreads && c->nin) {
+        uint32_t io = c->reads[0];
+        int n = (int)rd32(io + IO_LENGTH), k = n < c->nin ? n : c->nin;
+        for (int i = 0; i < k; i++) wr8(rd32(io + IO_DATA) + (uint32_t)i, c->in[i]);
+        memmove(c->in, c->in + k, (size_t)(c->nin - k));
+        c->nin -= k;
+        wr32(io + IO_ACTUAL, (uint32_t)k);
+        wr8(io + IO_ERROR, 0);
+        memmove(c->reads, c->reads + 1, (size_t)--c->nreads * sizeof *c->reads);
+        exec_reply_msg(io);
+    }
+}
+
+/* BeginIO for such a unit; 0 if the unit is not one */
+int condev_beginio(uint32_t io)
+{
+    console_t *c = condev_of(rd32(io + IO_UNIT));
+    if (!c) return 0;
+    uint32_t cmd = rd16(io + IO_COMMAND), buf = rd32(io + IO_DATA);
+    int32_t len = (int32_t)rd32(io + IO_LENGTH);
+    wr8(io + IO_ERROR, 0);
+    wr32(io + IO_ACTUAL, 0);
+    switch (cmd) {
+    case 3: {                                      /* CMD_WRITE: -1 for a NUL-terminated string */
+        if (len < 0) for (len = 0; mem_valid(buf + (uint32_t)len, 1) && rd8(buf + (uint32_t)len); len++) ;
+        if (!c->iw || c->closed || !mem_valid(buf, (uint32_t)(len ? len : 1))) break;
+        uint8_t *tmp = malloc((size_t)len + 1);
+        for (int32_t i = 0; i < len; i++) tmp[i] = (uint8_t)rd8(buf + (uint32_t)i);
+        con_write(c, tmp, (size_t)len);
+        free(tmp);
+        wr32(io + IO_ACTUAL, (uint32_t)len);
+        condev_sync(c);
+        break;
+    }
+    case 2:                                        /* CMD_READ */
+        if (len <= 0 || !mem_valid(buf, (uint32_t)len)) break;
+        if (rd8(io + IO_FLAGS) & 1) {              /* DoIO: until there is something */
+            while (!c->nin && !c->closed && !(rd32(g_this_task + TC_SIGRECVD) & SIGBREAKF_CTRL_C)) exec_sleep_us(20000);
+            int k = len < c->nin ? len : c->nin;
+            for (int i = 0; i < k; i++) wr8(buf + (uint32_t)i, c->in[i]);
+            memmove(c->in, c->in + k, (size_t)(c->nin - k));
+            c->nin -= k;
+            wr32(io + IO_ACTUAL, (uint32_t)k);
+            break;
+        }
+        if (c->nreads < 16) {                      /* SendIO: replied when keys come */
+            wr8(io + LN_TYPE, NT_MESSAGE);
+            c->reads[c->nreads++] = io;
+            condev_feed(c);
+        } else wr8(io + IO_ERROR, 0xFF);
+        break;
+    case 5: c->nin = 0; break;                     /* CMD_CLEAR: the keys not read yet */
+    case 9: case 11:                               /* CD_ASKKEYMAP, CD_ASKDEFAULTKEYMAP */
+        if (mem_valid(buf, 32)) for (uint32_t i = 0; i < 32; i += 4) wr32(buf + i, rd32(keymap_struct() + i));
+        wr32(io + IO_ACTUAL, 32);
+        break;
+    case 1: case 4: case 8: case 10: case 12:      /* CMD_RESET/UPDATE/FLUSH, CD_SETKEYMAP, CD_SETDEFAULTKEYMAP */
+        break;
+    default:
+        wr8(io + IO_ERROR, 0xFD);                  /* IOERR_NOCMD */
+    }
+    return 1;
+}
+
+/* a read still waiting for keys? */
+int condev_pending(uint32_t io)
+{
+    console_t *c = condev_of(rd32(io + IO_UNIT));
+    for (int i = 0; c && i < c->nreads; i++) if (c->reads[i] == io) return 1;
+    return 0;
+}
+
+/* AbortIO: a waiting read comes back with IOERR_ABORTED */
+int condev_abort(uint32_t io)
+{
+    console_t *c = condev_of(rd32(io + IO_UNIT));
+    for (int i = 0; c && i < c->nreads; i++)
+        if (c->reads[i] == io) {
+            memmove(c->reads + i, c->reads + i + 1, (size_t)(--c->nreads - i) * sizeof *c->reads);
+            wr8(io + IO_ERROR, (uint32_t)-2);
+            exec_reply_msg(io);
+            return 1;
+        }
+    return 0;
+}
+
+/* CloseDevice: the window stays, it is the program's */
+void condev_close(uint32_t io)
+{
+    console_t *c = condev_of(rd32(io + IO_UNIT));
+    if (!c) return;
+    while (c->nreads) condev_abort(c->reads[0]);
+    con_cursor(c, 0);
+    for (int i = 0; i < MAXCON; i++) if (consoles[i] == c) consoles[i] = NULL;
+    mem_free(c->unit, CU_SIZE);
+    free(c->ch); free(c->fg); free(c->bg); free(c->st);
+    free(c);
+    wr32(io + IO_UNIT, 0);
 }

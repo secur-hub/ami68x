@@ -779,6 +779,7 @@ static uint32_t make_keymap(void)
 }
 
 static uint32_t keymap_get(void) { if (!keymap_default) keymap_default = make_keymap(); return keymap_default; }
+uint32_t keymap_struct(void) { return keymap_get(); }
 
 NATIVE(km_AskKeyMapDefault) { D(0) = keymap_get(); return 0; }
 NATIVE(km_SetKeyMapDefault) { if (A(0)) keymap_default = A(0); return 0; }
@@ -1007,6 +1008,13 @@ uint32_t dev_open(const char *name, uint32_t unit, uint32_t io, uint32_t flags)
         wr8(io + IO_ERROR, 0);
         return 0;
     }
+    if (!strcasecmp(name, "console.device") && (unit == 0 || unit == 1 || unit == 3)) {   /* on a window */
+        if (!console_base) console_base = make_library("console.device", 34, 40, 0);
+        wr32(io + IO_DEVICE, console_base);
+        if (!condev_open(io)) { wr8(io + IO_ERROR, 0xFF); wr32(io + IO_DEVICE, 0); return (uint32_t)(int8_t)0xFF; }
+        wr8(io + IO_ERROR, 0);
+        return 0;
+    }
     if (!strcasecmp(name, "input.device")) {
         /* accepted: input handlers are taken but never called, events go
          * to windows directly (intuition.c) */
@@ -1029,6 +1037,7 @@ void dev_beginio(cpu_t *c, uint32_t io)
     uint32_t dev = rd32(io + IO_DEVICE);
     uint32_t cmd = rd16(io + IO_COMMAND);
     if (audio_owns(dev)) { audio_beginio(io); return; }
+    if (dev && dev == console_base && condev_beginio(io)) return;
     wr8(io + IO_ERROR, 0);
     if (dev && dev == timer_base) {
         uint32_t tv = io + 32;   /* struct timerequest: tr_time */

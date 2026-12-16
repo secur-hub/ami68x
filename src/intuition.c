@@ -192,6 +192,28 @@ static int gel_shown(void);
 static int gel_disp(disp_t *d);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
+
+/* public screens (SA_PubName): private when they open, public after
+   PubScreenStatus(screen, 0); LockPubScreen finds them by name */
+static struct { uint32_t scr; char name[140]; int priv; } pubs[8];
+
+static void pub_add(uint32_t scr, uint32_t gname)
+{
+    for (int i = 0; i < 8; i++)
+        if (!pubs[i].scr) {
+            char *n = host_str(gname);
+            pubs[i].scr = scr;
+            snprintf(pubs[i].name, sizeof pubs[i].name, "%s", n);
+            pubs[i].priv = 1;
+            free(n);
+            return;
+        }
+}
+
+static void pub_remove(uint32_t scr)
+{
+    for (int i = 0; i < 8; i++) if (pubs[i].scr == scr) memset(&pubs[i], 0, sizeof pubs[i]);
+}
 static uint32_t ibase;
 static uint32_t msg_free[256];
 static int nmsg_free;
@@ -378,7 +400,7 @@ NATIVE(i_OpenScreenTagList)
     int w = 0, h = 0, depth = 2;
     uint32_t title = 0, modes = 0x8000, colors = 0, colors32 = 0, pens = 0;
     int like_wb = 0, notitle = 0, detailp = 0, blockp = 1;
-    uint32_t cbm = 0;
+    uint32_t cbm = 0, pubname = 0;
     if (ns) {
         detailp = rd8(ns + 10); blockp = rd8(ns + 11);
         w = (int16_t)rd16(ns + 4); h = (int16_t)rd16(ns + 6);
@@ -404,6 +426,7 @@ NATIVE(i_OpenScreenTagList)
         case 0x80000047: like_wb = v != 0; break;        /* SA_LikeWorkbench */
         case 0x8000002E: cbm = v; break;                 /* SA_BitMap */
         case 0x80000036: notitle = !v; break;            /* SA_ShowTitle */
+        case 0x8000002F: pubname = v; break;             /* SA_PubName */
         }
     }
     int si;
@@ -474,6 +497,7 @@ NATIVE(i_OpenScreenTagList)
     } else if (!notitle) draw_screen_bar(s);
     s->zdirty = 1;
     cscreens[si] = s;
+    if (pubname) pub_add(s->guest, pubname);
     if (!t0_ms) t0_ms = now_ms();
     update_pump();
     if (ibase) { wr32(ibase + IB_FIRSTSCREEN, s->guest); wr32(ibase + IB_ACTIVESCREEN, s->guest); }
@@ -553,6 +577,7 @@ NATIVE(i_CloseScreen)
     canvas_free(s->bg);
     gfx_unregister_screen(s);
     for (int i = 0; i < 8; i++) if (cscreens[i] == s) cscreens[i] = NULL;
+    pub_remove(s->guest);
     if (ibase) { wr32(ibase + IB_FIRSTSCREEN, wb.guest); wr32(ibase + IB_ACTIVESCREEN, wb.guest); }
     free(s);
     update_pump();
@@ -565,7 +590,19 @@ NATIVE(i_LockPubScreen)
     char *name = A(0) ? host_str(A(0)) : NULL;
     wb_init();
     D(0) = (!name || !*name || !strcasecmp(name, "Workbench")) ? wb.guest : 0;
+    for (int i = 0; name && *name && !D(0) && i < 8; i++)
+        if (pubs[i].scr && !pubs[i].priv && !strcasecmp(pubs[i].name, name)) D(0) = pubs[i].scr;
     free(name);
+    return 0;
+}
+
+/* PubScreenStatus: a public screen made private or public again (PSNF_PRIVATE);
+   1 when it is a public screen, 0 when it is not one */
+NATIVE(i_PubScreenStatus)
+{
+    D(0) = A(0) && A(0) == wb.guest;
+    for (int i = 0; i < 8; i++)
+        if (A(0) && pubs[i].scr == A(0)) { pubs[i].priv = D(0) & 1; D(0) = 1; return 0; }
     return 0;
 }
 
@@ -590,8 +627,30 @@ NATIVE(i_GetPrefs)
     return 0;
 }
 
+/* SetIPrefs (private): IPrefs hands Intuition the preferences it read.
+ * Type 8 is the palette (Prefs/Palette): ColorSpecs (index, then red, green
+ * and blue in 16 bits) up to an index of -1, for the Workbench screen. The
+ * others (screen mode, IControl, pens) keep ami68x's own settings. */
+NATIVE(i_SetIPrefs)
+{
+    uint32_t p = A(0), len = D(0);
+    if (D(1) == 8 && p && mem_valid(p, len)) {
+        wb_init();
+        for (uint32_t q = p; q + 8 <= p + len && rd16(q) != 0xFFFF; q += 8)
+            gfx_set_color(&wb, (int)rd16(q), (rd16(q + 2) >> 8) << 16 | (rd16(q + 4) >> 8) << 8 | rd16(q + 6) >> 8);
+        gfx_screen_changed(&wb);
+    }
+    D(0) = 0;
+    return 0;
+}
+
 NATIVE(i_SetMouseQueue) { D(0) = 5; return 0; }   /* the old length */
 
+/* IPrefs chiude e riapre il Workbench per applicare palette e penne: qui
+ * lo schermo le prende al volo (SetIPrefs), quindi la "chiusura" riesce
+ * sempre senza toccare le finestre. Rispondere 0 farebbe ritentare IPrefs
+ * all'infinito e lo sfondo non verrebbe mai caricato. */
+NATIVE(i_CloseWorkBench) { D(0) = 1; return 0; }
 NATIVE(i_OpenWorkBench) { wb_init(); D(0) = wb.guest; return 0; }
 
 /* LockPubScreenList: a List with the Workbench's PubScreenNode (the one
@@ -690,8 +749,32 @@ static void event_time(uint32_t *secs, uint32_t *micros)
     *micros = (uint32_t)(t % 1000000);
 }
 
+static int ask(const char *title, const char *text, char **btn, int n);
+
+/* Quitting the Workbench ends ami68x: the main Workbench window's close
+ * gadget, or the last item of its first menu (Workbench > Quit, in any
+ * language), asks whether to close the whole environment, and then does.
+ * Workbench 3.1 itself would refuse while a program it started still uses
+ * it (ToolManager's bar), with nothing but a beep. */
+static int wb_quit_pick(iwin_t *iw, uint32_t cls, uint32_t code)
+{
+    if (cls == IDCMP_MENUPICK) {
+        if (code == 0xFFFF || (code & 0x1F) != 0 || (code >> 11) != 0x1F) return 0;   /* menu 0, an item without subitems */
+        uint32_t m = rd32(iw->win + W_MENUSTRIP);
+        int last = -1;
+        for (uint32_t it = m ? rd32(m + 18) : 0; it && last < 63; it = rd32(it)) last++;   /* mu_FirstItem, mi_NextItem */
+        if (last < 0 || (int)(code >> 5 & 0x3F) != last) return 0;
+    } else if (cls != IDCMP_CLOSEWINDOW) return 0;
+    char *btn[2] = { (char *)"Esci", (char *)"Annulla" };
+    if (ask("ami68x", "Chiudere il Workbench e uscire da ami68x?\n"
+                      "Tutti i programmi aperti verranno chiusi.", btn, 2) == 0)
+        os_shutdown(0);
+    return 1;
+}
+
 static uint32_t post(iwin_t *iw, uint32_t cls, uint32_t code, uint32_t qual, uint32_t iaddr)
 {
+    if (iw->wbroot && wb_quit_pick(iw, cls, code)) return 0;
     uint32_t win = iw->win, port = rd32(win + W_USERPORT);
     if (!(rd32(win + W_IDCMPFLAGS) & cls) || !port) return 0;
     if (cls == IDCMP_MOUSEMOVE && iw->move_msg && msg_queued(port, iw->move_msg)) {
@@ -1921,9 +2004,12 @@ static int ask(const char *title, const char *text, char **btn, int n)
     return idx;
 }
 
-NATIVE(i_EasyRequestArgs)
+static uint32_t easy_request(uint32_t es, uint32_t args);
+
+NATIVE(i_EasyRequestArgs) { D(0) = easy_request(A(1), A(3)); return 0; }
+
+static uint32_t easy_request(uint32_t es, uint32_t args)
 {
-    uint32_t es = A(1), args = A(3);
     sbuf_t text = { 0 }, gads = { 0 };
     sb_put(&text, ' '); text.n = 0; text.buf[0] = 0;
     sb_put(&gads, ' '); gads.n = 0; gads.buf[0] = 0;
@@ -1935,30 +2021,68 @@ NATIVE(i_EasyRequestArgs)
     for (char *p = gads.buf, *save = NULL, *t = strtok_r(p, "|", &save); t && n < 8; t = strtok_r(NULL, "|", &save)) btn[n++] = t;
     if (!n) { btn[0] = (char *)"OK"; n = 1; }
     int idx = ask(title, text.buf, btn, n);
-    D(0) = idx == n - 1 ? 0 : (uint32_t)(idx + 1);   /* rightmost gadget = 0 */
     free(title); free(text.buf); free(gads.buf);
+    return idx == n - 1 ? 0 : (uint32_t)(idx + 1);   /* rightmost gadget = 0 */
+}
+
+/* BuildEasyRequestArgs / BuildSysRequest: the requester is a message box of
+ * the host, answered before these return; the "window" they give is a
+ * stand-in that SysReqHandler reads the answer from and FreeSysRequest
+ * drops. A program that loops on SysReqHandler gets the answer at once. */
+#define W_SIZE_STANDIN 160                        /* a zeroed struct Window */
+static struct { uint32_t win, answer; } sysreqs[8];
+
+static uint32_t sysreq_new(uint32_t answer)
+{
+    for (int i = 0; i < 8; i++)
+        if (!sysreqs[i].win) {
+            sysreqs[i].win = mem_alloc(W_SIZE_STANDIN, MEMF_PUBLIC | MEMF_CLEAR);
+            sysreqs[i].answer = answer;
+            return sysreqs[i].win;
+        }
+    return answer ? 1 : 0;                        /* no room: TRUE or FALSE, as Intuition may return */
+}
+
+NATIVE(i_BuildEasyRequestArgs) { D(0) = sysreq_new(easy_request(A(1), A(3))); return 0; }
+
+NATIVE(i_SysReqHandler)
+{
+    D(0) = A(0) <= 1 ? A(0) : (uint32_t)-2;        /* -2: no answer yet */
+    for (int i = 0; i < 8; i++) if (A(0) > 1 && sysreqs[i].win == A(0)) D(0) = sysreqs[i].answer;
+    if (A(1) && D(0) != (uint32_t)-2) wr32(A(1), 0);
     return 0;
 }
 
-NATIVE(i_AutoRequest)
+NATIVE(i_FreeSysRequest)
+{
+    for (int i = 0; i < 8; i++)
+        if (A(0) > 1 && sysreqs[i].win == A(0)) { mem_free(sysreqs[i].win, W_SIZE_STANDIN); sysreqs[i].win = 0; }
+    return 0;
+}
+
+static uint32_t auto_request(uint32_t body, uint32_t pos_it, uint32_t neg_it);
+
+NATIVE(i_AutoRequest) { D(0) = auto_request(A(1), A(2), A(3)); return 0; }
+NATIVE(i_BuildSysRequest) { D(0) = sysreq_new(auto_request(A(1), A(2), A(3))); return 0; }
+
+static uint32_t auto_request(uint32_t body, uint32_t pos_it, uint32_t neg_it)
 {
     sbuf_t text = { 0 };
     sb_put(&text, ' '); text.n = 0; text.buf[0] = 0;
-    for (uint32_t it = A(1); it; it = rd32(it + 16)) {
+    for (uint32_t it = body; it; it = rd32(it + 16)) {
         char *s = host_str(rd32(it + 12));
         for (char *p = s; *p; p++) sb_put(&text, (unsigned char)*p);
         sb_put(&text, '\n');
         free(s);
     }
-    char *pos = A(2) ? host_str(rd32(A(2) + 12)) : NULL, *neg = A(3) ? host_str(rd32(A(3) + 12)) : strdup("Cancel");
+    char *pos = pos_it ? host_str(rd32(pos_it + 12)) : NULL, *neg = neg_it ? host_str(rd32(neg_it + 12)) : strdup("Cancel");
     char *btn[2];
     int n = 0;
     if (pos) btn[n++] = pos;
     btn[n++] = neg;
     int idx = ask("System Request", text.buf, btn, n);
-    D(0) = (pos && idx == 0) ? DOSTRUE : 0;
     free(pos); free(neg); free(text.buf);
-    return 0;
+    return (pos && idx == 0) ? 1 : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3332,7 +3456,24 @@ static void scripted(void)
                     ev.down = 0; handle(&ev);
                     done = 1;
                 }
-            if (!done) { ev.type = DE_TEXT; snprintf(ev.text, sizeof ev.text, "%s", f[2]); handle(&ev); }
+            for (const char *p = f[2]; !done && *p; p++) {
+                /* as from a keyboard: a letter comes as its key, then as text */
+                static const char rows[] = "qwertyuiop\0\0\0\0\0\0asdfghjkl\0\0\0\0\0\0\0\0zxcvbnm";
+                const char *at = *p >= 'a' && *p <= 'z' ? memchr(rows, *p, sizeof rows) : NULL;
+                disp_event_t k = ev;
+                if (at) { k.type = DE_KEY; k.down = 1; k.rawkey = 0x10 + (int)(at - rows); k.vanilla = -1; handle(&k); }
+                disp_event_t t = ev;
+                t.type = DE_TEXT; t.text[0] = *p; t.text[1] = 0; handle(&t);
+                if (at) { k.down = 0; handle(&k); }
+            }
+        } else if (!strcmp(f[1], "front") && nf > 2) {   /* the window whose title starts so becomes the target */
+            for (int k = 0; k < MAXWIN; k++) {
+                iwin_t *w = wins[k];
+                uint32_t tp = w ? rd32(w->win + W_TITLE) : 0;
+                char *t = tp ? host_str(tp) : NULL;
+                if (t && !strncmp(t, f[2], strlen(f[2]))) w->serial = ++win_serial;
+                free(t);
+            }
         } else if (!strcmp(f[1], "close")) {
             ev.type = DE_CLOSE; ev.x = ax; ev.y = ay; handle(&ev);   /* on a custom screen: the window there */
         } else if (!strcmp(f[1], "resize") && nf > 3 && iw->own) {
@@ -3441,9 +3582,9 @@ static const native_def_t intuition_natives[] = {
     { "OpenWindow", i_OpenWindow }, { "OpenWindowTagList", i_OpenWindowTagList }, { "CloseWindow", i_CloseWindow },
     { "OpenScreen", i_OpenScreen }, { "OpenScreenTagList", i_OpenScreenTagList }, { "CloseScreen", i_CloseScreen },
     { "QueryOverscan", i_QueryOverscan }, { "AllocRemember", i_AllocRemember }, { "InitRequester", i_InitRequester }, { "FreeRemember", i_FreeRemember },
-    { "LockPubScreen", i_LockPubScreen }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench }, { "GetPrefs", i_GetPrefs }, { "GetDefPrefs", i_GetPrefs }, { "SetMouseQueue", i_SetMouseQueue },
+    { "LockPubScreen", i_LockPubScreen }, { "SetIPrefs", i_SetIPrefs }, { "PubScreenStatus", i_PubScreenStatus }, { "UnlockPubScreen", i_Nop }, { "OpenWorkBench", i_OpenWorkBench }, { "GetPrefs", i_GetPrefs }, { "GetDefPrefs", i_GetPrefs }, { "SetMouseQueue", i_SetMouseQueue },
     { "AlohaWorkbench", i_Nop },   /* Workbench says hello: nothing to send it */
-    { "CloseWorkBench", i_Zero }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
+    { "CloseWorkBench", i_CloseWorkBench }, { "WBenchToFront", i_True }, { "WBenchToBack", i_True },
     { "GetDefaultPubScreen", i_GetDefaultPubScreen }, { "GetScreenData", i_GetScreenData },
     { "GetScreenDrawInfo", i_GetScreenDrawInfo }, { "FreeScreenDrawInfo", i_Nop }, { "ViewPortAddress", i_ViewPortAddress },
     { "ScreenToFront", i_Nop }, { "ScreenToBack", i_Nop }, { "ShowTitle", i_Nop }, { "MakeScreen", i_Zero },
@@ -3465,6 +3606,8 @@ static const native_def_t intuition_natives[] = {
     { "OffGadget", i_OffGadget }, { "ActivateGadget", i_ActivateGadget }, { "ModifyProp", i_NewModifyProp },
     { "NewModifyProp", i_NewModifyProp },
     { "EasyRequestArgs", i_EasyRequestArgs }, { "AutoRequest", i_AutoRequest },
+    { "BuildEasyRequestArgs", i_BuildEasyRequestArgs }, { "BuildSysRequest", i_BuildSysRequest },
+    { "SysReqHandler", i_SysReqHandler }, { "FreeSysRequest", i_FreeSysRequest },
     { "LockIBase", i_Zero }, { "UnlockIBase", i_Nop }, { "Request", i_Zero }, { "EndRequest", i_Nop },
     { 0, 0 }
 };
