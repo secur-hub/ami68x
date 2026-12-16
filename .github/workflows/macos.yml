@@ -1,7 +1,8 @@
 # ami68x for macOS, built on a Mac from the repository's sources: an x86-64
 # binary (the JIT writes x86-64 code) that runs natively on Intel Macs and
-# through Rosetta 2 on Apple Silicon. Built on an Apple Silicon runner, so
-# the tests run the way an M1-or-later Mac runs it. When a GitHub Release is
+# through Rosetta 2 on Apple Silicon. Built on a GitHub Intel runner, so the
+# binary and the tests run natively: the Apple Silicon runners were often
+# queued for so long that GitHub cancelled the release builds. When a GitHub Release is
 # published, ami68x-macos.zip is attached to it; on a push or by hand
 # (Actions -> macOS -> Run workflow) it is kept as a workflow artifact.
 name: macOS
@@ -19,11 +20,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
       - name: Rosetta 2
+        if: runner.arch == 'ARM64'
         run: /usr/bin/pgrep -q oahd || sudo softwareupdate --install-rosetta --agree-to-license
 
       - name: build ami68x-macos.zip

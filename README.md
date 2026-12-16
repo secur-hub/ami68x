@@ -1020,8 +1020,10 @@ softwareupdate --install-rosetta --agree-to-license   # se Rosetta manca
 Xcode e cmake) scarica SDL2 e libpng controllandone lo SHA-256, le compila
 statiche per x86-64 e prepara `ami68x-macos.zip`; serve macOS 10.15 o
 successivo. Il workflow `.github/workflows/macos.yml` lo esegue su un runner
-Apple Silicon di GitHub, compila con vbcc i programmi di prova e fa girare la
-suite grafica sotto Rosetta, e allega lo zip alle Release.
+Intel di GitHub, compila con vbcc i programmi di prova e fa girare la suite
+grafica, e allega lo zip alle Release. (Prima usava un runner Apple Silicon,
+con i test sotto Rosetta, ma spesso restava in coda finché GitHub non annullava
+la build.)
 
 Provato sotto wine: i test della CPU (JIT e interprete), i benchmark con gli
 stessi risultati di Linux, la suite di `tests/run_gui.sh` (con
