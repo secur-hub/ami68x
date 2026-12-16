@@ -5,6 +5,8 @@
 #include <exec/memory.h>
 #include <intuition/intuition.h>
 #include <graphics/gfx.h>
+#include <graphics/displayinfo.h>
+#include <graphics/monitor.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
@@ -138,6 +140,25 @@ int main(void)
         UnLockBitMap(lock);
     }
     printf("schermo bloccato: %06lx\n", ReadRGBPixel(w->RPort, ox + 120, oy + 130) & 0xFFFFFF);
+
+    {
+        /* the display database: the monitor of a chipset mode, as
+         * Prefs/ScreenMode reads it to show the scan rates */
+        struct MonitorInfo mi;
+        struct DisplayInfo di;
+        struct MonitorSpec *ms;
+        ULONG pal = 0x00029000;                              /* PAL:HighRes */
+        if (GetDisplayInfoData(NULL, (UBYTE *)&mi, sizeof mi, DTAG_MNTR, pal) && mi.Mspc) {
+            ULONG cc = mi.Mspc->total_colorclocks * 280;     /* ns per line */
+            printf("monitor PAL: %s, %lu Hz, %lu kHz\n", mi.Mspc->ms_Node.xln_Name,
+                   1000000000UL / (cc * mi.Mspc->total_rows), 1000000UL / cc);
+        } else printf("monitor PAL: nessuno\n");
+        printf("PAL:HighRes per il Workbench: %s\n",
+               GetDisplayInfoData(NULL, (UBYTE *)&di, sizeof di, DTAG_DISP, pal) && (di.PropertyFlags & DIPF_IS_WB) ? "si" : "no");
+        ms = OpenMonitor(NULL, id);
+        printf("OpenMonitor del modo RTG: %s\n", ms ? ms->ms_Node.xln_Name : "nessuno");
+        if (ms) CloseMonitor(ms);
+    }
 
     while (!fine) {
         Wait(1L << w->UserPort->mp_SigBit);

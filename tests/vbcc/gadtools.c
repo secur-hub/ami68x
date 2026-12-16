@@ -15,6 +15,16 @@ struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
 struct Library *GadToolsBase;
 
+/* GTSL_DispFunc of the volume slider: shows the level as it is, counting
+ * the calls (GadTools calls it with the arguments on the stack) */
+static int disp_calls, disp_bad;
+static LONG volume_disp(struct Gadget *g, LONG level)
+{
+    disp_calls++;
+    if (!g || level < 0 || level > 64) disp_bad++;
+    return level;
+}
+
 enum { G_SALVA = 1, G_ATTIVO, G_MODO, G_COLORE, G_NOME, G_ETA, G_VOLUME, G_POS, G_LISTA, G_PAL, G_STATO, G_CLIC };
 
 static STRPTR modi[] = { "Lento", "Medio", "Veloce", NULL };
@@ -68,7 +78,8 @@ int main(void)
     gad[G_ETA] = g = CreateGadget(INTEGER_KIND, g, &ng, GTIN_Number, 42, TAG_DONE);
     NG(90, 76, 160, 11, "Volume", G_VOLUME, 0);
     gad[G_VOLUME] = g = CreateGadget(SLIDER_KIND, g, &ng, GTSL_Min, 0, GTSL_Max, 64, GTSL_Level, 32,
-                                     GTSL_LevelFormat, (ULONG)"%2ld", GTSL_MaxLevelLen, 2, TAG_DONE);
+                                     GTSL_LevelFormat, (ULONG)"%2ld", GTSL_MaxLevelLen, 2,
+                                     GTSL_DispFunc, (ULONG)volume_disp, TAG_DONE);
     NG(90, 94, 160, 11, "Posiz.", G_POS, 0);
     gad[G_POS] = g = CreateGadget(SCROLLER_KIND, g, &ng, GTSC_Total, 100, GTSC_Visible, 10, GTSC_Top, 0, GTSC_Arrows, 16, TAG_DONE);
     NG(300, 44, 130, 76, "Pianeti", G_LISTA, PLACETEXT_ABOVE);
@@ -129,6 +140,7 @@ int main(void)
         LONG livello = -1;
         GT_GetGadgetAttrs(gad[G_VOLUME], w, NULL, GTSL_Level, (ULONG)&livello, TAG_DONE);
         printf("volume finale %ld, eventi %d\n", livello, clic);
+        printf("DispFunc: %s\n", disp_calls && !disp_bad ? "chiamata" : "mai o con argomenti sbagliati");
     }
     CloseWindow(w);
     FreeGadgets(glist);

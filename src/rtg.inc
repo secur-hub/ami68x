@@ -644,6 +644,47 @@ NATIVE(g_NextDisplayInfo)
 
 NATIVE(g_ModeNotAvailable) { int w, h, d; D(0) = mode_info(D(0), &w, &h, &d) ? 0 : 1; return 0; }
 
+/* MonitorSpecs, for MonitorInfo.Mspc and OpenMonitor(): Prefs/ScreenMode
+ * works out the scan rates from total_rows and total_colorclocks.
+ * [0] pal.monitor (15.6 kHz, 50 Hz), [1] the RTG modes (31.4 kHz, 60 Hz). */
+static uint32_t mspecs[2];
+
+static uint32_t monitor_spec(int rtg)
+{
+    if (mspecs[rtg]) return mspecs[rtg];
+    uint32_t ms = mem_alloc(160, MEMF_PUBLIC | MEMF_CLEAR);
+    const char *name = rtg ? "rtg.monitor" : "pal.monitor";
+    uint32_t nm = guest_strdup(name);
+    wr8(ms + 8, 0xFE);                                        /* ln_Type: NT_GRAPHICS */
+    wr32(ms + 10, nm);
+    wr8(ms + 14, 2); wr8(ms + 15, 1);                         /* SS_GRAPHICS, MONITOR_SPEC_TYPE */
+    wr32(ms + 26, 16); wr32(ms + 30, 16);                     /* ratioh/ratiov: RATIO_UNITY */
+    wr16(ms + 34, rtg ? 525 : 312);                           /* total_rows */
+    wr16(ms + 36, rtg ? 114 : 227);                           /* total_colorclocks (280 ns each) */
+    wr16(ms + 38, 0xDF);                                      /* DeniseMaxDisplayColumn */
+    wr16(ms + 40, rtg ? 0 : 0x20);                            /* BeamCon0: PAL */
+    wr16(ms + 42, rtg ? 0 : 29);                              /* min_row */
+    wr16(ms + 48, 1);                                         /* ms_OpenCount */
+    wr16(ms + 66, 0); wr16(ms + 68, 0); wr16(ms + 70, 0x7FFF); wr16(ms + 72, 0x7FFF);   /* ms_LegalView */
+    wr16(ms + 82, 0x47);                                      /* DeniseMinDisplayColumn */
+    wr32(ms + 84, 0);                                         /* DisplayCompatible: MCOMPAT_MIXED */
+    wr32(ms + 88, ms + 92); wr32(ms + 96, ms + 88);           /* DisplayInfoDataBase: an empty list */
+    return mspecs[rtg] = ms;
+}
+
+/* OpenMonitor(name, displayID): the spec of that monitor (by name, else
+ * by the display ID); CloseMonitor: nothing to free */
+NATIVE(g_OpenMonitor)
+{
+    char *name = A(1) ? host_str(A(1)) : NULL;
+    int rtg = name && name[0] ? !strncasecmp(name, "rtg", 3) : rtg_mode_index(D(0)) >= 0;
+    free(name);
+    D(0) = monitor_spec(rtg);
+    return 0;
+}
+
+NATIVE(g_CloseMonitor) { D(0) = 0; return 0; }
+
 static void wr_rect(uint32_t r, int w, int h) { wr16(r, 0); wr16(r + 2, 0); wr16(r + 4, (uint32_t)(w - 1)); wr16(r + 6, (uint32_t)(h - 1)); }
 
 NATIVE(g_GetDisplayInfoData)
@@ -661,7 +702,10 @@ NATIVE(g_GetDisplayInfoData)
     switch (tag) {
     case 0x80000000:                                             /* DTAG_DISP: struct DisplayInfo */
         len = 56;
-        wr32(t + 18, rtg ? 0x00080000u : 0x00002000u);           /* DIPF_IS_FOREIGN / DIPF_IS_WB */
+        /* PropertyFlags: DIPF_IS_WB 0x100, IS_DRAGGABLE 0x200, IS_FOREIGN 0x80000000;
+         * the chipset modes also IS_PAL 0x20, IS_ECS 0x10, IS_AA 0x10000,
+         * IS_SPRITES 0x40, IS_BEAMSYNC 0x800, IS_LACE 1 */
+        wr32(t + 18, rtg ? 0x80000300u : 0x00010B70u | ((id & 4) ? 1u : 0u));
         wr16(t + 22, rtg ? 22 : (id & 0x8000) ? 22 : 44); wr16(t + 24, rtg ? 22 : (id & 4) ? 22 : 44);   /* Resolution */
         wr16(t + 26, 35); wr16(t + 28, rtg ? 0 : 8); wr16(t + 30, rtg ? 256 : 4096);
         wr8(t + 40, 8); wr8(t + 41, 8); wr8(t + 42, 8);
@@ -674,8 +718,9 @@ NATIVE(g_GetDisplayInfoData)
         break;
     case 0x80002000:                                             /* DTAG_MNTR: struct MonitorInfo */
         len = 96;
+        wr32(t + 16, monitor_spec(rtg));                         /* Mspc */
         wr16(t + 24, 22); wr16(t + 26, 22);
-        wr16(t + 36, 312); wr16(t + 38, 227);
+        wr16(t + 36, rtg ? 525 : 312); wr16(t + 38, rtg ? 114 : 227);
         wr16(t + 42, 1);                                         /* MCOMPAT_SELF */
         wr32(t + 84, id);
         break;
@@ -718,7 +763,7 @@ NATIVE(g_BestModeIDA)
 static const native_def_t gfx_dispdb_natives[] = {
     { "FindDisplayInfo", g_FindDisplayInfo }, { "NextDisplayInfo", g_NextDisplayInfo },
     { "GetDisplayInfoData", g_GetDisplayInfoData }, { "ModeNotAvailable", g_ModeNotAvailable },
-    { "BestModeIDA", g_BestModeIDA }, { 0, 0 }
+    { "BestModeIDA", g_BestModeIDA }, { "OpenMonitor", g_OpenMonitor }, { "CloseMonitor", g_CloseMonitor }, { 0, 0 }
 };
 
 

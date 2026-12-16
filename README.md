@@ -667,6 +667,18 @@ variabile `AMI68X_ICONS` fa lo stesso (i set separati da `;`), così il tema
 vale per ogni avvio. I set non sono inclusi in ami68x: si scaricano da
 Aminet, ognuno con la sua licenza.
 
+L'archivio può stare anche dentro un disco montato con `-M`: `-I
+DH0:Icone/NewIcons46.lha`, oppure solo il nome, che se non c'è sul PC si
+cerca nella cartella `Icone` (o `Icons`) dei dischi montati. ami68x lo
+legge direttamente dall'immagine, prima che il sistema parta. L'HDF fatto
+da `tools/crea-hdf-wb31.py` ha già in `DH0:Icone` i due archivi scaricati da
+Aminet, così basta:
+
+```
+ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:
+ami68x -M DH0=wb31.hdf -I NewIcons46.lha DH0:
+```
+
 Come si sceglie l'icona: un'icona letta da disco prende l'immagine dell'icona
 del set con lo stesso nome (Prefs, Font, Shell, Clock...); se ce ne sono più
 d'una, quella le cui cartelle somigliano di più al percorso dell'icona
@@ -723,6 +735,7 @@ pronto da usare:
 ```sh
 tools/crea-hdf-wb31.py --adf cartella-con-gli-adf --out wb31.hdf
 ami68x -M DH0=wb31.hdf DH0:                             # o con -I NewIcons46.lha
+ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:    # GlowIcons da DH0:Icone
 ```
 
 1. un HDF vuoto da 128 MB con `tools/mkadf.py`;
@@ -735,7 +748,12 @@ ami68x -M DH0=wb31.hdf DH0:                             # o con -I NewIcons46.lh
 4. Workbench in italiano (`locale.prefs`), sfondi generati (`--sfondo` per
    un'immagine propria), icone disposte nei cassetti, `S:User-Startup` per
    MUI e DOpus, e ToolManager con una barra delle icone dei programmi
-   (a colori con un tema `-I`) e le stesse voci nel menu Strumenti.
+   (a colori con un tema `-I`) e le stesse voci nel menu Strumenti;
+5. in `DH0:Icone` gli archivi di NewIcons 4.6 e StandardGlowIcons scaricati
+   da Aminet, intatti, per `-I` (`--senza-icone` per non metterli).
+
+Le Preferenze funzionano dall'HDF, compresa `ScreenMode` (i modi PAL e RTG,
+con le frequenze calcolate dai `MonitorSpec` di graphics.library).
 
 AmigaOS resta di Cloanto: lo script non contiene nulla di suo e l'HDF che
 ne esce è per uso personale.

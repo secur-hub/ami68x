@@ -268,6 +268,8 @@ int main(int argc, char **argv)
     uint32_t fast_mb = 64, stack_kb = 256;
     const char *extra_assigns[32], *mounts[16];
     int nextra = 0, nmount = 0, wb = 0, automount = 1, defer_assign[32] = { 0 };
+    const char *themes[8];                        /* -I: added once the disks are mounted */
+    int nthemes = 0;
     int i;
     if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
@@ -286,18 +288,12 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
         else if (!strcmp(o, "-L") && i + 1 < argc) os_prefer_disk(argv[++i]);
         else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
-        else if (!strcmp(o, "-I") && i + 1 < argc) icon_theme_add(argv[++i]);
+        else if (!strcmp(o, "-I") && i + 1 < argc && nthemes < 8) themes[nthemes++] = argv[++i];
         else if (!strcmp(o, "-M") && i + 1 < argc && nmount < 16) mounts[nmount++] = argv[++i];
         else if (!strcmp(o, "-z") && i + 1 < argc) { extern int g_disp_scale; g_disp_scale = atoi(argv[++i]); if (g_disp_scale < 1) g_disp_scale = 1; }
         else usage();
     }
     if (i >= argc) usage();
-    const char *ienv = getenv("AMI68X_ICONS");
-    if (ienv && *ienv) {
-        char *dup = strdup(ienv), *save = NULL;
-        for (char *t = strtok_r(dup, ";", &save); t; t = strtok_r(NULL, ";", &save)) if (*t) icon_theme_add(t);
-        free(dup);
-    }
     if (fast_mb < 1 || fast_mb > 1024) fast_mb = 64;
     if (stack_kb < 4) stack_kb = 4;
 
@@ -397,6 +393,14 @@ int main(int argc, char **argv)
     }
     misc_init();
     icon_init();
+    /* icon sets: on the host, or on the disks just mounted (DH0:Icone/...) */
+    for (int k = 0; k < nthemes; k++) icon_theme_add(themes[k]);
+    const char *ienv = getenv("AMI68X_ICONS");
+    if (ienv && *ienv) {
+        char *dup = strdup(ienv), *save = NULL;
+        for (char *t = strtok_r(dup, ";", &save); t; t = strtok_r(NULL, ";", &save)) if (*t) icon_theme_add(t);
+        free(dup);
+    }
     gfx_init();
     audio_init();
     {

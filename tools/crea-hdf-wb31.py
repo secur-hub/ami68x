@@ -66,6 +66,10 @@ PACKAGES = {                                   # name -> Aminet path
     "mui38usr": "util/libs/mui38usr.lha",
 }
 
+# icon sets for -I: copied as they are (intact archives) into DH0:Icone, where
+# "ami68x -M DH0=wb31.hdf -I NewIcons46.lha DH0:" finds them
+ICONS = ["util/wb/NewIcons46.lha", "pix/gicon/StandardGlowIcons.lha"]
+
 USER_STARTUP = """;BEGIN MUI
 if exists sys:mui
    assign MUI: SYS:MUI
@@ -428,6 +432,8 @@ def main():
                     help="l'Installer in una finestra: i bottoni li premi tu")
     ap.add_argument("--lento", type=float, default=1.0,
                     help="moltiplica i tempi dei clic sull'Installer (un computer lento: 2 o 3)")
+    ap.add_argument("--senza-icone", action="store_true",
+                    help="non mettere in DH0:Icone i set di icone NewIcons e GlowIcons per -I")
     ap.add_argument("--solo-installazione", action="store_true", help="solo Workbench, senza i programmi")
     ap.add_argument("--sovrascrivi", action="store_true", help="sostituisci l'HDF se esiste")
     a = ap.parse_args()
@@ -474,15 +480,21 @@ def main():
         dl, x = os.path.join(work, "aminet"), os.path.join(work, "estratti")
         os.makedirs(dl, exist_ok=True)
         shutil.rmtree(x, ignore_errors=True)
-        for name, path in PACKAGES.items():
+        def fetch(path):
             f = os.path.join(dl, os.path.basename(path))
             if not os.path.isfile(f):
                 say("     " + AMINET + path)
                 req = urllib.request.Request(AMINET + path, headers={"User-Agent": "ami68x-crea-hdf"})
-                with urllib.request.urlopen(req, timeout=120) as r, open(f + ".part", "wb") as o:
+                with urllib.request.urlopen(req, timeout=300) as r, open(f + ".part", "wb") as o:
                     shutil.copyfileobj(r, o)
                 os.replace(f + ".part", f)
-            ami.extract(f, os.path.join(x, name))
+            return f
+        for name, path in PACKAGES.items():
+            ami.extract(fetch(path), os.path.join(x, name))
+        if not a.senza_icone:
+            os.makedirs(os.path.join(st, "Icone"), exist_ok=True)
+            for path in ICONS:
+                copyfile(fetch(path), os.path.join(st, "Icone", os.path.basename(path)))
         stage_programs(x, st)
         with open(os.path.join(st, "S", "User-Startup"), "w", newline="\n") as f:
             f.write(USER_STARTUP)
@@ -511,6 +523,9 @@ def main():
 
     ami.on_hdf(out, ["DH0:C/Copy", "STAGE:", "DH0:", "ALL", "CLONE", "QUIET"], [("STAGE", st)])
     say("\nfatto: %s\n\n  %s -M DH0=%s DH0:\n" % (out, os.path.basename(ami.exe), a.out))
+    if not a.solo_installazione and not a.senza_icone:
+        say("  con le icone a colori: %s -M DH0=%s -I StandardGlowIcons.lha DH0:\n"
+            "                      o: %s -M DH0=%s -I NewIcons46.lha DH0:\n" % (os.path.basename(ami.exe), a.out, os.path.basename(ami.exe), a.out))
 
 
 if __name__ == "__main__":

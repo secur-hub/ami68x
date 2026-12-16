@@ -65,7 +65,8 @@ EV4="$EV4;1000:click:240:67;1010:key:bs;1020:key:bs;1030:key:7;1040:key:return"
 EV4="$EV4;1100:down:170:92;1150:move:200:92;1200:move:250:92;1250:up:250:92;1300:click:242:109;1350:click:242:109"
 EV4="$EV4;1400:click:325:88;1500:click:164:128;1700:close"
 for e in "bottone Salva" "checkbox -> 0" "checkbox -> 1" "cycle -> Medio" "mx -> Blu" "stringa -> Amia" \
-         "intero -> 7" "slider -> 64" "scroller -> 2" "lista -> 3 Marte" "palette -> 4" "volume finale 64, eventi 12"; do
+         "intero -> 7" "slider -> 64" "scroller -> 2" "lista -> 3 Marte" "palette -> 4" "volume finale 64, eventi 12" \
+         "DispFunc: chiamata"; do
     check gadtools "$e" "$EV4"
 done
 # ASL: file requester (enter a drawer, Parent, pattern, double click), multi-select
@@ -248,7 +249,8 @@ for e in "modo migliore: RTG 640x480 24 bit" "modi da 15 bit in su: 12, il primo
          "schermo 640x480, bitmap 24 bit, cybergfx 1, formato 11" "sfumatura in (200,50): c800c8" \
          "riempimento arancio: ff8000" "pixel scritto: 123456" "invertito: 007fff" "penna 5: 20c040" \
          "bitmap: 24 bit, lineare 1" "lock: si, formato 11, 256 byte per riga, larga 64" "dalla bitmap: 0080bf" \
-         "schermo bloccato: ffff00" "fine"; do
+         "schermo bloccato: ffff00" "monitor PAL: pal.monitor, 50 Hz, 15 kHz" "PAL:HighRes per il Workbench: si" \
+         "OpenMonitor del modo RTG: rtg.monitor" "fine"; do
     check rtg "$e" "$EV8"
 done
 SDL_VIDEODRIVER=dummy AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="$EV8" timeout 30 "$A" rtg >/dev/null 2>&1
