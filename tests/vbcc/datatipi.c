@@ -238,6 +238,20 @@ int main(void)
         }
     }
 
+    /* AmigaGuide: the nodes, the text of "main" (its commands and
+     * attributes are not lines), the button row above it */
+    {
+        Object *g = NewDTObject((APTR)"media/prova.guide", TAG_DONE);
+        ULONG righe = 0, unita = 0;
+        struct DataType *dt = NULL;
+        if (!g) printf("guida: non caricata (IoErr %ld)\n", IoErr());
+        else {
+            GetDTAttrs(g, DTA_TotalVert, (ULONG)&righe, DTA_VertUnit, (ULONG)&unita, DTA_DataType, (ULONG)&dt, TAG_DONE);
+            printf("guida: %s, %lu righe di main, alte %lu\n", dt->dtn_Header->dth_Name, righe, unita);
+            DisposeDTObject(g);
+        }
+    }
+
     while (!fine) {
         Wait(1L << w->UserPort->mp_SigBit);
         while ((im = (struct IntuiMessage *)GetMsg(w->UserPort))) {

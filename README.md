@@ -224,7 +224,8 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   gadget), con una sottoclasse per formato: ILBM (ByteRun1, EHB, HAM6/HAM8,
   ILBM profondi a 24 bit), PNG (con libpng), GIF, BMP; 8SVX (anche delta di
   Fibonacci) e WAV; `ascii.datatype` per i file di testo (`TDTA_Buffer`,
-  righe e colonne come unità di scorrimento, `DTA_Title`). I file sono
+  righe e colonne come unità di scorrimento, `DTA_Title`) e
+  `amigaguide.datatype` per i documenti AmigaGuide (vedi sotto). I file sono
   decodificati sull'host. `NewDTObjectA` (da file, da
   memoria o vuoto), `GetDTAttrsA`/`SetDTAttrsA` (`PDTA_BitMapHeader`,
   `PDTA_ColorRegisters`, `PDTA_CRegs`, `PDTA_NumColors`, `PDTA_BitMap`,
@@ -609,7 +610,13 @@ Workbench funzionano:
 * **MultiView** apre i suoi requester e mostra le immagini con i datatypes
   (anche in schermi DBLPAL e simili) e i file di testo con `ascii.datatype`
   (una sottoclasse di `text.datatype`, scorrimento a righe e colonne;
-  un file UTF-8 dell'host viene mostrato in Latin-1, il set dell'Amiga);
+  un file UTF-8 dell'host viene mostrato in Latin-1, il set dell'Amiga) e
+  i documenti **AmigaGuide** (`.guide`) come li mostra `amigaguide.datatype`:
+  i nodi (`@node`), gli attributi (`@{b}`, `@{i}`, `@{u}`, `@{fg shine}`,
+  `@{bg fill}`, `@{plain}`...), i link come bottoni (`@{" Introduzione "
+  link intro}`, anche verso un altro file: `altro.guide/main`), il testo
+  `@wordwrap`/`@smartwrap` a capo alla larghezza della finestra, e sopra la
+  riga di bottoni Contents, Index, Help, Retrace, Browse < e Browse >;
 * **doppio clic affidabile**: gli `IntuiMessage` portano l'ora in cui il
   tasto è stato premuto davvero, non quella in cui il programma li legge,
   quindi un doppio clic resta tale anche se il Workbench era occupato fra i
@@ -1126,7 +1133,8 @@ src/console.inc      finestre console CON:/RAW:
 src/rtg.inc          cybergraphics.library: modi RTG, pixel array, bitmap chunky
 src/audio.c          mixer, audio.device, ahi.device
 src/iffparse.c       iffparse.library
-src/datatypes.inc    datatypes.library: classi picture e sound
+src/datatypes.inc    datatypes.library: classi picture, sound e text
+src/amigaguide.inc   documenti AmigaGuide (amigaguide.datatype)
 src/colorwheel.inc   colorwheel.gadget e gradientslider.gadget
 src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/lha.c            lettura degli archivi LhA (i set di icone di Aminet)

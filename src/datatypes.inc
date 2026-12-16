@@ -115,7 +115,7 @@
 #define ERROR_NO_FREE_STORE 103
 
 /* the datatypes known here: header data for struct DataType */
-enum { F_ILBM, F_PNG, F_GIF, F_BMP, F_8SVX, F_WAVE, F_ASCII, F_N };
+enum { F_ILBM, F_PNG, F_GIF, F_BMP, F_8SVX, F_WAVE, F_ASCII, F_GUIDE, F_N };
 static const struct { const char *name, *base, *cls; uint32_t group, id; int bc; } dtfmt[F_N] = {
     { "ILBM", "ilbm", "ilbm.datatype", GID_PICTURE, 0x494C424Du, BC_ILBMDT },
     { "PNG", "png", "png.datatype", GID_PICTURE, 0x504E4720u, BC_PNGDT },
@@ -124,6 +124,7 @@ static const struct { const char *name, *base, *cls; uint32_t group, id; int bc;
     { "8SVX", "8svx", "8svx.datatype", GID_SOUND, 0x38535658u, BC_8SVXDT },
     { "WAVE", "wave", "wave.datatype", GID_SOUND, 0x57415645u, BC_WAVEDT },
     { "ascii", "ascii", "ascii.datatype", GID_TEXT, 0x61736369u, BC_ASCIIDT },
+    { "AmigaGuide", "amigaguide", "amigaguide.datatype", GID_TEXT, 0x61677569u, BC_ASCIIDT },   /* 'agui' */
 };
 static uint32_t dt_types[F_N];
 
@@ -141,7 +142,7 @@ static uint32_t dt_type(int f)
     wr32(h + 8, guest_strdup("#?"));
     wr32(h + 16, dtfmt[f].group);
     wr32(h + 20, dtfmt[f].id);
-    wr16(h + 28, f == F_ASCII ? 1 : f >= F_8SVX || f == F_ILBM ? 2 : 0);   /* DTF_ASCII / DTF_IFF / DTF_BINARY */
+    wr16(h + 28, f == F_ASCII || f == F_GUIDE ? 1 : f >= F_8SVX || f == F_ILBM ? 2 : 0);   /* DTF_ASCII / DTF_IFF / DTF_BINARY */
     dt_types[f] = t;
     return t;
 }
@@ -166,6 +167,7 @@ typedef struct dto {
     int *lofs, *llen, nlines, maxlen;
     int fw, fh;                       /* the font's cell: the units of the scrollers */
     uint32_t tbuf, tbuflen;           /* TDTA_Buffer: the text as read (in Latin-1) */
+    struct guide *ag;                 /* an AmigaGuide document (amigaguide.inc) */
 } dto_t;
 
 #define MAXDTO 64
@@ -505,6 +507,8 @@ static uint8_t *read_host_file(const char *apath, size_t *n, uint32_t *err)
     return b;
 }
 
+static int ag_is_guide(const uint8_t *b, size_t n);
+
 static int sniff_fmt(const uint8_t *b, size_t n)
 {
     if (n >= 12 && !memcmp(b, "FORM", 4) && !memcmp(b + 8, "ILBM", 4)) return F_ILBM;
@@ -513,9 +517,12 @@ static int sniff_fmt(const uint8_t *b, size_t n)
     if (n >= 4 && !memcmp(b, "GIF8", 4)) return F_GIF;
     if (n >= 8 && !memcmp(b, "\x89PNG", 4)) return pic_sniff(b, n) ? F_PNG : -1;
     if (n >= 14 && b[0] == 'B' && b[1] == 'M') return F_BMP;
+    if (ag_is_guide(b, n)) return F_GUIDE;
     if (looks_like_text(b, n)) return F_ASCII;
     return -1;
 }
+
+#include "amigaguide.inc"
 
 /* ---- the classes ---- */
 
@@ -568,8 +575,11 @@ static int dt_unit(dto_t *d, int vert)
 {
     if (d->kind != 3) return 1;
     if (!d->fh) txt_font(d, 0);
-    return vert ? d->fh : d->fw;
+    return vert ? d->fh + (d->ag ? 2 : 0) : d->fw;
 }
+
+/* the height above the contents: the row of buttons of a guide */
+static int dt_bar(dto_t *d) { return d->ag ? AG_BAR(d) + 1 : 0; }
 
 static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
 {
@@ -588,7 +598,7 @@ static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
     case DTA_NominalHoriz: v = (uint32_t)(dt_total(d, 0) * dt_unit(d, 0)); break;
     case DTA_VertUnit: v = (uint32_t)dt_unit(d, 1); break;
     case DTA_HorizUnit: v = (uint32_t)dt_unit(d, 0); break;
-    case DTA_VisibleVert: v = (uint32_t)((int16_t)rd16(d->o + G_HEIGHT) / dt_unit(d, 1)); break;
+    case DTA_VisibleVert: v = (uint32_t)(((int16_t)rd16(d->o + G_HEIGHT) - dt_bar(d)) / dt_unit(d, 1)); break;
     case DTA_VisibleHoriz: v = (uint32_t)((int16_t)rd16(d->o + G_WIDTH) / dt_unit(d, 0)); break;
     case TDTA_Buffer: if (d->kind != 3) return 0; v = d->tbuf; break;
     case TDTA_BufferLen: if (d->kind != 3) return 0; v = d->tbuflen; break;
@@ -646,6 +656,7 @@ static void dto_free(dto_t *d)
     if (d->vhdr) mem_free(d->vhdr, 20);
     pic_free(&d->pic);
     txt_free(d);
+    ag_free(d->ag);
     for (int i = 0; i < MAXDTO; i++) if (dtos[i] == d) dtos[i] = NULL;
     free(d);
 }
@@ -676,6 +687,9 @@ static void dt_render(dto_t *d, iwin_t *iw, uint32_t rp)
             }
             gfx_rp_line(rp, x + i, mid - hi * (h / 2 - 1) / 128, x + i, mid - lo * (h / 2 - 1) / 128, pen(s, P_FILL), JAM1);
         }
+    } else if (d->kind == 3 && d->ag) {
+        txt_font(d, rp);
+        ag_render(d, s, rp, x, y, w, h);
     } else if (d->kind == 3) {                       /* the lines from TopVert, the columns from TopHoriz */
         txt_font(d, rp);
         uint32_t tf = rd32(rp + RP_FONT);
@@ -693,6 +707,25 @@ static void dt_render(dto_t *d, iwin_t *iw, uint32_t rp)
             if (n > 0) gfx_rp_text_font(rp, tf, x, y + r * d->fh, t, n, pen(s, P_TEXT), 0, JAM1, 0);
         }
     }
+}
+
+/* tell the application where the contents are now (after a layout, or a
+ * guide gone to another node), and draw them */
+static void dt_sync(dto_t *d, uint32_t o, uint32_t gi, int draw)
+{
+    int x, y, w = 0, h = 0;
+    iwin_t *iw = win_with_gadget(o);
+    if (iw) gad_box(iw, o, &x, &y, &w, &h);
+    if (d->ag && d->fw) ag_wrap(d, (w - 4) / d->fw);
+    int uv = dt_unit(d, 1), uh = dt_unit(d, 0);
+    uint32_t pairs[] = { GA_ID, rd16(o + G_GADGETID), DTA_TopVert, (uint32_t)d->topv,
+                         DTA_VisibleVert, (uint32_t)((h - dt_bar(d)) / uv), DTA_TotalVert, (uint32_t)dt_total(d, 1),
+                         DTA_TopHoriz, (uint32_t)d->toph, DTA_VisibleHoriz, (uint32_t)(w / uh),
+                         DTA_TotalHoriz, (uint32_t)dt_total(d, 0), DTA_VertUnit, (uint32_t)uv,
+                         DTA_HorizUnit, (uint32_t)uh, d->objname ? DTA_Title : 1u /* TAG_IGNORE */, d->objname,
+                         DTA_Busy, 0, DTA_Sync, 1 };
+    bo_notify(o, gi, 0, pairs, (int)(sizeof pairs / sizeof *pairs / 2));
+    if (iw && draw) { render_gadget(iw, o); gfx_after_draw(); }   /* as the layout task does */
 }
 
 static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
@@ -744,25 +777,22 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
         uint32_t gi = rd32(msg + 4);
         if (d->kind == 1) pic_layout(d, gi ? rd32(gi) : 0);
         if (d->kind == 3) txt_font(d, gi ? rd32(gi + 12) : 0);
-        if (gi) {                                      /* tell the application: layout done (DTA_Sync) */
-            int x, y, w = 0, h = 0;
-            iwin_t *iw = win_with_gadget(o);
-            if (iw) gad_box(iw, o, &x, &y, &w, &h);
-            int uv = dt_unit(d, 1), uh = dt_unit(d, 0);
-            uint32_t pairs[] = { GA_ID, rd16(o + G_GADGETID), DTA_TopVert, (uint32_t)d->topv,
-                                 DTA_VisibleVert, (uint32_t)(h / uv), DTA_TotalVert, (uint32_t)dt_total(d, 1),
-                                 DTA_TopHoriz, (uint32_t)d->toph, DTA_VisibleHoriz, (uint32_t)(w / uh),
-                                 DTA_TotalHoriz, (uint32_t)dt_total(d, 0), DTA_VertUnit, (uint32_t)uv,
-                                 DTA_HorizUnit, (uint32_t)uh, d->objname ? DTA_Title : 1u /* TAG_IGNORE */, d->objname,
-                                 DTA_Busy, 0, DTA_Sync, 1 };
-            bo_notify(o, gi, 0, pairs, (int)(sizeof pairs / sizeof *pairs / 2));
-            if (iw && m != DTM_PROCLAYOUT) { render_gadget(iw, o); gfx_after_draw(); }   /* as the layout task does */
-        }
+        if (gi) dt_sync(d, o, gi, m != DTM_PROCLAYOUT);
         return 1;
     }
     case GM_HITTEST: return GMR_GADGETHIT;
     case GM_GOACTIVE:
         if (d->kind == 2) snd_play(d);
+        if (d->ag) {                                   /* a button or a link of a guide */
+            uint32_t gi = rd32(msg + 4);
+            iwin_t *iw = gi ? find_win(rd32(gi + 4)) : win_with_gadget(o);
+            if (iw) {
+                int x, y, w, h;
+                gad_box(iw, o, &x, &y, &w, &h);
+                int mx = (int16_t)rd16(iw->win + W_MOUSEX) - x, my = (int16_t)rd16(iw->win + W_MOUSEY) - y;
+                if (ag_click(d, rd32(iw->rp + RP_FONT), mx, my, w) && gi) dt_sync(d, o, gi, 1);
+            }
+        }
         return GMR_NOREUSE;
     case GM_HANDLEINPUT: return GMR_NOREUSE;
     case DTM_TRIGGER: {
@@ -906,6 +936,11 @@ NATIVE(dt_NewDTObjectA)
         if (!d) { free(data); free(hname); dos_ioerr_set(ERROR_NO_FREE_STORE); return 0; }
         d->fmt = f;
         txt_load(d, data, n);
+        if (f == F_GUIDE) {
+            d->ag = ag_new(hname, data, n);
+            txt_font(d, 0);
+            ag_wrap(d, 76);
+        }
         free(data);
         if (hname) {
             d->name = guest_strdup(hname);
