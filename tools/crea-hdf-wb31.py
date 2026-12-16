@@ -19,8 +19,8 @@ Passi:
   3. da Aminet, programmi freeware/giftware/open source, ognuno con la sua
      licenza nei suoi documenti: Directory Opus 5, NoWinED, MUI 3.8,
      SnoopDos, ToolManager 2.1, MagicMenu, MultiCX, iTidy, Annotate, LhA;
-  4. le impostazioni: Workbench in italiano con gli 8 colori di MagicWB
-     (--senza-magicwb: i 4 grigi del 3.1), lo sfondo di ami68x
+  4. le impostazioni: Workbench in italiano a 256 colori, i primi 8 di
+     MagicWB (--senza-magicwb: i 4 grigi del 3.1), lo sfondo di ami68x
      (ami68x-sfondo.png; con --sfondo un'immagine tua, con --senza-sfondo il
      marmo generato qui), icone disposte, la barra di ToolManager con le
      icone dei programmi e le stesse voci nel menu Strumenti.
@@ -252,6 +252,12 @@ def palette_prefs(colors):
     specs = b"".join(struct.pack(">hHHH", i, r * 0x101, g * 0x101, b * 0x101)
                      for i, (r, g, b) in enumerate(colors)) + struct.pack(">h", -1)
     return iff(b"PREF", [(b"PRHD", b"\0" * 6), (b"PALT", (b"\0" * 16 + pens + pens + specs).ljust(400, b"\0"))])
+
+
+def screenmode_prefs(depth):
+    """Prefs/ScreenMode: PAL hires, default size, the given depth"""
+    return iff(b"PREF", [(b"PRHD", b"\0" * 6),
+                         (b"SCRM", b"\0" * 16 + struct.pack(">IHHHH", 0x00029000, 0xFFFF, 0xFFFF, depth, 1))])
 
 
 def locale_prefs(country_file):
@@ -525,6 +531,8 @@ def main():
         locale_prefs(os.path.join(wb, "italia.country")))
     if not a.senza_magicwb:
         open(os.path.join(st, "Prefs", "Env-Archive", "Sys", "palette.prefs"), "wb").write(palette_prefs(MAGICWB))
+        # 256 colours: the 8 of MagicWB, the rest free for the programs' images
+        open(os.path.join(st, "Prefs", "Env-Archive", "Sys", "screenmode.prefs"), "wb").write(screenmode_prefs(8))
     pat = os.path.join(st, "Prefs", "Patterns")
     patterns(pat)
     root = "SYS:Prefs/Patterns/Marmo.png"

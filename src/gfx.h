@@ -37,6 +37,8 @@ struct gscreen {
     uint64_t cbm_last;  /* when it was last copied to the screen's layer (ms) */
     int no_title;       /* SA_ShowTitle FALSE */
     uint32_t modeid;    /* display mode ID */
+    uint16_t penref[256];  /* Workbench: users of each pen above the 8 system ones (ObtainPen/ObtainBestPen) */
+    uint8_t penexcl[256];  /* ... taken with PENF_EXCLUSIVE */
 };
 
 /* RastPort / BitMap / font field offsets (NDK 3.2) */

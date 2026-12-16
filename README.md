@@ -617,6 +617,13 @@ Workbench funzionano:
   Workbench; il "reset" del Workbench che IPrefs chiede (`CloseWorkBench` e
   `OpenWorkBench`) riesce sempre senza chiudere le finestre, perché i colori
   sono già a posto. Così la palette MagicWB e lo sfondo convivono;
+* **colori e penne**: il Workbench ha 8 colori, o quanti ne sceglie
+  Preferenze ▸ ScreenMode (fino a 256, applicati subito). Le penne oltre le
+  8 di sistema sono libere: `ObtainBestPen` ne dà una col colore esatto
+  quando nessuna di quelle in uso va bene (secondo `OBP_Precision`),
+  `ObtainPen` la prende (anche esclusiva) e `ReleasePen` la restituisce,
+  come in graphics.library. Con MagicWB e 256 colori le immagini di
+  Directory Opus e di MUI hanno i loro colori invece del più vicino degli 8;
 * **uscire**: il menu Workbench ▸ Fine... o il gadget di chiusura della
   finestra del Workbench chiedono se chiudere tutto, e con "Esci" ami68x
   termina insieme ai programmi aperti;
@@ -775,8 +782,9 @@ ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:    # GlowIcons da DH0:Icone
    MagicMenu, MultiCX, iTidy, Annotate e LhA, estratti da ami68x stesso
    (`ami68x -X archivio.lha cartella`, anche un `.run` autoestraente come
    `lha.run`) e copiati sull'HDF col `Copy` del Workbench;
-4. Workbench in italiano (`locale.prefs`) con gli 8 colori di MagicWB
-   (`palette.prefs`; `--senza-magicwb` tiene i 4 grigi del 3.1, e le icone
+4. Workbench in italiano (`locale.prefs`) a 256 colori (`screenmode.prefs`)
+   con i primi 8 di MagicWB (`palette.prefs`; `--senza-magicwb` tiene i 4
+   grigi del 3.1, e le icone
    MagicWB di MUI e degli altri programmi hanno i colori giusti solo con
    la palette), come sfondo l'immagine di ami68x
    (`dist/logo/ami68x-sfondo.png`, negli zip `ami68x-sfondo.png`; `--sfondo`

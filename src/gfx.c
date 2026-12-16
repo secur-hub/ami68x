@@ -1253,7 +1253,76 @@ static int nearest(gscreen_t *s, uint32_t r, uint32_t g, uint32_t b, int maxpen)
     return best;
 }
 
-NATIVE(g_ObtainBestPenA) { D(0) = (uint32_t)nearest(screen_by_cm(A(0)), D(1) >> 24, D(2) >> 24, D(3) >> 24, -1); return 0; }
+/* Pens on the Workbench screen are shared as on AmigaOS: the first 8 are
+ * the system's, the others free until ObtainPen or ObtainBestPen takes
+ * them (with their colour) and ReleasePen gives them back. Custom screens
+ * belong to their program: there every pen is its own and ObtainBestPen
+ * gives the nearest. */
+static int pens_managed(gscreen_t *s) { return s && s->is_wb && !s->truecolor; }
+#define SYS_PENS 8
+
+static uint32_t gfx_tagval(uint32_t tags, uint32_t tag, uint32_t def)
+{
+    for (int guard = 0; tags && guard < 256; guard++) {
+        uint32_t t = rd32(tags), v = rd32(tags + 4);
+        if (t == 0) break;
+        if (t == 1) { tags += 8; continue; }
+        if (t == 2) { tags = v; continue; }
+        if (t == 3) { tags += 8 * (v + 1); continue; }
+        if (t == tag) return v;
+        tags += 8;
+    }
+    return def;
+}
+
+static int free_pen(gscreen_t *s)
+{
+    int n = 1 << s->depth;
+    for (int i = n - 1; i >= SYS_PENS; i--)
+        if (!s->penref[i]) return i;
+    return -1;
+}
+
+NATIVE(g_ObtainBestPenA)
+{
+    gscreen_t *s = screen_by_cm(A(0));
+    uint32_t r = D(1) >> 24, g = D(2) >> 24, b = D(3) >> 24;
+    if (!pens_managed(s)) { D(0) = (uint32_t)nearest(s, r, g, b, -1); return 0; }
+    int32_t prec = (int32_t)gfx_tagval(A(1), 0x84000000u, 0);       /* OBP_Precision: PRECISION_IMAGE */
+    int failbad = gfx_tagval(A(1), 0x84000001u, 0) != 0;             /* OBP_FailIfBad */
+    int64_t tol = prec < 0 ? 0 : 6 + 2 * (int64_t)prec;               /* EXACT 0, IMAGE 6, ICON 38, GUI 70 */
+    int best = -1, n = 1 << s->depth;
+    int64_t bd = -1;
+    for (int i = 0; i < n; i++) {
+        if (i >= SYS_PENS && (!s->penref[i] || s->penexcl[i])) continue;
+        uint32_t col = s->pal[i];
+        int64_t dr = (int64_t)((col >> 16) & 0xFF) - r, dg = (int64_t)((col >> 8) & 0xFF) - g, db = (int64_t)(col & 0xFF) - b;
+        int64_t d = dr * dr + dg * dg + db * db;
+        if (bd < 0 || d < bd) { bd = d; best = i; }
+    }
+    if (best < 0 || bd > tol * tol) {
+        int f = free_pen(s);
+        if (f >= 0) {
+            set_color(s, f, r << 16 | g << 8 | b);
+            s->penref[f] = 1;
+            s->penexcl[f] = 0;
+            D(0) = (uint32_t)f;
+            return 0;
+        }
+        if (failbad || best < 0) { D(0) = (uint32_t)-1; return 0; }
+    }
+    if (best >= SYS_PENS && s->penref[best] < 0xFFFF) s->penref[best]++;
+    D(0) = (uint32_t)best;
+    return 0;
+}
+
+NATIVE(g_ReleasePen)
+{
+    gscreen_t *s = screen_by_cm(A(0));
+    int n = (int)(int32_t)D(0);
+    if (pens_managed(s) && n >= SYS_PENS && n < 256 && s->penref[n] && !--s->penref[n]) s->penexcl[n] = 0;
+    return 0;
+}
 NATIVE(g_FindColor) { D(0) = (uint32_t)nearest(screen_by_cm(A(3)), D(1) >> 24, D(2) >> 24, D(3) >> 24, (int)D(4)); return 0; }
 
 NATIVE(g_ObtainPen)
@@ -1261,6 +1330,17 @@ NATIVE(g_ObtainPen)
     gscreen_t *s = screen_by_cm(A(0));
     int n = (int)(int32_t)D(0);
     if (!s) { D(0) = (uint32_t)-1; return 0; }
+    if (pens_managed(s)) {                 /* the Workbench: a free pen, or that one if free */
+        if (n < 0) n = free_pen(s);
+        else if (n < SYS_PENS || n >= (1 << s->depth) || s->penref[n]) n = -1;
+        if (n < 0) { D(0) = (uint32_t)-1; return 0; }
+        s->penref[n] = 1;
+        s->penexcl[n] = (D(4) & 1) != 0;   /* PENF_EXCLUSIVE */
+        if (!(D(4) & 2))                   /* PENF_NO_SETCOLOR */
+            set_color(s, n, (D(1) >> 24) << 16 | (D(2) >> 24) << 8 | (D(3) >> 24));
+        D(0) = (uint32_t)n;
+        return 0;
+    }
     if (n < 0) n = (1 << s->depth) - 1;    /* take the highest pen */
     set_color(s, n, (D(1) >> 24) << 16 | (D(2) >> 24) << 8 | (D(3) >> 24));
     gfx_screen_changed(s);
@@ -1973,6 +2053,7 @@ uint32_t gfx_alloc_bitmap(uint32_t w, uint32_t h, uint32_t req_depth, uint32_t f
     wr8(bm + 5, depth);
     for (uint32_t i = 0; i < depth; i++) {
         uint32_t p = mem_alloc(bpr * h > 0 ? bpr * h : 2, MEMF_CHIP | ((flags & 1) ? MEMF_CLEAR : 0));
+        if (!p) p = mem_alloc(bpr * h > 0 ? bpr * h : 2, MEMF_PUBLIC | ((flags & 1) ? MEMF_CLEAR : 0));   /* no DMA here: any RAM will do */
         if (!p) return 0;
         wr32(bm + 8 + 4 * i, p);
     }
@@ -2695,7 +2776,7 @@ static const native_def_t gfx_natives[] = {
     { "SetRGB4", g_SetRGB4 }, { "SetRGB4CM", g_SetRGB4CM }, { "LoadRGB4", g_LoadRGB4 }, { "SetRGB32", g_SetRGB32 },
     { "LoadRGB32", g_LoadRGB32 }, { "GetRGB4", g_GetRGB4 }, { "GetRGB32", g_GetRGB32 },
     { "GetColorMap", g_GetColorMap }, { "FreeColorMap", g_FreeColorMap }, { "SetRGB32CM", g_SetRGB32CM },
-    { "ObtainBestPenA", g_ObtainBestPenA }, { "ObtainPen", g_ObtainPen }, { "ReleasePen", g_Nop }, { "FindColor", g_FindColor },
+    { "ObtainBestPenA", g_ObtainBestPenA }, { "ObtainPen", g_ObtainPen }, { "ReleasePen", g_ReleasePen }, { "FindColor", g_FindColor },
     { "GetVPModeID", g_GetVPModeID },
     { "InitBitMap", g_InitBitMap }, { "AllocBitMap", g_AllocBitMap }, { "FreeBitMap", g_FreeBitMap },
     { "GetBitMapAttr", g_GetBitMapAttr }, { "AllocRaster", g_AllocRaster }, { "FreeRaster", g_FreeRaster },
