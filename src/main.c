@@ -7,6 +7,7 @@
 #include "os.h"
 #include "lha.h"
 #include "whd.h"
+#include "chip.h"
 #include <signal.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -79,12 +80,41 @@ static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
     _exit(20);
 }
 
+/* A load or store on the custom chips' page: done on their registers. */
+static int on_mmio(uintptr_t fa, uint64_t *rip, uint64_t *const regs[16])
+{
+    uintptr_t base = (uintptr_t)g_mem;
+    if (fa < base + CHIP_REGS || fa >= base + CHIP_REGS + 0x1000) return 0;
+    if (chip_mmio_x86(rip, regs, (uint32_t)(fa - base))) return 1;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)*rip;
+    fprintf(stderr, "ami68x: custom chip access by a host instruction not handled: %02x %02x %02x %02x %02x %02x\n",
+            p[0], p[1], p[2], p[3], p[4], p[5]);
+    return 0;
+}
+
 #ifdef _WIN32
 static void on_win_fault(uintptr_t addr, uintptr_t pc) { on_fault(SIGSEGV, addr, pc); }
 #else
 static void on_segv(int sig, siginfo_t *si, void *ucv)
 {
     ucontext_t *uc = ucv;
+#if defined(__APPLE__) && defined(__x86_64__)
+    {
+        __typeof__(uc->uc_mcontext->__ss) *ss = &uc->uc_mcontext->__ss;
+        uint64_t *const regs[16] = { &ss->__rax, &ss->__rcx, &ss->__rdx, &ss->__rbx, &ss->__rsp, &ss->__rbp, &ss->__rsi, &ss->__rdi,
+                                     &ss->__r8, &ss->__r9, &ss->__r10, &ss->__r11, &ss->__r12, &ss->__r13, &ss->__r14, &ss->__r15 };
+        if (on_mmio((uintptr_t)si->si_addr, &ss->__rip, regs)) return;
+    }
+#elif defined(__x86_64__)
+    {
+        greg_t *g = uc->uc_mcontext.gregs;
+        uint64_t *const regs[16] = { (uint64_t *)&g[REG_RAX], (uint64_t *)&g[REG_RCX], (uint64_t *)&g[REG_RDX], (uint64_t *)&g[REG_RBX],
+                                     (uint64_t *)&g[REG_RSP], (uint64_t *)&g[REG_RBP], (uint64_t *)&g[REG_RSI], (uint64_t *)&g[REG_RDI],
+                                     (uint64_t *)&g[REG_R8], (uint64_t *)&g[REG_R9], (uint64_t *)&g[REG_R10], (uint64_t *)&g[REG_R11],
+                                     (uint64_t *)&g[REG_R12], (uint64_t *)&g[REG_R13], (uint64_t *)&g[REG_R14], (uint64_t *)&g[REG_R15] };
+        if (on_mmio((uintptr_t)si->si_addr, (uint64_t *)&g[REG_RIP], regs)) return;
+    }
+#endif
 #if defined(__APPLE__) && defined(__x86_64__)
     uintptr_t pc = (uintptr_t)uc->uc_mcontext->__ss.__rip;
 #elif defined(__APPLE__) && defined(__aarch64__)
@@ -319,6 +349,7 @@ int main(int argc, char **argv)
 
 #ifdef _WIN32
     win_fault_handler(on_win_fault);
+    win_mmio_handler(on_mmio);
 #else
     struct sigaction sa = { 0 };
     sa.sa_sigaction = on_segv;
@@ -328,6 +359,7 @@ int main(int argc, char **argv)
 #endif
 
     mem_init(fast_mb);
+    { const char *cl = getenv("AMI68X_CHIPLOG"); g_chip_log = cl && *cl == '1'; }
     translate_init();
     jit_init();
     mem_alloc_init();

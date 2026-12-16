@@ -149,15 +149,21 @@ void win_fiber_free(void *fiber) { DeleteFiber(fiber); }
 /* --- faults --- */
 
 static void (*fault_fn)(uintptr_t, uintptr_t);
+static int (*mmio_fn)(uintptr_t, uint64_t *, uint64_t *const[16]);
 static LONG CALLBACK on_fault(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_IN_PAGE_ERROR) return EXCEPTION_CONTINUE_SEARCH;
     uintptr_t addr = ep->ExceptionRecord->NumberParameters >= 2 ? (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1] : 0;
+    CONTEXT *x = ep->ContextRecord;
+    uint64_t *const regs[16] = { &x->Rax, &x->Rcx, &x->Rdx, &x->Rbx, &x->Rsp, &x->Rbp, &x->Rsi, &x->Rdi,
+                                 &x->R8, &x->R9, &x->R10, &x->R11, &x->R12, &x->R13, &x->R14, &x->R15 };
+    if (mmio_fn && mmio_fn(addr, &x->Rip, regs)) return EXCEPTION_CONTINUE_EXECUTION;
     if (fault_fn) fault_fn(addr, (uintptr_t)ep->ContextRecord->Rip);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 void win_fault_handler(void (*fn)(uintptr_t, uintptr_t)) { fault_fn = fn; AddVectoredExceptionHandler(1, on_fault); }
+void win_mmio_handler(int (*fn)(uintptr_t, uint64_t *, uint64_t *const[16])) { mmio_fn = fn; }
 
 void win_init(void)
 {

@@ -55,6 +55,7 @@ struct gscreen {
 #define RP_LINEPTRN 34
 #define RP_CPX 36
 #define RP_CPY 38
+#define RP_MINTERMS 40
 #define RP_FONT 52
 #define RP_ALGOSTYLE 56
 #define RP_TXHEIGHT 58
@@ -132,7 +133,15 @@ extern void (*g_compose_hook)(void);              /* intuition: compose custom s
    see screen_sync() in intuition.c */
 enum { SS_PULL, SS_PUSH, SS_RESTORE };
 extern void (*g_screen_sync)(gscreen_t *s, int x0, int y0, int x1, int y1, int mode);
+extern canvas_t *(*g_screen_at)(gscreen_t *s, int *x, int *y);
 extern void (*g_screen_writeback)(gscreen_t *s, const uint32_t *before, const uint32_t *after, int w, int h);
+/* the blitter (chip_custom.c) on a screen's planes: the screen as shown.
+   begin() with the address ranges the blit reads and writes; rd/wr = 0:
+   not a screen's plane */
+int       gfx_chip_begin(const uint32_t *lo, const uint32_t *hi, int n);
+int       gfx_chip_rd(uint32_t a, uint16_t *v);
+int       gfx_chip_wr(uint32_t a, uint16_t v);
+void      gfx_chip_end(void);
 void      gfx_after_draw(void);                   /* rate-limited present + event poll */
 void      gfx_damage(uint32_t layer, int x0, int y0, int x1, int y1);   /* to DamageList, LAYERREFRESH */
 void      gfx_forget_layer(uint32_t layer);

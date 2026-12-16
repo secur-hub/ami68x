@@ -158,10 +158,10 @@ src/  (nuovi file, accanto agli altri)
   whd_files.c          file e immagini disco, solo dentro la cartella del gioco
   whd_patch.c          motore delle patch list (PLCMD_*), con registro delle modifiche
   whd_decrunch.c       RNC1/2, Imploder, CrunchMania, TPWM
-  chip_custom.c        registri $DFF000, DMACON, INTENA/INTREQ, interrupt alla CPU
+  chip_custom.c        registri $DFF000, DMACON, INTENA/INTREQ, blitter (già fatto, vedi 9); poi interrupt alla CPU
   chip_cia.c           CIA A/B: timer, ICR, tastiera seriale, porte joystick, TOD
   chip_copper.c, chip_denise.c   bitplane, sprite, colori -> fotogramma RGB per riga
-  chip_blitter.c, chip_paula.c   blitter; audio DMA -> mixer di audio.c
+  chip_paula.c         audio DMA -> mixer di audio.c (il blitter sta in chip_custom.c)
   chip_frame.c         orologio: righe PAL (313 x 227 color clock), budget di CPU per riga
 ```
 
@@ -316,3 +316,24 @@ di whdload.de (versioni 17-21, con tabelle di Kickstart, `ws_config` e
 `ws_MemConfig`), e con 300.000 Slave rovinati a caso sotto AddressSanitizer
 e UBSan: nessuna lettura fuori dal file.
 
+## 9. Prima dei chip: registri e blitter per Deluxe Paint IV
+
+Deluxe Paint IV, un programma system-friendly, scrive in `DMACON` e usa il
+blitter da sé. Per lui `src/chip_custom.c` dà già una parte di M5 e M7:
+
+- la pagina `$DFF000` resta non mappata; il fault di un accesso viene
+  gestito eseguendo l'istruzione x86 (load o store del JIT o
+  dell'interprete) sui registri, poi si salta: niente passo-passo né
+  modifiche al JIT. Su Linux e macOS nel gestore di `SIGSEGV`/`SIGBUS`, su
+  Windows in quello vettoriale;
+- registri leggibili (`DMACONR` con `BZERO`, `VPOSR`/`VHPOSR` dall'orologio
+  dell'host, `INTENAR`, `INTREQR`, `ADKCONR`, ID dei chip, `POTGOR`,
+  `SERDATR`), gli altri tengono quello che vi si scrive;
+- blitter sincrono completo: area (quattro canali, scorrimenti, maschere,
+  discendente, riempimento) e linee, sulla memoria o sui pixel di uno
+  schermo.
+
+Test: `tests/amiga/chiptest.c` (20 controlli, con il JIT e con
+l'interprete, dentro `make check`). Per WHDLoad mancano ancora gli
+interrupt alla CPU, i CIA, il copper, Denise e Paula, e un blitter che
+duri il tempo giusto (`BBUSY`) quando i giochi lo aspettano.

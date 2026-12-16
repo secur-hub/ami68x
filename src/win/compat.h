@@ -60,6 +60,8 @@ void win_fiber_free(void *fiber);
 
 /* access faults (a program touching unmapped Amiga memory) */
 void win_fault_handler(void (*fn)(uintptr_t addr, uintptr_t pc));
+/* tried first: 1 = the access was done (*rip moved on), go on */
+void win_mmio_handler(int (*fn)(uintptr_t addr, uint64_t *rip, uint64_t *const regs[16]));
 void win_init(void);
 
 #endif

@@ -159,10 +159,10 @@ src/  (new files, next to the others)
   whd_files.c          files and disk images, only inside the game's folder
   whd_patch.c          patch list engine (PLCMD_*), with a log of what changed
   whd_decrunch.c       RNC1/2, Imploder, CrunchMania, TPWM
-  chip_custom.c        $DFF000 registers, DMACON, INTENA/INTREQ, interrupts to the CPU
+  chip_custom.c        $DFF000 registers, DMACON, INTENA/INTREQ, blitter (already done, see 9); then interrupts to the CPU
   chip_cia.c           CIA A/B: timers, ICR, serial keyboard, joystick ports, TOD
   chip_copper.c, chip_denise.c   bitplanes, sprites, colours -> RGB frame per line
-  chip_blitter.c, chip_paula.c   blitter; audio DMA -> audio.c's mixer
+  chip_paula.c         audio DMA -> audio.c's mixer (the blitter lives in chip_custom.c)
   chip_frame.c         clock: PAL lines (313 x 227 colour clocks), CPU budget per line
 ```
 
@@ -316,3 +316,24 @@ Also tried by hand on 17 Slaves of real games from whdload.de's installs
 with 300,000 randomly damaged Slaves under AddressSanitizer and UBSan: no
 read outside the file.
 
+## 9. Before the chips: registers and the blitter for Deluxe Paint IV
+
+Deluxe Paint IV, a system-friendly program, writes to `DMACON` and drives
+the blitter itself. For it `src/chip_custom.c` already provides part of M5
+and M7:
+
+- the `$DFF000` page stays unmapped; the fault of an access is handled by
+  carrying out the x86 instruction (a load or store from the JIT or the
+  interpreter) on the registers, then skipping it: no single-stepping and no
+  changes to the JIT. On Linux and macOS in the `SIGSEGV`/`SIGBUS` handler,
+  on Windows in the vectored one;
+- readable registers (`DMACONR` with `BZERO`, `VPOSR`/`VHPOSR` from the host
+  clock, `INTENAR`, `INTREQR`, `ADKCONR`, chip IDs, `POTGOR`, `SERDATR`);
+  the others keep what is written to them;
+- a complete synchronous blitter: area (four channels, shifts, masks,
+  descending, fill) and lines, on memory or on a screen's pixels.
+
+Tests: `tests/amiga/chiptest.c` (20 checks, with the JIT and with the
+interpreter, in `make check`). WHDLoad still needs interrupts to the CPU,
+the CIAs, the copper, Denise and Paula, and a blitter that takes the right
+time (`BBUSY`) when games wait for it.

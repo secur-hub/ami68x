@@ -41,15 +41,8 @@ void mem_init(uint32_t fast_mb)
     const char *strict = getenv("AMI68X_STRICTMEM");
     if (!(strict && *strict == '1') && mprotect(g_mem + 0x00200000u, 0x00800000u, PROT_READ | PROT_WRITE) != 0)
         fatal("mprotect failed for the Zorro II space");
-    /* The custom chips' identity, read-only: VPOSR ($DFF004) with the
-     * Agnus/Alice ID and DENISEID ($DFF07C) of an AGA machine, as GfxBase's
-     * ChipRevBits0 says; the rest reads 0. Programs that only look (ShowConfig)
-     * go on; one that writes to the chips still stops with a Guru. */
-    if (!(strict && *strict == '1') && mprotect(g_mem + 0x00DFF000u, 4096, PROT_READ | PROT_WRITE) == 0) {
-        g_mem[0xDFF004] = 0x23;          /* Alice, PAL */
-        g_mem[0xDFF07D] = 0xF8;          /* Lisa */
-        mprotect(g_mem + 0x00DFF000u, 4096, PROT_READ);
-    }
+    /* The custom chips' page ($DFF000) stays unmapped: each access faults
+     * and is done on the registers (chip_custom.c, chip_mmio_x86). */
 }
 
 int mem_valid(uint32_t a, uint32_t len)

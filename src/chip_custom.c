@@ -1,0 +1,353 @@
+/* Custom chip registers and the blitter (see chip.h).
+ *
+ * What a well-behaved program can see: DMACON/DMACONR (with the blitter's
+ * BZERO flag, BBUSY never set: a blit is over as soon as it starts), INTENA,
+ * INTREQ, ADKCON, the beam position (VPOSR/VHPOSR follow the host clock: a
+ * PAL frame of 313 lines every 20 ms), the chip IDs, idle mouse buttons and
+ * serial port. Every other register keeps what was written. The blitter
+ * follows the Hardware Reference Manual, area mode (four channels, shifts,
+ * masks, descending mode, inclusive and exclusive fill) and line mode, as
+ * the ECS registers allow (BLTSIZV/BLTSIZH). It reads and writes any guest
+ * RAM: in ami68x bitmaps may sit in fast RAM, where a real blitter cannot
+ * reach, and the program still expects them blitted. */
+#include "chip.h"
+#include "mem.h"
+#include "util.h"
+#include "gfx.h"
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+int g_chip_log;
+
+static uint16_t latch[0x100];       /* last value written, by register */
+static uint16_t dmacon = 0x03F0;    /* as AmigaOS leaves it: DMAEN BPLEN COPEN BLTEN SPREN DSKEN */
+static uint16_t intena = 0x602C, intreq, adkcon;
+static int bzero_flag = 1;
+
+/* ---- the beam ---- */
+
+static uint32_t beam(void)         /* line << 16 | horizontal position (colour clocks) */
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t ns = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+    uint64_t in_frame = ns % 20000000u;                 /* PAL: 50 frames a second */
+    uint32_t clocks = (uint32_t)(in_frame * (313u * 227u) / 20000000u);
+    return (clocks / 227u) << 16 | (clocks % 227u);
+}
+
+/* ---- the blitter ---- */
+
+static uint32_t ptr(int hi) { return (uint32_t)latch[hi / 2] << 16 | (latch[hi / 2 + 1] & 0xFFFE); }
+static void set_ptr(int hi, uint32_t v) { latch[hi / 2] = (uint16_t)(v >> 16); latch[hi / 2 + 1] = (uint16_t)v; }
+
+static int on_screen;               /* the blit meets a screen's planes: gfx_chip_* */
+
+static uint16_t bget(uint32_t a)
+{
+    uint16_t v;
+    a &= ~1u;
+    if (on_screen && gfx_chip_rd(a, &v)) return v;
+    return mem_valid(a, 2) ? (uint16_t)rd16(a) : 0;
+}
+static void bput(uint32_t a, uint16_t v)
+{
+    a &= ~1u;
+    if (on_screen && gfx_chip_wr(a, v)) return;
+    if (mem_valid(a, 2)) wr16(a, v);
+}
+
+/* the bytes a channel goes over: from p, h rows of w words and a modulo */
+static void span(uint32_t p, int w, int h, int32_t mod, int desc, uint32_t *lo, uint32_t *hi)
+{
+    int64_t ext = (int64_t)h * (w * 2 + mod) - mod;
+    if (ext < 2) ext = 2;
+    if (desc) { *lo = p + 2 - (uint32_t)ext; *hi = p + 2; }
+    else { *lo = p; *hi = p + (uint32_t)ext; }
+    if (*hi < *lo) { *lo = 0; *hi = 0xFFFFFFFFu; }
+}
+
+static uint16_t minterm(uint16_t a, uint16_t b, uint16_t c, uint8_t mt)
+{
+    uint16_t r = 0;
+    if (mt & 0x80) r |= a & b & c;
+    if (mt & 0x40) r |= a & b & ~c;
+    if (mt & 0x20) r |= a & ~b & c;
+    if (mt & 0x10) r |= a & ~b & ~c;
+    if (mt & 0x08) r |= ~a & b & c;
+    if (mt & 0x04) r |= ~a & b & ~c;
+    if (mt & 0x02) r |= ~a & ~b & c;
+    if (mt & 0x01) r |= ~a & ~b & ~c;
+    return r;
+}
+
+enum { BLTCON0 = 0x40, BLTCON1 = 0x42, BLTAFWM = 0x44, BLTALWM = 0x46, BLTCPT = 0x48, BLTBPT = 0x4C,
+       BLTAPT = 0x50, BLTDPT = 0x54, BLTSIZE = 0x58, BLTCON0L = 0x5A, BLTSIZV = 0x5C, BLTSIZH = 0x5E,
+       BLTCMOD = 0x60, BLTBMOD = 0x62, BLTAMOD = 0x64, BLTDMOD = 0x66, BLTCDAT = 0x70, BLTBDAT = 0x72,
+       BLTADAT = 0x74 };
+#define R(x) latch[(x) / 2]
+
+static void blit_area(int w, int h)
+{
+    uint16_t con0 = R(BLTCON0), con1 = R(BLTCON1);
+    int usea = con0 & 0x800, useb = con0 & 0x400, usec = con0 & 0x200, used = con0 & 0x100;
+    uint8_t mt = (uint8_t)con0;
+    int ash = con0 >> 12, bsh = con1 >> 12, desc = con1 & 2;
+    int fill = con1 & 0x18, ife = con1 & 0x08, fci = (con1 >> 2) & 1;
+    int32_t inc = desc ? -2 : 2;
+    int32_t amod = (int16_t)R(BLTAMOD), bmod = (int16_t)R(BLTBMOD), cmod = (int16_t)R(BLTCMOD), dmod = (int16_t)R(BLTDMOD);
+    if (desc) { amod = -amod; bmod = -bmod; cmod = -cmod; dmod = -dmod; }
+    uint32_t pa = ptr(BLTAPT), pb = ptr(BLTBPT), pc = ptr(BLTCPT), pd = ptr(BLTDPT);
+    uint16_t adat = R(BLTADAT), bdat = R(BLTBDAT), cdat = R(BLTCDAT);
+    uint16_t preva = 0, prevb = 0;
+    uint32_t bhold = 0;
+    int zero = 1;
+    if (!useb)                                  /* B off: its data register, shifted once */
+        bhold = desc ? (uint32_t)((bdat << 16) | 0) >> (16 - bsh) : (uint32_t)bdat >> bsh;
+    for (int y = 0; y < h; y++) {
+        int carry = fci;
+        for (int x = 0; x < w; x++) {
+            if (usea) { adat = bget(pa); pa += (uint32_t)inc; }
+            uint16_t am = adat;
+            if (x == 0) am &= R(BLTAFWM);
+            if (x == w - 1) am &= R(BLTALWM);
+            uint16_t ahold = desc ? (uint16_t)((((uint32_t)am << 16) | preva) >> (16 - ash))
+                                  : (uint16_t)((((uint32_t)preva << 16) | am) >> ash);
+            preva = am;
+            if (useb) {
+                bdat = bget(pb); pb += (uint32_t)inc;
+                bhold = desc ? (uint16_t)((((uint32_t)bdat << 16) | prevb) >> (16 - bsh))
+                             : (uint16_t)((((uint32_t)prevb << 16) | bdat) >> bsh);
+                prevb = bdat;
+            }
+            if (usec) { cdat = bget(pc); pc += (uint32_t)inc; }
+            uint16_t d = minterm(ahold, (uint16_t)bhold, cdat, mt);
+            if (fill) {                         /* from the right edge (descending), bit by bit */
+                uint16_t out = 0;
+                for (int i = 0; i < 16; i++) {
+                    int bit = (d >> i) & 1;
+                    if (ife) { if (carry | bit) out |= (uint16_t)(1u << i); }
+                    else if (carry ^ bit) out |= (uint16_t)(1u << i);
+                    carry ^= bit;
+                }
+                d = out;
+            }
+            if (d) zero = 0;
+            if (used) { bput(pd, d); pd += (uint32_t)inc; }
+        }
+        if (usea) pa += (uint32_t)amod;
+        if (useb) pb += (uint32_t)bmod;
+        if (usec) pc += (uint32_t)cmod;
+        if (used) pd += (uint32_t)dmod;
+    }
+    set_ptr(BLTAPT, pa); set_ptr(BLTBPT, pb); set_ptr(BLTCPT, pc); set_ptr(BLTDPT, pd);
+    R(BLTADAT) = adat; R(BLTBDAT) = bdat; R(BLTCDAT) = cdat;
+    bzero_flag = zero;
+}
+
+/* line mode: h = the line's length in dots, w must be 2 */
+static void blit_line(int h)
+{
+    uint16_t con0 = R(BLTCON0), con1 = R(BLTCON1);
+    uint8_t mt = (uint8_t)con0;
+    int ash = con0 >> 12, bsh = con1 >> 12;
+    int sing = con1 & 2, sign = (con1 >> 6) & 1, oct_sud = con1 & 0x10, oct_sul = con1 & 0x08, oct_aul = con1 & 0x04;
+    int32_t err = (int32_t)ptr(BLTAPT);         /* the error term lives in BLTAPT */
+    err = (int16_t)(uint16_t)err;
+    uint32_t pc = ptr(BLTCPT), pd = ptr(BLTDPT);
+    int32_t cmod = (int16_t)R(BLTCMOD), amod = (int16_t)R(BLTAMOD), bmod = (int16_t)R(BLTBMOD);
+    uint16_t adat = R(BLTADAT), bdat = R(BLTBDAT);
+    uint16_t texture = (uint16_t)((bdat >> bsh) | (bdat << ((16 - bsh) & 15)));
+    int onedot = 0, zero = 1;
+    for (int i = 0; i < h; i++) {
+        uint16_t cdat = bget(pc);
+        uint16_t ahold = (uint16_t)((adat & R(BLTAFWM)) >> ash);
+        if (sing && onedot) ahold = 0;
+        onedot = 1;
+        uint16_t d = minterm(ahold, (texture & 1) ? 0xFFFF : 0, cdat, mt);
+        if (d) zero = 0;
+        bput(pd, d);
+        /* step: the error term, then the minor and major axes */
+        int moved_minor = 0;
+        if (con0 & 0x800) err += sign ? (int16_t)bmod : (int16_t)amod;
+        if (!sign) {
+            moved_minor = 1;
+            if (oct_sud) { if (oct_sul) { pc -= (uint32_t)cmod; } else { pc += (uint32_t)cmod; } onedot = 0; }
+            else { if (oct_sul) { if (ash-- == 0) { ash = 15; pc -= 2; } } else { if (++ash == 16) { ash = 0; pc += 2; } } }
+        }
+        (void)moved_minor;
+        if (oct_sud) { if (oct_aul) { if (ash-- == 0) { ash = 15; pc -= 2; } } else { if (++ash == 16) { ash = 0; pc += 2; } } }
+        else { if (oct_aul) pc -= (uint32_t)cmod; else pc += (uint32_t)cmod; onedot = 0; }
+        sign = (int16_t)err < 0;
+        pd = pc;
+        texture = (uint16_t)((texture << 1) | (texture >> 15));
+    }
+    R(BLTCON0) = (uint16_t)((con0 & 0x0FFF) | (ash << 12));
+    R(BLTCON1) = (uint16_t)((con1 & ~0x40) | (sign << 6));
+    set_ptr(BLTAPT, (uint32_t)(uint16_t)err | (ptr(BLTAPT) & 0xFFFF0000u));
+    set_ptr(BLTCPT, pc); set_ptr(BLTDPT, pd);
+    bzero_flag = zero;
+}
+
+static void blit(int w, int h)
+{
+    if (g_chip_log)
+        warn("blitter: %s %dx%d con0 $%04x con1 $%04x A $%08x B $%08x C $%08x D $%08x mod %d/%d/%d/%d",
+             (R(BLTCON1) & 1) ? "line" : "area", w, h, R(BLTCON0), R(BLTCON1), ptr(BLTAPT), ptr(BLTBPT), ptr(BLTCPT), ptr(BLTDPT),
+             (int16_t)R(BLTAMOD), (int16_t)R(BLTBMOD), (int16_t)R(BLTCMOD), (int16_t)R(BLTDMOD));
+    uint32_t lo[4], hi[4];
+    int n = 0;
+    uint16_t con0 = R(BLTCON0), con1 = R(BLTCON1);
+    if (con1 & 1) {                             /* a line: C and D around its start, a row and a word a dot */
+        int64_t r = (int64_t)h * (llabs((int16_t)R(BLTCMOD)) + 2) + 2;
+        lo[n] = ptr(BLTCPT) - (uint32_t)r; hi[n++] = ptr(BLTCPT) + (uint32_t)r;
+        lo[n] = ptr(BLTDPT) - (uint32_t)r; hi[n++] = ptr(BLTDPT) + (uint32_t)r;
+    } else {
+        int desc = con1 & 2;
+        if (con0 & 0x800) { span(ptr(BLTAPT), w, h, (int16_t)R(BLTAMOD), desc, &lo[n], &hi[n]); n++; }
+        if (con0 & 0x400) { span(ptr(BLTBPT), w, h, (int16_t)R(BLTBMOD), desc, &lo[n], &hi[n]); n++; }
+        if (con0 & 0x200) { span(ptr(BLTCPT), w, h, (int16_t)R(BLTCMOD), desc, &lo[n], &hi[n]); n++; }
+        if (con0 & 0x100) { span(ptr(BLTDPT), w, h, (int16_t)R(BLTDMOD), desc, &lo[n], &hi[n]); n++; }
+    }
+    on_screen = n && gfx_chip_begin(lo, hi, n);
+    if (g_chip_log) warn("blitter: %s", on_screen ? "on a screen" : "in memory");
+    if (con1 & 1) blit_line(h);
+    else blit_area(w, h);
+    if (on_screen) gfx_chip_end();
+    on_screen = 0;
+    intreq |= 0x0040;                           /* BLIT: done */
+}
+
+/* ---- registers ---- */
+
+uint16_t chip_read16(uint32_t reg)
+{
+    reg &= 0x1FE;
+    switch (reg) {
+    case 0x002: return (uint16_t)(dmacon | (bzero_flag ? 0x2000 : 0));      /* DMACONR, never BBUSY */
+    case 0x004: { uint32_t b = beam(); return (uint16_t)(0x2300 | (b >> 24 & 1)); }   /* VPOSR: Alice PAL, V8 */
+    case 0x006: { uint32_t b = beam(); return (uint16_t)((b >> 16 & 0xFF) << 8 | (b & 0xFF)); }   /* VHPOSR */
+    case 0x00A: case 0x00C: return 0;           /* JOY0DAT, JOY1DAT: the mouse does not move here */
+    case 0x00E: return 0;                       /* CLXDAT */
+    case 0x010: return adkcon;                  /* ADKCONR */
+    case 0x012: case 0x014: return 0;           /* POT0DAT, POT1DAT */
+    case 0x016: return 0xFF00;                  /* POTGOR: buttons up */
+    case 0x018: return 0x3000;                  /* SERDATR: transmit buffer empty */
+    case 0x01C: return intena;                  /* INTENAR */
+    case 0x01E: return intreq;                  /* INTREQR */
+    case 0x07C: return 0x00F8;                  /* DENISEID: Lisa */
+    }
+    return latch[reg / 2];
+}
+
+void chip_write16(uint32_t reg, uint16_t v)
+{
+    reg &= 0x1FE;
+    latch[reg / 2] = v;
+    switch (reg) {
+    case 0x096: dmacon = (uint16_t)((v & 0x8000) ? (dmacon | (v & 0x07FF)) : (dmacon & ~(v & 0x07FF))); break;
+    case 0x09A: intena = (uint16_t)((v & 0x8000) ? (intena | (v & 0x7FFF)) : (intena & ~(v & 0x7FFF))); break;
+    case 0x09C: intreq = (uint16_t)((v & 0x8000) ? (intreq | (v & 0x7FFF)) : (intreq & ~(v & 0x7FFF))); break;
+    case 0x09E: adkcon = (uint16_t)((v & 0x8000) ? (adkcon | (v & 0x7FFF)) : (adkcon & ~(v & 0x7FFF))); break;
+    case BLTSIZE: {
+        int w = v & 0x3F, h = v >> 6;
+        blit(w ? w : 64, h ? h : 1024);
+        break;
+    }
+    case BLTSIZH: {                             /* ECS: BLTSIZV first, then this starts it */
+        int w = v & 0x7FF, h = R(BLTSIZV) & 0x7FFF;
+        blit(w ? w : 2048, h ? h : 32768);
+        break;
+    }
+    case BLTCON0L: R(BLTCON0) = (uint16_t)((R(BLTCON0) & 0xFF00) | (v & 0xFF)); break;
+    }
+}
+
+/* ---- the faulting host instruction ---- */
+
+/* the custom registers as bytes, the way guest memory holds them */
+static uint8_t peek(uint32_t ga) { uint16_t w = chip_read16((ga - CHIP_REGS) & ~1u); return (ga & 1) ? (uint8_t)w : (uint8_t)(w >> 8); }
+
+static void poke(uint32_t ga, const uint8_t *b, int n)
+{
+    /* each word touched: the bytes written over what the register holds */
+    for (uint32_t w = ga & ~1u; w < ga + (uint32_t)n; w += 2) {
+        uint32_t reg = (w - CHIP_REGS) & 0x1FE;
+        uint16_t v = latch[reg / 2];
+        for (int k = 0; k < 2; k++) {
+            uint32_t a = w + (uint32_t)k;
+            if (a >= ga && a < ga + (uint32_t)n) {
+                uint8_t byte = b[a - ga];
+                v = k ? (uint16_t)((v & 0xFF00) | byte) : (uint16_t)((v & 0x00FF) | byte << 8);
+            }
+        }
+        if (g_chip_log) warn("chip: write $%06x = $%04x", w, v);
+        chip_write16(reg, v);
+    }
+}
+
+int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga)
+{
+    const uint8_t *p = (const uint8_t *)(uintptr_t)*rip, *start = p;
+    int osz16 = 0, rex = 0;
+    for (;; p++) {                              /* prefixes */
+        if (*p == 0x66) osz16 = 1;
+        else if (*p == 0x2E || *p == 0x3E || *p == 0x26 || *p == 0x36 || *p == 0x64 || *p == 0x65) continue;
+        else break;
+    }
+    if ((*p & 0xF0) == 0x40) rex = *p++;
+    int two = 0;
+    uint8_t op = *p++;
+    if (op == 0x0F) { two = 1; op = *p++; }
+    /* which instructions: loads and stores only */
+    enum { LD, LDZX, LDSX, ST, STI } kind;
+    int width;
+    if (!two && op == 0x8B) { kind = LD; width = (rex & 8) ? 8 : osz16 ? 2 : 4; }
+    else if (!two && op == 0x8A) { kind = LD; width = 1; }
+    else if (!two && op == 0x89) { kind = ST; width = (rex & 8) ? 8 : osz16 ? 2 : 4; }
+    else if (!two && op == 0x88) { kind = ST; width = 1; }
+    else if (!two && op == 0xC7) { kind = STI; width = (rex & 8) ? 8 : osz16 ? 2 : 4; }
+    else if (!two && op == 0xC6) { kind = STI; width = 1; }
+    else if (two && (op == 0xB6 || op == 0xB7)) { kind = LDZX; width = op == 0xB6 ? 1 : 2; }
+    else if (two && (op == 0xBE || op == 0xBF)) { kind = LDSX; width = op == 0xBE ? 1 : 2; }
+    else return 0;
+    if (width == 8) return 0;
+    /* ModRM, SIB and displacement: only their length matters, the address is ga */
+    uint8_t modrm = *p++;
+    int mod = modrm >> 6, rm = modrm & 7, reg = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
+    if (mod == 3) return 0;
+    if (rm == 4) { uint8_t sib = *p++; if (mod == 0 && (sib & 7) == 5) p += 4; }
+    else if (mod == 0 && rm == 5) p += 4;       /* rip-relative: never guest memory */
+    if (mod == 1) p += 1;
+    else if (mod == 2) p += 4;
+    uint32_t imm = 0;
+    if (kind == STI) {
+        if (width == 1) imm = *p++;
+        else if (width == 2) { imm = (uint32_t)(p[0] | p[1] << 8); p += 2; }
+        else { imm = (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24); p += 4; }
+    }
+    /* a byte register without REX: 4..7 are AH, CH, DH, BH (movzx/movsx
+       name a whole register there: only mov has a byte register) */
+    int high8 = width == 1 && !rex && reg >= 4 && reg <= 7 && (kind == LD || kind == ST);
+    uint64_t *r = regs[high8 ? reg - 4 : reg];
+
+    if (kind == ST || kind == STI) {
+        uint64_t v = kind == STI ? imm : high8 ? (*r >> 8) : *r;
+        uint8_t b[4];
+        for (int i = 0; i < width; i++) b[i] = (uint8_t)(v >> (8 * i));     /* little-endian, as x86 stores it */
+        poke(ga, b, width);
+    } else {
+        uint32_t v = 0;
+        for (int i = 0; i < width; i++) v |= (uint32_t)peek(ga + (uint32_t)i) << (8 * i);
+        if (g_chip_log) warn("chip: read $%06x (%d bytes)", ga, width);
+        if (kind == LDSX) v = width == 1 ? (uint32_t)(int32_t)(int8_t)v : (uint32_t)(int32_t)(int16_t)v;
+        if (kind == LD && width == 1) {
+            if (high8) *r = (*r & ~0xFF00ull) | (uint64_t)(v & 0xFF) << 8;
+            else *r = (*r & ~0xFFull) | (v & 0xFF);
+        } else if (kind == LD && width == 2) *r = (*r & ~0xFFFFull) | (v & 0xFFFF);
+        else *r = v;                            /* 32-bit results clear the upper half */
+    }
+    *rip += (uint64_t)(p - start);
+    return 1;
+}

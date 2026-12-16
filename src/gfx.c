@@ -307,7 +307,12 @@ typedef struct {
     int tc;                          /* truecolor: canvas with rgb, or a chunky RTG bitmap */
     uint32_t cbuf, cbpr;             /* chunky RTG bitmap: ARGB32 pixels in guest memory */
     const uint32_t *pal;             /* pen -> RGB for truecolor targets */
+    gscreen_t *view;                 /* a screen's BitMap without a layer: each pixel where the screen shows it */
 } tgt_t;
+
+/* intuition: the canvas that shows a screen's pixel (a window's, or the
+   screen's own layer); x, y become its coordinates */
+canvas_t *(*g_screen_at)(gscreen_t *s, int *x, int *y);
 
 /* RTG bitmaps (AllocBitMap deeper than 8 bits): one ARGB32 buffer each */
 typedef struct { uint32_t bm, buf, w, h, bpr, depth; gscreen_t *scr; } rtgbm_t;
@@ -601,6 +606,34 @@ static int clipbuf[MAXRR][4];
 
 static int layer_box(uint32_t layer, int *ox, int *oy, int *x0, int *y0, int *x1, int *y1, int bw, int bh);
 
+/* A screen's BitMap drawn into or read without a layer: each pixel where
+   the screen shows it, windows and all, as on the Amiga, where they are the
+   same memory. A screen on the program's own BitMap (SA_BitMap) gets the
+   pixels into its planes too: they are what it shows. any = 0: only such a
+   screen (the others have their own way, screen_tgt()). */
+static int view_tgt(uint32_t bm, tgt_t *t, uint8_t mask, int any)
+{
+    gscreen_t *sc = NULL;
+    for (int i = 0; i < 16 && g_screen_at && !sc; i++) {
+        gscreen_t *c = screens[i];
+        if (!c || !(c->bg || c->cv) || c->truecolor) continue;
+        if ((c->custom_bm && (c->custom_bm == bm || c->guest + 184 == bm)) || (any && c->guest + 184 == bm)) sc = c;
+    }
+    if (!sc) return 0;
+    t->view = sc;
+    t->x0 = t->y0 = 0;
+    t->x1 = sc->w - 1; t->y1 = sc->h - 1;
+    t->mask = (uint8_t)(mask & ((1u << (sc->depth > 8 ? 8 : sc->depth)) - 1));
+    t->pal = sc->pal;
+    t->depth = 0;
+    if (sc->custom_bm) {
+        t->bpr = rd16(bm);
+        t->depth = rd8(bm + 5) > 8 ? 8 : rd8(bm + 5);
+        for (int i = 0; i < t->depth; i++) t->planes[i] = rd32(bm + 8 + 4 * (uint32_t)i);
+    }
+    return 1;
+}
+
 static int tgt_get(uint32_t rp, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
@@ -659,6 +692,7 @@ static int tgt_get(uint32_t rp, tgt_t *t)
     t->bpr = rd16(bm);
     t->depth = rd8(bm + 5);
     if (t->depth > 8) t->depth = 8;
+    if (!lay && view_tgt(bm, t, rd8(rp + RP_MASK), 1)) return 1;   /* a RastPort of the program's own on a screen's BitMap */
     for (int i = 0; i < t->depth; i++) t->planes[i] = rd32(bm + 8 + 4 * i);
     t->x0 = 0; t->y0 = 0;
     t->x1 = (int)t->bpr * 8 - 1;
@@ -678,6 +712,11 @@ static inline int in_clip(const tgt_t *t, int x, int y)
 
 static inline int tread(tgt_t *t, int x, int y)
 {
+    if (t->view) {
+        if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
+        canvas_t *cv = g_screen_at(t->view, &x, &y);
+        return cv ? cv->pix[(size_t)y * cv->w + x] : 0;
+    }
     if (t->cv) {
         x += t->ox; y += t->oy;
         if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return 0;
@@ -700,7 +739,20 @@ static inline int tread(tgt_t *t, int x, int y)
 /* mode: JAM1/JAM2 write pen; COMPLEMENT inverts the masked bits */
 static inline void tput(tgt_t *t, int x, int y, int pen, int compl)
 {
-    if (t->cv) {
+    if (t->view) {
+        if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
+        int lx = x, ly = y;
+        canvas_t *cv = g_screen_at(t->view, &lx, &ly);
+        if (cv) {
+            size_t o = (size_t)ly * cv->w + lx;
+            uint8_t *p = &cv->pix[o];
+            *p = compl ? (uint8_t)(*p ^ t->mask) : (uint8_t)((*p & ~t->mask) | (pen & t->mask));
+            if (cv->rgb) cv->rgb[o] = t->pal[*p];
+            cv->dirty = 1;
+            t->view->zdirty = 1;
+        }
+        if (!t->depth) return;          /* and on into the planes */
+    } else if (t->cv) {
         x += t->ox; y += t->oy;
         if (x < t->x0 || y < t->y0 || x > t->x1 || y > t->y1) return;
         if (t->nclip && !in_clip(t, x, y)) return;
@@ -1379,10 +1431,15 @@ void gfx_init_rastport(uint32_t rp)
 }
 
 NATIVE(g_InitRastPort) { gfx_init_rastport(A(1)); return 0; }
-NATIVE(g_SetAPen) { wr8(A(1) + RP_FGPEN, D(0)); return 0; }
-NATIVE(g_SetBPen) { wr8(A(1) + RP_BGPEN, D(0)); return 0; }
-NATIVE(g_SetDrMd) { wr8(A(1) + RP_DRAWMODE, D(0)); return 0; }
-NATIVE(g_SetABPenDrMd) { wr8(A(1) + RP_FGPEN, D(0)); wr8(A(1) + RP_BGPEN, D(1)); wr8(A(1) + RP_DRAWMODE, D(2)); return 0; }
+/* The RastPort's minterms (one a plane, as the blitter draws a line) are
+   ours to keep: zero, pens and mode say it all. A program that writes them
+   itself (Deluxe Paint: its cross-hair inverts one plane only) gets them used
+   by Draw() and PolyDraw(); a pen or a mode set again forgets them. */
+static void mt_reset(uint32_t rp) { wr32(rp + RP_MINTERMS, 0); wr32(rp + RP_MINTERMS + 4, 0); }
+NATIVE(g_SetAPen) { wr8(A(1) + RP_FGPEN, D(0)); mt_reset(A(1)); return 0; }
+NATIVE(g_SetBPen) { wr8(A(1) + RP_BGPEN, D(0)); mt_reset(A(1)); return 0; }
+NATIVE(g_SetDrMd) { wr8(A(1) + RP_DRAWMODE, D(0)); mt_reset(A(1)); return 0; }
+NATIVE(g_SetABPenDrMd) { wr8(A(1) + RP_FGPEN, D(0)); wr8(A(1) + RP_BGPEN, D(1)); wr8(A(1) + RP_DRAWMODE, D(2)); mt_reset(A(1)); return 0; }
 NATIVE(g_SetOutlinePen) { uint32_t o = rd8(A(0) + RP_AOLPEN); wr8(A(0) + RP_AOLPEN, D(0)); wr16(A(0) + RP_FLAGS, rd16(A(0) + RP_FLAGS) | 0x8); D(0) = o; return 0; }
 NATIVE(g_SetWriteMask) { wr8(A(0) + RP_MASK, D(0)); D(0) = 1; return 0; }
 NATIVE(g_GetAPen) { D(0) = rd8(A(0) + RP_FGPEN); return 0; }
@@ -1401,13 +1458,40 @@ NATIVE(g_AskSoftStyle) { D(0) = 7; return 0; }   /* underline, bold and italic c
 
 static int rp_mode(uint32_t rp) { return rd8(rp + RP_DRAWMODE); }
 
+/* the minterms a program wrote, if it did: on a line or a RectFill() the
+   blitter's A and B are 1, so bits 7 and 6 of each plane's minterm say what
+   becomes of the plane's bit there (C, 1 or 0): set, cleared, kept or
+   inverted */
+static int rp_minterms(uint32_t rp, uint8_t *put, uint8_t *set, uint8_t *inv)
+{
+    if (!rd32(rp + RP_MINTERMS) && !rd32(rp + RP_MINTERMS + 4)) return 0;
+    *put = *set = *inv = 0;
+    for (int i = 0; i < 8; i++) {
+        uint8_t m = rd8(rp + RP_MINTERMS + (uint32_t)i), on = (m >> 7) & 1, off = (m >> 6) & 1;
+        if (on && off) { *put |= (uint8_t)(1 << i); *set |= (uint8_t)(1 << i); }
+        else if (!on && !off) *put |= (uint8_t)(1 << i);
+        else if (!on && off) *inv |= (uint8_t)(1 << i);
+    }
+    return 1;
+}
+
+/* a line of the RastPort: its pen and mode, or its minterms */
+static void rp_line(uint32_t rp, tgt_t *t, int x0, int y0, int x1, int y1)
+{
+    uint16_t pat = (uint16_t)rd16(rp + RP_LINEPTRN);
+    uint8_t set, put, inv, keep = t->mask;
+    if (!rp_minterms(rp, &put, &set, &inv)) { t_line(t, x0, y0, x1, y1, rd8(rp + RP_FGPEN), rp_mode(rp) & COMPLEMENT, pat); return; }
+    if ((t->mask = keep & put)) t_line(t, x0, y0, x1, y1, set, 0, pat);
+    if ((t->mask = keep & inv)) t_line(t, x0, y0, x1, y1, 0, 1, pat);
+    t->mask = keep;
+}
+
 NATIVE(g_Draw)
 {
     uint32_t rp = A(1);
     tgt_t t;
     int x0 = (int16_t)rd16(rp + RP_CPX), y0 = (int16_t)rd16(rp + RP_CPY);
-    if (tgt_get(rp, &t))
-        t_line(&t, x0, y0, (int16_t)D(0), (int16_t)D(1), rd8(rp + RP_FGPEN), rp_mode(rp) & COMPLEMENT, (uint16_t)rd16(rp + RP_LINEPTRN));
+    if (tgt_get(rp, &t)) rp_line(rp, &t, x0, y0, (int16_t)D(0), (int16_t)D(1));
     wr16(rp + RP_CPX, D(0));
     wr16(rp + RP_CPY, D(1));
     gfx_after_draw();
@@ -1422,7 +1506,7 @@ NATIVE(g_PolyDraw)
     int ok = tgt_get(rp, &t);
     for (uint32_t i = 0; i < (D(0) & 0xFFFF); i++) {
         int nx = (int16_t)rd16(tab + 4 * i), ny = (int16_t)rd16(tab + 4 * i + 2);
-        if (ok) t_line(&t, x, y, nx, ny, rd8(rp + RP_FGPEN), rp_mode(rp) & COMPLEMENT, (uint16_t)rd16(rp + RP_LINEPTRN));
+        if (ok) rp_line(rp, &t, x, y, nx, ny);
         x = nx; y = ny;
     }
     wr16(rp + RP_CPX, x);
@@ -1434,11 +1518,33 @@ NATIVE(g_PolyDraw)
 NATIVE(g_RectFill)
 {
     uint32_t rp = A(1);
-    if (rd32(rp + RP_AREAPTRN))
-        gfx_rp_fill_pat(rp, (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), rd8(rp + RP_FGPEN), rd8(rp + RP_BGPEN),
+    uint8_t set, put, inv;
+    tgt_t t;
+    int x0 = (int16_t)D(0), y0 = (int16_t)D(1), x1 = (int16_t)D(2), y1 = (int16_t)D(3);
+    if (rp_minterms(rp, &put, &set, &inv)) {
+        /* the minterms a program wrote: A is 1 in the box, B the area pattern
+           (1 without one), so bits 4 to 7 of each plane's minterm say what
+           becomes of the plane's bit, C */
+        if (tgt_get(rp, &t)) {
+            uint32_t pat = rd32(rp + RP_AREAPTRN);
+            int sz = (int8_t)rd8(rp + RP_AREAPTSZ), rows = 1 << (sz < 0 ? 0 : sz > 8 ? 8 : sz);
+            uint8_t mt[8];
+            for (int i = 0; i < 8; i++) mt[i] = rd8(rp + RP_MINTERMS + (uint32_t)i);
+            for (int y = y0; y <= y1; y++) {
+                uint16_t prow = pat ? (uint16_t)rd16(pat + 2u * (uint32_t)(y & (rows - 1))) : 0xFFFF;
+                for (int x = x0; x <= x1; x++) {
+                    int b = (prow >> (15 - (x & 15))) & 1, pen = tread(&t, x, y), np = 0;
+                    for (int i = 0; i < 8; i++)
+                        np |= ((mt[i] >> (4 + 2 * b + ((pen >> i) & 1))) & 1) << i;
+                    tput(&t, x, y, np, 0);
+                }
+            }
+        }
+    } else if (rd32(rp + RP_AREAPTRN))
+        gfx_rp_fill_pat(rp, x0, y0, x1, y1, rd8(rp + RP_FGPEN), rd8(rp + RP_BGPEN),
                         rp_mode(rp), rd32(rp + RP_AREAPTRN), (int8_t)rd8(rp + RP_AREAPTSZ));
     else
-        gfx_rp_fill(rp, (int16_t)D(0), (int16_t)D(1), (int16_t)D(2), (int16_t)D(3), rd8(rp + RP_FGPEN), rp_mode(rp));
+        gfx_rp_fill(rp, x0, y0, x1, y1, rd8(rp + RP_FGPEN), rp_mode(rp));
     gfx_after_draw();
     return 0;
 }
@@ -2234,6 +2340,7 @@ void gfx_proxy_end(uint32_t bm)
 static void bm_tgt(uint32_t bm, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
+    if (view_tgt(bm, t, 0xFF, 0)) return;
     for (int i = 0; i < 4; i++)
         if (proxies[i].bm && proxies[i].bm == bm) {
             proxy_t *p = &proxies[i];
@@ -2275,6 +2382,95 @@ static void bm_tgt(uint32_t bm, tgt_t *t)
     t->x1 = (int)t->bpr * 8 - 1;
     t->y1 = (int)rd16(bm + 2) - 1;
     t->mask = 0xFF;
+}
+
+/* The blitter of the custom chips (chip_custom.c) on a screen's BitMap: its
+   planes are the screen as shown. A screen is a canvas of pens here, so a
+   word of a plane is gathered from 16 pixels of the screen's layer (with the
+   windows over it pulled in, as BltBitMap() does) and written back into them;
+   the planes in memory get the word too. */
+static struct { gscreen_t *sc; canvas_t *cv; uint32_t pl[8]; int depth, bpr, rows, pulled; } chipv;
+
+int gfx_chip_begin(const uint32_t *lo, const uint32_t *hi, int n)
+{
+    chipv.sc = NULL;
+    if (!g_screen_sync) return 0;
+    for (int s = 0; s < 16 && !chipv.sc; s++) {
+        gscreen_t *sc = screens[s];
+        if (!sc || !(sc->bg || sc->cv) || sc->truecolor) continue;
+        uint32_t bm = sc->guest + 184;
+        int bpr = rd16(bm), rows = rd16(bm + 2), depth = rd8(bm + 5) > 8 ? 8 : rd8(bm + 5);
+        int y0 = rows, y1 = -1;
+        for (int p = 0; p < depth; p++) {
+            uint32_t pl = rd32(bm + 8 + 4 * (uint32_t)p), pe = pl + (uint32_t)(bpr * rows);
+            if (!pl || pl == 0xFFFFFFFFu) continue;
+            for (int k = 0; k < n; k++) {
+                if (hi[k] <= pl || lo[k] >= pe) continue;
+                uint32_t a = lo[k] > pl ? lo[k] : pl, b = hi[k] < pe ? hi[k] : pe;
+                int ya = (int)((a - pl) / (uint32_t)bpr), yb = (int)((b - 1 - pl) / (uint32_t)bpr);
+                if (ya < y0) y0 = ya;
+                if (yb > y1) y1 = yb;
+            }
+        }
+        if (y1 < 0) continue;
+        chipv.sc = sc;
+        chipv.cv = sc->bg ? sc->bg : sc->cv;
+        chipv.bpr = bpr; chipv.rows = rows; chipv.depth = depth;
+        for (int p = 0; p < depth; p++) chipv.pl[p] = rd32(bm + 8 + 4 * (uint32_t)p);
+        chipv.pulled = 1;
+        g_screen_sync(sc, 0, y0, chipv.cv->w - 1, y1, SS_PULL);
+    }
+    return chipv.sc != NULL;
+}
+
+static int chip_where(uint32_t a, int *x, int *y)
+{
+    for (int p = 0; p < chipv.depth; p++) {
+        uint32_t pl = chipv.pl[p];
+        if (!pl || pl == 0xFFFFFFFFu || a < pl || a >= pl + (uint32_t)(chipv.bpr * chipv.rows)) continue;
+        *y = (int)((a - pl) / (uint32_t)chipv.bpr);
+        *x = (int)((a - pl) % (uint32_t)chipv.bpr) * 8;
+        return *y < chipv.cv->h ? p : -1;
+    }
+    return -1;
+}
+
+int gfx_chip_rd(uint32_t a, uint16_t *v)
+{
+    int x, y, p;
+    if (!chipv.sc || (p = chip_where(a, &x, &y)) < 0) return 0;
+    uint16_t w = mem_valid(a, 2) ? (uint16_t)rd16(a) : 0;
+    const uint8_t *row = chipv.cv->pix + (size_t)y * chipv.cv->w;
+    for (int k = 0; k < 16 && x + k < chipv.cv->w; k++) {
+        uint16_t bit = (uint16_t)(0x8000u >> k);
+        w = (uint16_t)((row[x + k] >> p) & 1 ? (w | bit) : (w & ~bit));
+    }
+    *v = w;
+    return 1;
+}
+
+int gfx_chip_wr(uint32_t a, uint16_t v)
+{
+    int x, y, p;
+    if (!chipv.sc || (p = chip_where(a, &x, &y)) < 0) return 0;
+    if (mem_valid(a, 2)) wr16(a, v);
+    canvas_t *cv = chipv.cv;
+    for (int k = 0; k < 16 && x + k < cv->w; k++) {
+        size_t o = (size_t)y * cv->w + (size_t)(x + k);
+        uint8_t pen = (uint8_t)((v & (0x8000u >> k)) ? (cv->pix[o] | 1u << p) : (cv->pix[o] & ~(1u << p)));
+        cv->pix[o] = pen;
+        if (cv->rgb) cv->rgb[o] = chipv.sc->pal[pen];
+    }
+    cv->dirty = 1;
+    return 1;
+}
+
+void gfx_chip_end(void)
+{
+    if (!chipv.sc) return;
+    if (chipv.pulled) g_screen_sync(chipv.sc, 0, 0, 0, 0, SS_PUSH);
+    chipv.sc->zdirty = 1;
+    chipv.sc = NULL;
 }
 
 /* minterm: result bit = minterm bit (4 + 2*src + dst) */
@@ -2450,7 +2646,7 @@ void canvas_want_rgb(canvas_t *cv)
 /* the picture of a colour image, where its planes are copied to a canvas */
 static int blit_color(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint8_t m)
 {
-    if (s->cv || s->cbuf || d->cbuf || m != 0xC0) return 0;
+    if (s->cv || s->cbuf || d->cbuf || s->view || d->view || m != 0xC0) return 0;
     cimg_t *c = cimg_find(s->planes[0], s->depth);
     if (!c || s->bpr != c->bpr) return 0;
     if (!d->cv) {
@@ -2708,9 +2904,9 @@ NATIVE(g_SetRPAttrsA)
         case 0: { fontinfo_t f; if (font_info(v, &f)) {
             wr32(rp + RP_FONT, f.tf); wr16(rp + RP_TXHEIGHT, (uint32_t)f.ysize);
             wr16(rp + RP_TXWIDTH, (uint32_t)f.xsize); wr16(rp + RP_TXBASELINE, (uint32_t)f.base); } break; }
-        case 2: wr8(rp + RP_FGPEN, v); break;
-        case 3: wr8(rp + RP_BGPEN, v); break;
-        case 4: wr8(rp + RP_DRAWMODE, v); break;
+        case 2: wr8(rp + RP_FGPEN, v); mt_reset(rp); break;
+        case 3: wr8(rp + RP_BGPEN, v); mt_reset(rp); break;
+        case 4: wr8(rp + RP_DRAWMODE, v); mt_reset(rp); break;
         case 5: wr8(rp + RP_AOLPEN, v); wr16(rp + RP_FLAGS, rd16(rp + RP_FLAGS) | 0x8); break;
         case 6: wr8(rp + RP_MASK, v); break;
         }

@@ -2855,6 +2855,26 @@ static int screen_windows(gscreen_t *s, iwin_t **list)
     return n;
 }
 
+/* the canvas that shows pixel x, y of a screen: the topmost window there, or
+   the screen's own layer (for gfx.c: a RastPort with no layer on the screen's
+   BitMap draws on what is shown) */
+static canvas_t *screen_at(gscreen_t *s, int *x, int *y)
+{
+    canvas_t *bg = s->bg ? s->bg : s->cv;
+    if (!bg || *x < 0 || *y < 0 || *x >= bg->w || *y >= bg->h) return NULL;
+    if (s->bg) {
+        iwin_t *top = NULL;
+        for (int i = 0; i < MAXWIN; i++) {
+            iwin_t *u = wins[i];
+            if (!u || !u->layered || u->scr != s || !u->cv) continue;
+            if (*x < u->x || *y < u->y || *x >= u->x + u->cv->w || *y >= u->y + u->cv->h) continue;
+            if (!top || z_cmp(&top, &u) < 0) top = u;
+        }
+        if (top) { *x -= top->x; *y -= top->y; return top->cv; }
+    }
+    return bg;
+}
+
 /* layers.library WhichLayer(li, x, y): the layer of the topmost window there */
 NATIVE(ly_WhichLayer)
 {
@@ -3647,6 +3667,7 @@ void intui_init(void)
     g_compose_hook = compose_all;
     g_screen_writeback = screen_writeback;
     g_screen_sync = screen_sync;
+    g_screen_at = screen_at;
 }
 
 void intui_lib_init(uint32_t base)

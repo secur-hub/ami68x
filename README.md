@@ -846,6 +846,41 @@ HippoPlayer no: suona programmando direttamente Paula e i CIA. Con un
 hanno lo sfondo dall'avvio, e un tema (`-I`) dà le icone a colori anche ai
 cassetti che non ne hanno una nel set (con il suo `def_drawer`).
 
+### Chip custom e Deluxe Paint IV
+
+Alcuni programmi system-friendly toccano comunque i chip in pochi punti:
+Deluxe Paint IV accende e spegne il DMA dei bitplane con `DMACON` e usa il
+blitter da sé, tra `OwnBlitter()` e `DisownBlitter()`. ami68x ora li serve
+(`src/chip_custom.c`):
+
+* la pagina dei registri (`$DFF000`) resta non mappata; ogni accesso
+  manda un fault, e l'istruzione x86 che lo ha fatto (un load o uno store,
+  del JIT o dell'interprete) viene eseguita sui registri e poi saltata. Va
+  su Linux, Windows e macOS (anche sotto Rosetta 2);
+* si leggono `DMACONR` (con `BZERO` del blitter; `BBUSY` mai acceso: il
+  blit finisce appena parte), `INTENAR`, `INTREQR`, `ADKCONR`, la posizione
+  del pennello elettronico (`VPOSR`/`VHPOSR` seguono l'orologio dell'host,
+  un quadro PAL di 313 righe ogni 20 ms), gli ID di Alice e Lisa, i tasti del
+  mouse rilasciati e la seriale libera; gli altri registri tengono quello che
+  vi si scrive;
+* il blitter lavora subito, sulla memoria, quando si scrive `BLTSIZE` (o
+  `BLTSIZH` dell'ECS): quattro canali, scorrimenti, maschere, modo
+  discendente, riempimento inclusivo ed esclusivo, linee;
+* uno schermo qui è una tela di pixel: quando un blit tocca i bitplane di uno
+  schermo, le parole si leggono e si scrivono sui pixel mostrati (finestre
+  comprese), e i piani in memoria ricevono la stessa parola;
+* graphics.library rispetta i `minterms` che un programma scrive da sé nel
+  RastPort (`Draw`, `PolyDraw`, `RectFill`: Deluxe Paint inverte così un
+  solo bitplane per il mirino e per lo strumento scelto), e un RastPort senza
+  layer sulla BitMap di uno schermo disegna su quello che lo schermo mostra,
+  come su un Amiga, dove sono la stessa memoria.
+
+`AMI68X_CHIPLOG=1` scrive su stderr ogni accesso ai registri e ogni blit.
+Con Deluxe Paint IV ora si disegna: linee, rettangoli, cerchi pieni,
+riempimento, aerografo, palette, pennelli presi dallo schermo e stampati.
+Restano fuori il copper, gli sprite, l'audio di Paula, i CIA e gli interrupt
+dei chip: servono ai giochi, non a questi programmi.
+
 ## Perché non come WinUAE
 
 | | WinUAE | ami68x |
@@ -862,9 +897,11 @@ cassetti che non ne hanno una nel set (con il suo `def_drawer`).
 **Memoria.** I 4 GB dello spazio di indirizzamento 68k sono riservati come un'unica
 mappatura host: un indirizzo Amiga `a` sta in `g_mem + a`, quindi non serve nessun
 controllo dei limiti. Sono mappate la "chip RAM" (2 MB a `$0`) e la "fast RAM"
-(a `$40000000`). Le aree dei chip custom (`$DFFxxx`), dei CIA e della ROM restano
-non mappate: un programma che scrive direttamente sull'hardware viene fermato con
-un messaggio che lo spiega, invece di comportarsi in modo strano. Il 68k è
+(a `$40000000`). Le aree dei CIA e della ROM restano non mappate: un programma
+che scrive direttamente sull'hardware viene fermato con un messaggio che lo
+spiega, invece di comportarsi in modo strano. Anche la pagina dei chip custom
+(`$DFF000`) è non mappata, ma i suoi accessi vengono eseguiti sui registri
+(vedi "Chip custom e Deluxe Paint IV"). Il 68k è
 big-endian: ogni accesso passa da un `bswap`.
 
 **Traduzione.** Ogni istruzione viene decodificata una sola volta in un `insn_t`,
@@ -1151,7 +1188,9 @@ tradotta inline.
   né collisioni).
 * FPU in doppia precisione IEEE invece che a 80 bit.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
-  richiede un emulatore completo: ami68x lo riconosce e lo dice. Per i
+  richiede un emulatore completo: ami68x lo riconosce e lo dice. Dei chip
+  custom ci sono i registri e il blitter (per programmi come Deluxe Paint IV),
+  non il copper, gli sprite, Paula né i CIA. Per i
   programmi che lo controllano ami68x si presenta come una macchina senza
   chip custom (c'è la `draco.resource`, come sul DraCo).
 
@@ -1193,6 +1232,7 @@ src/colorwheel.inc   colorwheel.gadget e gradientslider.gadget
 src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/lha.c            lettura degli archivi LhA (i set di icone di Aminet)
 src/whd_slave.c      WHDLoad: lettura e controllo degli Slave (--whdinfo)
+src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/app_icon.inc     il logo 48x48 per le finestre (da tools/gen_logo.py, che fa

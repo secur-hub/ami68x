@@ -3,7 +3,7 @@
 # Extra arguments are passed to ami68x (e.g. -i for the interpreter only).
 cd "$(dirname "$0")/.."
 status=0
-for t in selftest selftest020 fputest; do
+for t in selftest selftest020 fputest chiptest; do
     out=$(./ami68x "$@" tests/bin/$t 2>&1) || status=1
     printf '%-12s %s\n' "$t" "$(echo "$out" | tail -1)"
 done

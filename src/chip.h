@@ -1,0 +1,29 @@
+/* The Amiga's custom chips at $DFF000, as far as ami68x has them.
+ *
+ * ami68x reimplements AmigaOS, so most programs never touch the chips.
+ * Some well-behaved ones still do in a few places: Deluxe Paint IV switches
+ * bitplane DMA with DMACON and drives the blitter itself, between OwnBlitter()
+ * and DisownBlitter(). The page of the registers stays unmapped: an access
+ * faults, and the faulting x86 instruction (a plain load or store, from the
+ * JIT or the interpreter) is done here on the registers (chip_mmio_x86).
+ * The blitter works at once, on guest memory, when its size is written. */
+#ifndef AMI_CHIP_H
+#define AMI_CHIP_H
+
+#include <stdint.h>
+
+#define CHIP_REGS 0x00DFF000u
+
+uint16_t chip_read16(uint32_t reg);             /* reg: offset from $DFF000, even */
+void     chip_write16(uint32_t reg, uint16_t v);
+
+/* A host instruction at *rip faulted on guest address ga in the custom chip
+ * page. regs[0..15] point at the host registers (rax, rcx, rdx, rbx, rsp,
+ * rbp, rsi, rdi, r8..r15) in the signal context. 1 = done, *rip moved past
+ * it; 0 = not an instruction handled here. */
+int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga);
+
+/* AMI68X_CHIPLOG=1: every register access on stderr */
+extern int g_chip_log;
+
+#endif
