@@ -8,6 +8,7 @@
 #include "os.h"
 #include "gfx.h"
 #include <stdlib.h>
+#include <limits.h>
 #include <ctype.h>
 #include <time.h>
 #include <sys/time.h>
