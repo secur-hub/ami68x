@@ -109,6 +109,7 @@ typedef struct { const char *name; native_fn fn; } native_def_t;
 uint32_t mem_alloc(uint32_t size, uint32_t flags);
 void     mem_free(uint32_t addr, uint32_t size);
 uint32_t mem_avail(uint32_t flags);
+void mem_set_headers(uint32_t chip, uint32_t fast);
 void     mem_alloc_init(void);
 
 uint32_t guest_strdup(const char *s);                 /* AllocVec'd copy */

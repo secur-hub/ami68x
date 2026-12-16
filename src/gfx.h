@@ -74,6 +74,7 @@ void      cv_line(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
 void      cv_text(canvas_t *cv, int x, int ytop, const char *s, int n, int fg, int bg, int jam2);
 void      cv_xor_rect(canvas_t *cv, int x0, int y0, int x1, int y1, int mask);
 void      cv_copy(canvas_t *dst, int dx, int dy, const canvas_t *src, int sx, int sy, int w, int h);
+void      canvas_want_rgb(canvas_t *cv);          /* give it truecolor pixels */
 int       cv_present(canvas_t *cv);   /* 0: present again later */
 int       cv_save_bmp(canvas_t *cv, const char *path);
 
@@ -124,6 +125,10 @@ extern const uint32_t g_wb_palette[8];
 void      gfx_present_all(void);
 extern void (*g_compose_hook)(void);              /* intuition: compose custom screens */
 /* intuition: pixels written into a locked truecolor screen go to the layer shown there */
+/* BltBitMap() into or out of a screen's BitMap meets the screen as shown:
+   see screen_sync() in intuition.c */
+enum { SS_PULL, SS_PUSH, SS_RESTORE };
+extern void (*g_screen_sync)(gscreen_t *s, int x0, int y0, int x1, int y1, int mode);
 extern void (*g_screen_writeback)(gscreen_t *s, const uint32_t *before, const uint32_t *after, int w, int h);
 void      gfx_after_draw(void);                   /* rate-limited present + event poll */
 void      gfx_damage(uint32_t layer, int x0, int y0, int x1, int y1);   /* to DamageList, LAYERREFRESH */
