@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds ami68x-windows.zip (ami68x.exe, libs/workbench.library, libs/icon.library, LEGGIMI.txt)
+# Builds ami68x-windows.zip (ami68x.exe, libs/workbench.library, libs/icon.library, NewIcons46.lha, LEGGIMI.txt)
 # on Linux: needs gcc-mingw-w64-x86-64, curl, make, python3. SDL2's mingw
 # package, zlib and libpng are downloaded (checked by SHA-256) into
 # build-win-deps/ and the last two built for mingw.
@@ -45,6 +45,7 @@ mkdir -p "$OUT/libs" "$OUT/tools"
 cp ami68x.exe "$OUT/"
 cp libs/workbench.library libs/icon.library libs/LEGGIMI.txt "$OUT/libs/"
 cp tools/crea-hdf-wb31.py tools/mkadf.py "$OUT/tools/"
+tools/fetch-newicons.sh "$OUT"                  # the icon set for -I, intact
 sed 's/$/\r/' dist/windows/LEGGIMI.txt > "$OUT/LEGGIMI.txt"
 rm -f ami68x-windows.zip
 (cd "$PWD/build-win-deps/zip" && python3 -c "
