@@ -364,7 +364,7 @@ for e in "audio.device: errore 0, canali 1" "scrittura sincrona: errore 0" "seco
          "in corso: si" "due canali: errori 0 0" "waitcycle: errore 0" "scrittura infinita interrotta: errore -2" \
          "ahi.device: errore 0" "prima finita, seconda in corso: si" "ahi collegate: errori 0 0, attuali 8820" \
          "modo AHI: ami68x: host audio, stereo, 16 bit, 16 bit" "AllocAudio ok, LoadSound 0" \
-         "hook del suono: molti, tick del player: circa 25" "fine"; do
+         "hook del suono: molti, tick del player: al passo" "fine"; do
     outcheck suono "$out" "$e"
 done
 wavcheck suono "$W/suono.wav" 440,- 440,880 220,- 1000,1000 660,660

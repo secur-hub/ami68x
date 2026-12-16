@@ -205,11 +205,23 @@ int main(void)
         AHI_SetFreq(0, 32 * 660, ctrl, AHISF_IMM);                    /* 660 Hz */
         AHI_SetVol(0, 0x10000, 0x8000, ctrl, AHISF_IMM);
         AHI_SetSound(0, 0, 0, 0, ctrl, AHISF_IMM);
-        AHI_ControlAudio(ctrl, AHIC_Play, TRUE, TAG_DONE);
-        Delay(25);                                                   /* 0.5 s */
-        AHI_ControlAudio(ctrl, AHIC_Play, FALSE, TAG_DONE);
-        printf("hook del suono: %s, tick del player: %s\n", suoni > 200 ? "molti" : "pochi",
-               tick >= 20 && tick <= 30 ? "circa 25" : "sbagliati");
+        {
+            /* the player runs at 50 Hz: as many ticks as fiftieths of a second
+               went by (a busy machine may sleep longer than asked) */
+            struct DateStamp t0, t1;
+            LONG passati;
+            DateStamp(&t0);
+            AHI_ControlAudio(ctrl, AHIC_Play, TRUE, TAG_DONE);
+            Delay(25);                                               /* 0.5 s */
+            AHI_ControlAudio(ctrl, AHIC_Play, FALSE, TAG_DONE);
+            DateStamp(&t1);
+            passati = (t1.ds_Minute - t0.ds_Minute) * 3000 + t1.ds_Tick - t0.ds_Tick;
+            if (tick >= 20 && tick + 4 >= passati * 3 / 4 && tick <= passati + 4)
+                printf("hook del suono: %s, tick del player: al passo\n", suoni > 200 ? "molti" : "pochi");
+            else
+                printf("hook del suono: %s, tick del player: sbagliati (%lu in %ld/50 s)\n", suoni > 200 ? "molti" : "pochi",
+                       tick, passati);
+        }
         AHI_FreeAudio(ctrl);
         CloseDevice((struct IORequest *)ar);
     }
