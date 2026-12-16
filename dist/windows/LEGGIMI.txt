@@ -27,6 +27,9 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   Il primo clic su una finestra non attiva conta già: il doppio clic su
   un'icona funziona anche se la finestra non era selezionata.
   La cartella da cui lanci ami68x.exe diventa il disco Work:.
+  Gli altri file .adf (e .hdf) di quella cartella compaiono sul Workbench
+  come dischi inseriti, in DF1:, DF2:... (gli .hdf in DH0:...): basta
+  copiarli lì prima di avviare. Con -n non vengono montati.
 
 I comandi di AmigaOS 3.1 dal dischetto:
 
@@ -36,6 +39,7 @@ I comandi di AmigaOS 3.1 dal dischetto:
 Opzioni utili:
   -A NOME=cartella   un assign, es. -A Work=C:\Amiga\Work
   -M DF0=file.adf    monta un dischetto (ADF) o un hard disk (HDF)
+  -n                 non montare gli altri .adf/.hdf della cartella
   -L nome.library    usa la libreria da LIBS: invece di quella di ami68x
   -z 1               finestre a grandezza originale (default 2)
   -w                 avvia il programma come da Workbench

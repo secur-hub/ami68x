@@ -65,6 +65,7 @@ static int nmounts;   /* also declared earlier in os_dos.c */
 /* adffs.inc */
 static int afs_is_image(const char *path);
 static int afs_mount(const char *name, const char *file);
+static int afs_image_volname(const char *file, char *vn, size_t max);
 static uint32_t afs_seglist(void);
 
 /* the name of a DosList entry (a BSTR at dol_Name) equals name[0..n) */
@@ -239,6 +240,20 @@ static uint32_t hd_start(int i)
     if (!port) { port = pr + PR_MSGPORT; wr32(dn + 8, port); }
     free(name);
     return port;
+}
+
+/* Disks in drives are running: their handler is started the first time
+ * a program looks at the volumes, so the Workbench finds the volume with
+ * its handler (dol_Task) instead of asking for the disk to be inserted. */
+void dos_wake_disks(void)
+{
+    static int busy;
+    if (busy) return;
+    busy = 1;
+    for (int i = 0; i < nmounts; i++)
+        if (mounts[i].image && !mounts[i].failed && !rd32(mounts[i].dn + 8) && (int32_t)rd32(mounts[i].dn + 4) == DLT_DEVICE)
+            hd_start(i);
+    busy = 0;
 }
 
 /* Which handler serves an Amiga path: 0 = ours (the host), 1 = a handler
@@ -1113,6 +1128,60 @@ int dos_mount(const char *dev, const char *file)
     wr32(dn + 36, (uint32_t)globvec);
     if (!hd_add(dn, handler)) return (int)rd32(cur_proc() + PR_RESULT2);
     return 0;
+}
+
+static int img_name_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+/* Every ADF and HDF in a host directory (Work:) becomes a disk, as if it
+ * were in a drive: ADFs in the first free DF0:..DF9:, HDFs in DH0:..DH9:,
+ * in alphabetical order. Images already mounted (-M), files that are not
+ * AmigaDOS disks (games with their own format) and a second disk with the
+ * name of one already in a drive are left out. */
+int dos_automount_dir(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    char **names = NULL;
+    size_t n = 0, cap = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        size_t l = strlen(de->d_name);
+        if (l < 5 || de->d_name[0] == '.') continue;
+        const char *ext = de->d_name + l - 4;
+        if (strcasecmp(ext, ".adf") && strcasecmp(ext, ".hdf")) continue;
+        if (n == cap) { cap = cap ? cap * 2 : 16; names = realloc(names, cap * sizeof *names); }
+        names[n++] = strdup(de->d_name);
+    }
+    closedir(d);
+    if (n) qsort(names, n, sizeof *names, img_name_cmp);
+    int mounted = 0;
+    for (size_t k = 0; k < n; k++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/%s", dir, names[k]);
+        char *real = realpath(path, NULL);
+        int dup = !real;
+        for (int i = 0; i < nmounts && !dup; i++) if (mounts[i].image && !strcmp(mounts[i].image, real)) dup = 1;
+        free(real);
+        if (dup || !is_file(path) || !afs_is_image(path)) continue;
+        char vn[32];
+        if (!afs_image_volname(path, vn, sizeof vn)) continue;
+        if (hd_find(vn, strlen(vn)) >= 0) {       /* two disks with one name: the first one only */
+            warn("%s: a disk named %s is already in a drive; not mounted", names[k], vn);
+            continue;
+        }
+        int hdf = !strcasecmp(names[k] + strlen(names[k]) - 4, ".hdf");
+        char dev[8];
+        int u;
+        for (u = 0; u < 10; u++) {
+            snprintf(dev, sizeof dev, "%s%d", hdf ? "DH" : "DF", u);
+            if (hd_find(dev, strlen(dev)) < 0) break;
+        }
+        if (u == 10) continue;
+        if (!afs_mount(dev, path)) mounted++;
+    }
+    for (size_t k = 0; k < n; k++) free(names[k]);
+    free(names);
+    return mounted;
 }
 
 /* the Mount command of the shell: Mount DEV: [FROM file] */

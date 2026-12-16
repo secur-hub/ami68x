@@ -3716,7 +3716,23 @@ static int dl_match(uint32_t e, uint32_t flags)
     return ((flags & 4) && t == 0) || ((flags & 8) && t == 2) || ((flags & 16) && (t == 1 || t == 3 || t == 4));
 }
 
-NATIVE(dos_LockDosList)    { D(0) = dl_build(); return 0; }
+/* "Please insert volume..." and the like: no disk will come, so the answer is
+   Cancel (DOSTRUE); a Retry (0) would have the caller ask again forever */
+NATIVE(dos_ErrorReport)
+{
+    char ft[80];
+    fault_text(D(1), ft, sizeof ft);
+    char *v = NULL;
+    if (D(2) == 3 && D(3)) v = host_bstr(rd32(BADDR(D(3)) + 40));   /* REPORT_VOLUME: its DosList entry */
+    else if (D(2) == 4 && D(3)) v = host_str(D(3));                  /* REPORT_INSERT: its name */
+    if (v) warn("%s: %s", v, ft); else warn("%s", ft);
+    free(v);
+    dos_ioerr_set(D(1));
+    D(0) = (uint32_t)-1;
+    return 0;
+}
+
+NATIVE(dos_LockDosList)    { if (D(1) & 8) dos_wake_disks(); D(0) = dl_build(); return 0; }   /* LDF_VOLUMES */
 NATIVE(dos_UnLockDosList)  { return 0; }
 NATIVE(dos_NextDosEntry)
 {
@@ -3798,7 +3814,7 @@ static const native_def_t dos_natives[] = {
     { "GetProgramName", dos_GetProgramName }, { "SetPrompt", dos_True }, { "GetPrompt", dos_GetPrompt },
     { "SetProgramDir", dos_Zero }, { "GetProgramDir", dos_GetProgramDir },
     { "SystemTagList", dos_SystemTagList }, { "AssignLock", dos_AssignLock }, { "AssignPath", dos_AssignPath },
-    { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_UnLockDosList }, { "AttemptLockDosList", dos_LockDosList },
+    { "ErrorReport", dos_ErrorReport }, { "LockDosList", dos_LockDosList }, { "UnLockDosList", dos_UnLockDosList }, { "AttemptLockDosList", dos_LockDosList },
     { "NextDosEntry", dos_NextDosEntry }, { "FindDosEntry", dos_FindDosEntry },
     { "IsFileSystem", dos_IsFileSystem }, { "CompareDates", dos_CompareDates }, { "DateToStr", dos_DateToStr },
     { "CheckSignal", dos_CheckSignal }, { "ReadArgs", dos_ReadArgs }, { "FindArg", dos_FindArg },
