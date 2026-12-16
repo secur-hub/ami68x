@@ -162,6 +162,7 @@ typedef struct {
     int gx0, gy0, x0, y0;        /* own window dragged: pointer on the desktop and window at the start */
     uint32_t superbm;            /* WA_SuperBitMap: the window shows this BitMap */
     int fresh;                   /* just opened: its layer is damaged, IDCMP_REFRESHWINDOW is due */
+    int wbroot;                  /* the Workbench's main window (wb_root_win) */
     uint64_t sbm_last;
     int has_zoom, zoom[4];       /* WA_Zoom: the other box the zoom gadget switches to */
     uint32_t backfill;           /* WA_BackFill: the layer's hook that clears it (the Workbench's pattern) */
@@ -972,6 +973,144 @@ static void render_gadgets(iwin_t *iw, uint32_t g, int count)
 
 static void bind_rps(iwin_t *iw);
 
+/* The Workbench's wallpaper. A root pattern picture as big as a screen (640
+ * pixels wide or more) is a wallpaper, not a tile: instead of repeating it as
+ * workbench.library 3.1 does, the main Workbench window shows it scaled to
+ * fill its inside, proportions kept and the excess cut off evenly on both
+ * sides. datatypes hands it over when it loads the root picture named in
+ * ENV:Sys/wbpattern.prefs and takes it back when that object goes; drawers
+ * keep their tiles. */
+#define WFLG_WBENCHWINDOW 0x02000000u
+static struct {
+    const void *owner;          /* the datatypes object it came from */
+    uint32_t *rgb; int w, h;    /* the picture, 0x00RRGGBB */
+    uint32_t *fit; int fw, fh;  /* scaled to a window's inside, kept for that size */
+} wall;
+
+/* the main Workbench window, told when it opens: a Workbench window that is a
+   backdrop, or the first one while there is no other (drawers open after
+   it), or one with the title the first one had (the catalog's string, not a
+   drawer's name, even for a disk called Workbench) */
+static uint32_t wb_root_title;
+
+static int wb_root_open(const iwin_t *iw)
+{
+    uint32_t fl = rd32(iw->win + W_FLAGS), t = rd32(iw->win + W_TITLE);
+    if (!iw->scr || !iw->scr->is_wb || !(fl & WFLG_WBENCHWINDOW)) return 0;
+    if (fl & WFLG_BACKDROP) return 1;
+    if (t && t == wb_root_title) return 1;
+    for (int i = 0; i < MAXWIN; i++)
+        if (wins[i] && wins[i] != iw && wins[i]->scr == iw->scr && (rd32(wins[i]->win + W_FLAGS) & WFLG_WBENCHWINDOW)) return 0;
+    if (t) wb_root_title = t;
+    return 1;
+}
+
+static int wb_root_win(const iwin_t *iw) { return iw->wbroot; }
+
+/* the picture for an inside of w x h: an average over the pixels each one
+   covers when it shrinks, between the nearest four when it grows */
+static const uint32_t *wall_fit(int w, int h)
+{
+    if (wall.fit && wall.fw == w && wall.fh == h) return wall.fit;
+    free(wall.fit);
+    wall.fit = malloc((size_t)w * h * 4);
+    if (!wall.fit) return NULL;
+    wall.fw = w; wall.fh = h;
+    double sc = (double)w / wall.w > (double)h / wall.h ? (double)w / wall.w : (double)h / wall.h;
+    double ox = (wall.w * sc - w) / 2, oy = (wall.h * sc - h) / 2;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            double fx0 = (x + ox) / sc, fy0 = (y + oy) / sc, fx1 = (x + 1 + ox) / sc, fy1 = (y + 1 + oy) / sc;
+            uint32_t c;
+            if (sc < 1) {
+                int ax = (int)fx0, ay = (int)fy0, bx = (int)fx1, by = (int)fy1;
+                if (bx <= ax) bx = ax + 1;
+                if (by <= ay) by = ay + 1;
+                if (bx > wall.w) bx = wall.w;
+                if (by > wall.h) by = wall.h;
+                uint32_t r = 0, g = 0, b = 0, n = 0;
+                for (int j = ay; j < by; j++)
+                    for (int i = ax; i < bx; i++) {
+                        uint32_t v = wall.rgb[(size_t)j * wall.w + i];
+                        r += v >> 16 & 0xFF; g += v >> 8 & 0xFF; b += v & 0xFF; n++;
+                    }
+                if (!n) n = 1;
+                c = (r / n) << 16 | (g / n) << 8 | b / n;
+            } else {
+                double cx = (fx0 + fx1) / 2 - 0.5, cy = (fy0 + fy1) / 2 - 0.5;
+                if (cx < 0) cx = 0;
+                if (cy < 0) cy = 0;
+                int ix = (int)cx, iy = (int)cy, jx = ix + 1 < wall.w ? ix + 1 : ix, jy = iy + 1 < wall.h ? iy + 1 : iy;
+                double tx = cx - ix, ty = cy - iy;
+                uint32_t p[4] = { wall.rgb[(size_t)iy * wall.w + ix], wall.rgb[(size_t)iy * wall.w + jx],
+                                  wall.rgb[(size_t)jy * wall.w + ix], wall.rgb[(size_t)jy * wall.w + jx] };
+                c = 0;
+                for (int k = 0; k < 24; k += 8) {
+                    double v = ((p[0] >> k & 0xFF) * (1 - tx) + (p[1] >> k & 0xFF) * tx) * (1 - ty) +
+                               ((p[2] >> k & 0xFF) * (1 - tx) + (p[3] >> k & 0xFF) * tx) * ty;
+                    c |= (uint32_t)(v + 0.5) << k;
+                }
+            }
+            wall.fit[(size_t)y * w + x] = c;
+        }
+    return wall.fit;
+}
+
+/* the main window's inside, part x0..x1, y0..y1 (window coordinates): the
+   wallpaper, over pen 0 */
+static void wall_draw(iwin_t *iw, int x0, int y0, int x1, int y1)
+{
+    int iw_ = iw->w - iw->bl - iw->br, ih = iw->h - iw->bt - iw->bb;
+    if (iw_ <= 0 || ih <= 0) return;
+    const uint32_t *f = wall_fit(iw_, ih);
+    if (!f) return;
+    if (x0 < iw->bl) x0 = iw->bl;
+    if (y0 < iw->bt) y0 = iw->bt;
+    if (x1 > iw->w - iw->br - 1) x1 = iw->w - iw->br - 1;
+    if (y1 > iw->h - iw->bb - 1) y1 = iw->h - iw->bb - 1;
+    canvas_t *cv = iw->cv;
+    if (x1 >= cv->w) x1 = cv->w - 1;
+    if (y1 >= cv->h) y1 = cv->h - 1;
+    if (x1 < x0 || y1 < y0) return;
+    canvas_want_rgb(cv);
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            size_t o = (size_t)y * cv->w + x;
+            cv->pix[o] = 0;
+            cv->rgb[o] = f[(size_t)(y - iw->bt) * iw_ + (x - iw->bl)];
+        }
+    cv->dirty = 1;
+}
+
+/* the main window all over again: the wallpaper, then Workbench redraws its icons */
+static void wall_refresh(void)
+{
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *iw = wins[i];
+        if (!iw || !wb_root_win(iw) || !iw->cv) continue;
+        if (wall.rgb) wall_draw(iw, 0, 0, iw->w - 1, iw->h - 1);
+        gfx_damage(iw->layer, 0, 0, iw->w - 1, iw->h - 1);
+        post(iw, IDCMP_REFRESHWINDOW, 0, 0, 0);
+    }
+}
+
+static void wall_set(const void *owner, const uint32_t *rgb, int w, int h)
+{
+    uint32_t *c = malloc((size_t)w * h * 4);
+    if (!c) return;
+    memcpy(c, rgb, (size_t)w * h * 4);
+    free(wall.rgb); free(wall.fit);
+    wall.rgb = c; wall.w = w; wall.h = h; wall.fit = NULL; wall.owner = owner;
+    wall_refresh();
+}
+
+static void wall_drop(const void *owner)
+{
+    if (!wall.rgb || wall.owner != owner) return;
+    free(wall.rgb); free(wall.fit);
+    memset(&wall, 0, sizeof wall);
+}
+
 /* clear part of a window (its own coordinates, borders included) through
    its layer's backfill hook, as layers.library does: the hook gets a
    RastPort without a layer, on which the screen's coordinates draw into the
@@ -982,6 +1121,7 @@ static int win_backfill(iwin_t *iw, int x0, int y0, int x1, int y1)
     static uint32_t rp, msg, bm;
     static int depth;
     uint32_t hook = iw->backfill, entry = hook ? rd32(hook + 8) : 0;
+    if (wall.rgb && wb_root_win(iw)) { wall_draw(iw, x0, y0, x1, y1); return 1; }
     if (!hook || !mem_valid(hook, 20) || !entry || depth > 2) return 0;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
@@ -1306,6 +1446,7 @@ NATIVE(i_OpenWindowTagList)
     win_origin(iw, &ox, &oy);
     cv_fill(iw->cv, ox, oy, ox + w - 1, oy + h - 1, pen(s, P_BACKGROUND));
     bind_rps(iw);
+    iw->wbroot = wb_root_open(iw);
     if (backfill > 1 && mem_valid(backfill, 20)) {
         iw->backfill = backfill;
         wr32(iw->layer + 118, backfill);                 /* Layer.BackFill */
@@ -1518,7 +1659,10 @@ static void resize_window(iwin_t *iw, int w, int h, int from_host)
     }
     set_geometry(iw);
     bind_rps(iw);
-    if (iw->backfill && (iw->own || iw->layered)) {     /* the new areas, through the layer's hook */
+    if (wall.rgb && wb_root_win(iw) && (iw->own || iw->layered)) {   /* scaled again: all of it */
+        wall_draw(iw, 0, 0, w - 1, h - 1);
+        gfx_damage(iw->layer, 0, 0, w - 1, h - 1);
+    } else if (iw->backfill && (iw->own || iw->layered)) {     /* the new areas, through the layer's hook */
         if (w > oldw) win_backfill(iw, oldw - iw->br, 0, w - 1, h - 1);
         if (h > oldh) win_backfill(iw, 0, oldh - iw->bb, w - 1, h - 1);
         for (int i = 0; i < nold; i++)

@@ -40,8 +40,10 @@ quello di Homebrew), poi
 
   Lo script fa partire l'Installer originale (premendone i bottoni da
   solo; con --interattivo li premi tu), scarica da Aminet Directory Opus 5,
-  NoWinED, MUI 3.8, SnoopDos, ToolManager e altri, e prepara sfondi, icone
-  e la barra di ToolManager (--sfondo immagine.png per uno sfondo tuo).
+  NoWinED, MUI 3.8, SnoopDos, ToolManager e altri, e prepara icone e la
+  barra di ToolManager. Come sfondo mette ami68x-sfondo.png, che e' qui
+  accanto (--sfondo immagine.png per uno sfondo tuo): un'immagine larga
+  640 pixel o piu' riempie la finestra del Workbench, scalata.
   Mette anche in DH0:Icone i set di icone NewIcons e GlowIcons, che -I
   trova da solo:
 

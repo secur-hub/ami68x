@@ -19,8 +19,9 @@ Passi:
   3. da Aminet, programmi freeware/giftware/open source, ognuno con la sua
      licenza nei suoi documenti: Directory Opus 5, NoWinED, MUI 3.8,
      SnoopDos, ToolManager 2.1, MagicMenu, MultiCX, iTidy, Annotate, LhA;
-  4. le impostazioni: Workbench in italiano, sfondi (generati qui; con
-     --sfondo un'immagine tua), icone disposte, la barra di ToolManager con le
+  4. le impostazioni: Workbench in italiano, lo sfondo di ami68x
+     (ami68x-sfondo.png; con --sfondo un'immagine tua, con --senza-sfondo il
+     marmo generato qui), icone disposte, la barra di ToolManager con le
      icone dei programmi e le stesse voci nel menu Strumenti.
 
 Poi:  ami68x -M DH0=wb31.hdf DH0:
@@ -427,7 +428,10 @@ def main():
     ap.add_argument("--lavoro", default="crea-hdf-lavoro",
                     help="cartella per gli scaricamenti e i file intermedi (default crea-hdf-lavoro)")
     ap.add_argument("--sfondo", help="un'immagine per lo sfondo del Workbench (PNG, GIF, BMP o IFF ILBM;\n"
-                    "larga come la finestra, 640 o piu': non viene ridimensionata)")
+                    "larga 640 o piu' riempie la finestra del Workbench, scalata;\n"
+                    "di default ami68x-sfondo.png, accanto ad ami68x o in dist/logo)")
+    ap.add_argument("--senza-sfondo", action="store_true",
+                    help="niente immagine: lo sfondo e' il marmo generato")
     ap.add_argument("--interattivo", action="store_true",
                     help="l'Installer in una finestra: i bottoni li premi tu")
     ap.add_argument("--lento", type=float, default=1.0,
@@ -507,6 +511,12 @@ def main():
     pat = os.path.join(st, "Prefs", "Patterns")
     patterns(pat)
     root = "SYS:Prefs/Patterns/Marmo.png"
+    if not a.sfondo and not a.senza_sfondo:
+        for c in (os.path.join(ROOT, "ami68x-sfondo.png"),
+                  os.path.join(ROOT, "dist", "logo", "ami68x-sfondo.png")):
+            if os.path.isfile(c):
+                a.sfondo = c
+                break
     if a.sfondo:
         head = open(a.sfondo, "rb").read(12)
         kinds = {b"\x89PNG": ".png", b"GIF8": ".gif", b"FORM": ".iff"}
