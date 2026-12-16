@@ -83,7 +83,16 @@ static void on_win_fault(uintptr_t addr, uintptr_t pc) { on_fault(SIGSEGV, addr,
 static void on_segv(int sig, siginfo_t *si, void *ucv)
 {
     ucontext_t *uc = ucv;
-    on_fault(sig, (uintptr_t)si->si_addr, (uintptr_t)uc->uc_mcontext.gregs[REG_RIP]);
+#if defined(__APPLE__) && defined(__x86_64__)
+    uintptr_t pc = (uintptr_t)uc->uc_mcontext->__ss.__rip;
+#elif defined(__APPLE__) && defined(__aarch64__)
+    uintptr_t pc = (uintptr_t)uc->uc_mcontext->__ss.__pc;
+#elif defined(__x86_64__)
+    uintptr_t pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#else
+    uintptr_t pc = 0;
+#endif
+    on_fault(sig, (uintptr_t)si->si_addr, pc);
 }
 #endif
 

@@ -1,0 +1,57 @@
+# ami68x for macOS, built on a Mac from the repository's sources: an x86-64
+# binary (the JIT writes x86-64 code) that runs natively on Intel Macs and
+# through Rosetta 2 on Apple Silicon. Built on an Apple Silicon runner, so
+# the tests run the way an M1-or-later Mac runs it. When a GitHub Release is
+# published, ami68x-macos.zip is attached to it; on a push or by hand
+# (Actions -> macOS -> Run workflow) it is kept as a workflow artifact.
+name: macOS
+
+on:
+  push:
+    branches: [master]
+    paths: ['src/**', 'Makefile', 'tools/build-macos.sh', 'dist/macos/**', 'tests/**', '.github/workflows/macos.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rosetta 2
+        run: /usr/bin/pgrep -q oahd || sudo softwareupdate --install-rosetta --agree-to-license
+
+      - name: build ami68x-macos.zip
+        run: tools/build-macos.sh
+
+      - name: workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ami68x-macos
+          path: ami68x-macos.zip
+
+      - name: attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" ami68x-macos.zip --clobber
+
+      - name: tests (vbcc and the NDK from Aminet, run under ami68x)
+        run: |
+          brew install lhasa
+          mkdir -p tests/aminet && cd tests/aminet
+          for f in dev/c/vbcc_bin_amigaos68k dev/c/vbcc_target_m68k-amiga dev/misc/NDK3.2; do
+              b=$(basename $f)
+              curl -fsSL -o $b.lha https://aminet.net/$f.lha
+              mkdir -p $b && (cd $b && lha xq ../$b.lha)
+          done
+          cd ../..
+          tests/run_gui.sh | tee gui.log
+          echo "ok: $(grep -c '^ok' gui.log)  FAIL: $(grep -c '^FAIL' gui.log)"
+          ! grep -q '^FAIL' gui.log

@@ -26,6 +26,11 @@ endif
 LDLIBS  = -static -L$(SDL2_WIN)/lib -lSDL2 $(PNG_LIBS_WIN) -lm -lpthread -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 \
           -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -ldinput8
 else
+ifeq ($(shell uname -s),Darwin)
+# macOS: ucontext needs _XOPEN_SOURCE (and _DARWIN_C_SOURCE for the rest);
+# the x86-64 build also runs on Apple Silicon through Rosetta 2
+CFLAGS += -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Wno-deprecated-declarations
+endif
 # Windows (intuition/graphics) need SDL2; without it ami68x still runs CLI programs.
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
