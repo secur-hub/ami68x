@@ -1045,8 +1045,23 @@ static void on_sigint(int sig)
     g_sigint = 1;
 }
 
+static const char *guru_who(void)
+{
+    uint32_t t = g_execbase ? rd32(g_execbase + 276) : 0;      /* ThisTask */
+    uint32_t n = t && mem_valid(t, 14) ? rd32(t + 10) : 0;
+    if (!n || !mem_valid(n, 1)) return NULL;
+    static char u[128];                                         /* Latin-1 to UTF-8 */
+    size_t k = 0;
+    for (const unsigned char *p = H(n); *p && k < sizeof u - 3; p++)
+        if (*p < 0x80) u[k++] = (char)*p;
+        else { u[k++] = (char)(0xC0 | *p >> 6); u[k++] = (char)(0x80 | (*p & 0x3F)); }
+    u[k] = 0;
+    return u;
+}
+
 void exec_init(void)
 {
+    g_guru_who = guru_who;
     hle_register("exec.library", exec_natives);
     uint32_t eb = make_library("exec.library", 632, 40, 68);
     g_execbase = eb;

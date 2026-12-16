@@ -124,6 +124,8 @@ void cpu_dump(cpu_t *c)
         fprintf(stderr, "  A%d=$%08x%s", i, c->a[i], i == 3 || i == 7 ? "\n" : "");
 }
 
+const char *(*g_guru_who)(void);    /* the OS layer names the running task */
+
 void guru(cpu_t *c, const char *fmt, ...)
 {
     va_list ap;
@@ -136,6 +138,7 @@ void guru(cpu_t *c, const char *fmt, ...)
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
+    if (g_guru_who && g_guru_who()) fprintf(stderr, " (task \"%s\")", g_guru_who());
     fprintf(stderr, "\n");
     cpu_dump(c);
     exit(20);

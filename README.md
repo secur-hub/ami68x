@@ -555,8 +555,13 @@ Workbench funzionano:
   alla finestra host; un'immagine a 24 bit resta in true color anche su uno
   schermo a 8 colori, e le icone ci stanno sopra con lo sfondo giusto. Ci
   sono anche `LockPubScreenList` e `UnlockPubScreenList`. Il file si scrive
-  con WBPattern dal dischetto Extras; lo sfondo dello schermo (fuori dalle
-  finestre) non c'è, perché su ami68x lo schermo è il desktop dell'host;
+  con WBPattern dal dischetto Extras (montato come DF1:, o messo nella
+  cartella di Work: come gli altri ADF): si apre dal Workbench, i preset e
+  l'editor funzionano, e con Save o Use le finestre aperte cambiano sfondo
+  subito. Lo sfondo dello schermo (fuori dalle finestre) non c'è, perché su
+  ami68x lo schermo è il desktop dell'host. I programmi che si staccano
+  dalla shell come IPrefs (startup `cback`) trovano il proprio seglist in
+  `cli_Module` e restano caricati;
 * **gadget di zoom**: le finestre con il gadget di ridimensionamento e
   quello di profondità hanno anche lo zoom (come su AmigaOS), che alterna
   la misura attuale con quella data da `WA_Zoom` o con la minima;

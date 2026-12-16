@@ -37,7 +37,9 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   Prima di LoadWB parte IPrefs del dischetto (con -p no), che applica le
   preferenze salvate: con WBPattern del dischetto Extras le finestre del
   Workbench e i cassetti possono avere un motivo o un'immagine di sfondo
-  (IFF, GIF, PNG...), anche in true color. Le preferenze stanno in
+  (IFF, GIF, PNG...), anche in true color: copia l'ADF Extras nella
+  cartella di ami68x.exe, aprilo dal Workbench, Prefs, WBPattern, e con
+  Save le finestre cambiano sfondo subito. Le preferenze stanno in
   %USERPROFILE%\.ami68x\env\sys.
 
 I comandi di AmigaOS 3.1 dal dischetto:

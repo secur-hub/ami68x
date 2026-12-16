@@ -910,6 +910,24 @@ static void render_gadget(iwin_t *iw, uint32_t g)
         rp_ghost(rp, x, y, w, h, pen(iw->scr, P_BLOCK));
 }
 
+/* Select or deselect a gadget the user is pressing. A GADGHCOMP boolean
+   gadget is complemented in place, as Intuition does: its imagery may be
+   drawn by the program (WBPattern's presets), which redrawing would not undo. */
+static void gad_select(iwin_t *iw, uint32_t g, int on)
+{
+    uint32_t gf = rd16(g + G_FLAGS), nf = on ? gf | 0x80 : gf & ~0x80u;
+    if (nf == gf) return;
+    wr16(g + G_FLAGS, nf);
+    if ((gf & 3) == 0 && (rd16(g + G_TYPE) & 0x8007) == 1 && !gt_find(g)) {
+        int x, y, w, h;
+        gad_box(iw, g, &x, &y, &w, &h);
+        gfx_rp_fill(gad_rp(iw), x, y, x + w - 1, y + h - 1, 0, COMPLEMENT);
+        gfx_after_draw();
+        return;
+    }
+    render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+}
+
 /* Like Intuition: the other gadgets in list order, then the GadTools ones
    (GTYP_GADTOOLS) from the last to the first, so that a GENERIC_KIND
    backdrop created last (reqtools) is drawn under the gadgets before it. */
@@ -2846,9 +2864,7 @@ static void handle_event(const disp_event_t *ev)
             in = wx >= gx && wy >= gy && wx < gx + gw && wy < gy + gh;
             if (in != iw->pinside && !(rd16(iw->pgad + G_ACTIVATION) & 0x100)) {
                 iw->pinside = in;
-                uint32_t gf = rd16(iw->pgad + G_FLAGS);
-                wr16(iw->pgad + G_FLAGS, in ? gf | 0x80 : gf & ~0x80u);
-                render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+                gad_select(iw, iw->pgad, in);
             }
         }
         if (fl & WFLG_REPORTMOUSE) post(iw, IDCMP_MOUSEMOVE, 0, (uint32_t)ev->qual, 0);
@@ -2908,10 +2924,7 @@ static void handle_event(const disp_event_t *ev)
                     break;
                 }
                 iw->pressed = 2; iw->pgad = g; iw->pinside = 1;
-                if (act & 0x100) gf ^= 0x80;             /* TOGGLESELECT */
-                else gf |= 0x80;
-                wr16(g + G_FLAGS, gf);
-                render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+                gad_select(iw, g, (act & 0x100) ? !(gf & 0x80) : 1);   /* TOGGLESELECT flips it */
                 if (act & 2) post(iw, IDCMP_GADGETDOWN, 0, (uint32_t)ev->qual, g);
                 break;
             }
@@ -2954,8 +2967,7 @@ static void handle_event(const disp_event_t *ev)
             }
             if (p == 2) {
                 uint32_t g = iw->pgad, act = rd16(g + G_ACTIVATION);
-                if (!(act & 0x100)) wr16(g + G_FLAGS, rd16(g + G_FLAGS) & ~0x80u);
-                render_gadgets(iw, rd32(iw->win + W_FIRSTGADGET), -1);
+                if (!(act & 0x100)) gad_select(iw, g, 0);
                 if (iw->pinside && (act & 1)) post(iw, IDCMP_GADGETUP, 0, (uint32_t)ev->qual, g);
                 break;
             }
