@@ -388,6 +388,7 @@ w = wave.open(d + "prova.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.se
 w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 550 * i / 22050))) for i in range(11025)))
 w.close()
 open(d + "prova.txt", "wb").write("Caff\u00e8\tok\r\nseconda riga\n\nquarta".encode("utf-8"))
+open(d + "prova.guide", "wb").write(b'@database prova\n@index altro\n@node main "Prova"\n@{b}Titolo@{ub}\n@{" Altro " link altro} e \\@ testo\n@endnode\n@node altro "Altro"\nriga\n@endnode\n')
 PY
     out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO_WAV="$W/dt.wav" AMI68X_EVENTS="1300:close" timeout 30 "$A" datatipi 2>/dev/null)
     for e in "ParseIFF 0, BMHD 64x32 profondita' 3, CMAP 24 byte" "fermo su BODY, 768 byte; prima riga: 24 byte letti, ff ff ff" \
@@ -396,7 +397,8 @@ PY
              "prova.bmp: BMP, 48x32, 24 bit, 256 colori, pixel (5,5) 1928c8" "png come suono: rifiutato (IoErr 212)" \
              "finestra: barre in (35,25) ffff00, png in (95,25) 1928c8, gif in (155,25) ff8000" \
              "8svx: 8000 campioni, periodo 443" "wav: 11025 campioni, periodo 160, 16 bit" "suono finito: si" \
-             "testo: ascii, gruppo text, 30 byte, 4 righe, 12 colonne, quinto carattere e8" "fine"; do
+             "testo: ascii, gruppo text, 30 byte, 4 righe, 12 colonne, quinto carattere e8" \
+             "guida: AmigaGuide, 2 righe di main, alte 10" "fine"; do
         outcheck datatipi "$out" "$e"
     done
     wavcheck datatipi "$W/dt.wav" 400,400 550,550
