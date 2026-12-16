@@ -1535,6 +1535,18 @@ static int afs_is_image(const char *path)
     return r;
 }
 
+/* the name of the disk in an image, or 0 if it cannot be read (said why) */
+static int afs_image_volname(const char *file, char *vn, size_t max)
+{
+    char err[200], v[32];
+    afs_t *fs = afs_open(file, "disk", err, sizeof err);
+    if (!fs) { warn("%s: %s", file, err); return 0; }
+    afs_volname(fs, v);
+    afs_close(fs);
+    snprintf(vn, max, "%s", v);
+    return 1;
+}
+
 /* mount an image: the device, and its volume right away so that its name works */
 static int afs_mount(const char *name, const char *file)
 {

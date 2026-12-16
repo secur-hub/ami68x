@@ -109,6 +109,8 @@ static void usage(void)
         "  -M NAME=file  mount a device served by an AmigaDOS handler: file is a\n"
         "                DOSDrivers entry, a MountList, the handler itself or a\n"
         "                disk image (ADF/HDF), e.g. -M DF0=disk.adf\n"
+        "  -n            started from a disk, do not mount the ADF/HDF files of\n"
+        "                the current directory (Work:) as further disks\n"
         "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n"
         "  -b            menus in the bar on the window's title bar, as on the Amiga\n"
         "                (default: pop-up menus at the pointer)\n");
@@ -179,7 +181,7 @@ int main(int argc, char **argv)
 #endif
     uint32_t fast_mb = 64, stack_kb = 256;
     const char *extra_assigns[32], *mounts[16];
-    int nextra = 0, nmount = 0, wb = 0, defer_assign[32] = { 0 };
+    int nextra = 0, nmount = 0, wb = 0, automount = 1, defer_assign[32] = { 0 };
     int i;
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
@@ -189,6 +191,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-v")) { g_verbose = 1; show_stats = 1; }
         else if (!strcmp(o, "-i")) g_use_jit = 0;
         else if (!strcmp(o, "-w")) wb = 1;
+        else if (!strcmp(o, "-n")) automount = 0;
         else if (!strcmp(o, "-b")) { extern int g_menu_bar; g_menu_bar = 1; }
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
@@ -292,6 +295,7 @@ int main(int argc, char **argv)
             dos_defer_assign(boot[b][0], t, 1);
             if (!b) dos_add_assign("Work", cwd);
         }
+        if (automount) dos_automount_dir(cwd);    /* the disk images in Work: are in drives */
     }
     misc_init();
     icon_init();

@@ -472,6 +472,16 @@ della shell (anche da `C:` assegnato al disco), `OpenLibrary`/`OpenDevice`
 da `LIBS:`/`DEVS:`, i font, le icone (`GetDiskObject`/`PutDiskObject`), i
 datatypes e il requester ASL leggono i file attraverso l'handler.
 
+Avviato così da un disco, ami68x mette nei drive anche le altre immagini che
+trova nella cartella corrente (che è `Work:`), come dischetti inseriti: gli
+ADF in `DF0:`..`DF9:` (il primo libero), gli HDF in `DH0:`..`DH9:`, in ordine
+alfabetico. Restano fuori le immagini già montate con `-M`, quelle che non
+sono dischi AmigaDOS (i giochi con un formato loro) e un secondo disco con lo
+stesso nome di uno già nel drive; `-n` non ne monta nessuna. Il loro handler
+parte la prima volta che un programma guarda i volumi (`LockDosList`), così
+il Workbench le trova come dischi inseriti e ne mostra l'icona. `ErrorReport`
+("inserisci il volume...") risponde Annulla: nessun disco arriverà.
+
 Provato con `tests/vbcc/disco.c` (file lunghi a pezzi, `SetFileSize`,
 cartelle, rinomina, protezioni, commenti, cento file nella stessa cartella,
 disco pieno con `ERROR_DISK_FULL`) su OFS e FFS, e con `tests/vbcc/sudisco.c`
@@ -672,6 +682,8 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -M NOME=file monta un device servito da un handler AmigaDOS: file è una
                voce DOSDrivers, una MountList, l'handler stesso o
                un'immagine di disco (ADF/HDF), es. -M DF0=disco.adf
+  -n           avviato da un disco, non montare gli ADF/HDF della cartella
+               corrente (Work:) come dischi in più
   -z N         scala delle finestre (default 2)
 ```
 

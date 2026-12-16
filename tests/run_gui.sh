@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -450,6 +450,24 @@ for e in "PROGDIR: Programmi:c" "PROGDIR:/leggimi: Questo e' un dischetto di pro
          "versione 2.1" "PutDiskObject sul disco: -1, riletta: si, tipo 3"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    sudisco: $e"; else echo "FAIL  sudisco: expected \"$e\""; echo "$out"; status=1; fi
 done
+
+# started from a disk: the other ADF/HDF files next to it are in drives too
+# (an NDOS image and a second disk with the same name are left out; -n: none)
+mkdir -p auto        # (no cd here: the font tests below find tools/ through $OLDPWD)
+python3 "$MK" auto/Avvio.adf -n Avvio volumi=c/volumi >/dev/null
+python3 "$MK" auto/Giochi.adf -n Giochi leggimi >/dev/null
+python3 "$MK" auto/Lavoro.hdf -n Lavoro --size 2097152 leggimi >/dev/null
+python3 "$MK" auto/Zcopia.adf -n Giochi >/dev/null
+head -c 901120 /dev/zero > auto/Vuoto.adf
+out=$(cd auto && timeout 60 "$A" -M DF0=Avvio.adf DF0:c/volumi 2>&1)
+for e in "volume: Avvio" "volume: Giochi" "volume: Lavoro" "DF0: contiene Avvio:" "DF1: contiene Giochi:" "DF2: vuoto" \
+         "DH0: contiene Lavoro:" "Giochi:leggimi: Questo e' un dischetto di prova." "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    volumi: $e"; else echo "FAIL  volumi: expected \"$e\""; echo "$out"; status=1; fi
+done
+if echo "$out" | grep -q "senza gestore"; then echo "FAIL  volumi: un volume senza gestore"; echo "$out"; status=1; else echo "ok    volumi: ogni volume ha il suo gestore"; fi
+out=$(cd auto && timeout 60 "$A" -n -M DF0=Avvio.adf DF0:c/volumi 2>&1)
+if echo "$out" | grep -qF "DF1: vuoto" && ! echo "$out" | grep -qF "volume: Giochi"; then echo "ok    volumi -n: nessun disco in piu'"
+else echo "FAIL  volumi -n"; echo "$out"; status=1; fi
 
 # what AmigaOS's own commands need: MatchFirst/MatchNext entering
 # directories, hand-compiled patterns, the resident list, -A to a disk

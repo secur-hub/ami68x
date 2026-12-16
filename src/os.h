@@ -222,6 +222,8 @@ void     dos_child_exit(int code);            /* longjmps out of a child program
 __attribute__((noreturn)) void os_exit(int code);
 __attribute__((noreturn)) void os_shutdown(int code);
 int      dos_mount(const char *dev, const char *hostfile);  /* dos_handler.inc: 0 or an error code */
+int      dos_automount_dir(const char *hostdir);           /* the ADF/HDF files in it become disks */
+void     dos_wake_disks(void);                             /* start the handlers of the mounted disk images */
 uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist BPTR */
 uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err);
 /* files by Amiga name, on the host or on a handler's device (os_dos.c) */
