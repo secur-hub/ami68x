@@ -2,17 +2,43 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.11
+
+### Italiano
+
+Novità:
+- Nuovo titolo: "ami68x — Run Amiga Native on Windows and macOS X on Intel"
+- Documentazione anche in inglese: README.en.md, README.txt negli zip per Windows e macOS, libs/README.txt
+- Note di rilascio in italiano e in inglese (RELEASES.md)
+- La domanda all'uscita dal Workbench è in italiano o in inglese secondo la lingua del sistema (AMI68X_LANG=it o en per sceglierla)
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+What is new:
+- New title: "ami68x — Run Amiga Native on Windows and macOS X on Intel"
+- Documentation in English too: README.en.md, README.txt in the Windows and macOS zips, libs/README.txt
+- Release notes in Italian and English (RELEASES.md)
+- The question shown when quitting the Workbench is in Italian or English depending on the system language (AMI68X_LANG=it or en chooses it)
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.10
 
 ### Italiano
 
 Novità:
-- Workbench fino a 256 colori da ScreenMode; penne condivise come in graphics.library
+- Il Workbench usa la profondità scelta in ScreenMode, fino a 256 colori; l'HDF parte già a 256 colori
+- ObtainBestPen, ObtainPen e ReleasePen gestiscono le penne libere come graphics.library: Directory Opus e i programmi con MagicWB hanno i colori giusti
+- Se la memoria chip finisce, le bitmap vengono allocate in un'altra memoria
 
 ### English
 
 What is new:
-- Workbench up to 256 colors from ScreenMode; shared pens as in graphics.library
+- The Workbench uses the depth chosen in ScreenMode, up to 256 colors; the HDF already starts at 256 colors
+- ObtainBestPen, ObtainPen and ReleasePen manage free pens as graphics.library does: Directory Opus and MagicWB programs get the right colors
+- When chip memory runs out, bitmaps are allocated in other memory
 
 ## v0.2.9
 
