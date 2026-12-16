@@ -5,7 +5,7 @@ LDLIBS  += -lm -lpthread
 
 SRC = src/main.c src/cpu.c src/translate.c src/jit_x64.c src/mem.c src/util.c \
       src/os.c src/os_exec.c src/os_task.c src/os_icon.c src/os_dos.c src/os_misc.c src/hunk.c src/lvo_tables.c \
-      src/gfx.c src/intuition.c src/font8x8.c src/audio.c src/iffparse.c src/dtformats.c
+      src/gfx.c src/intuition.c src/font8x8.c src/audio.c src/iffparse.c src/dtformats.c src/lha.c
 
 BUILD = build
 EXE   = ami68x
@@ -70,12 +70,16 @@ tests/cputest: tests/cputest.c $(CORE) src/cpu.h src/fpu.inc
 tests/jittest: tests/jittest.c $(CORE) src/cpu.h src/fpu.inc
 	$(CC) $(CFLAGS) -o $@ tests/jittest.c $(CORE) $(LDLIBS)
 
+tests/lhatest: tests/lhatest.c src/lha.c src/lha.h
+	$(CC) $(CFLAGS) -Isrc -o $@ tests/lhatest.c src/lha.c
+
 # Amiga test programs (needs gcc-m68k-linux-gnu and: pip install pyelftools)
 test-programs:
 	tests/build_all.sh
 
 # Run the self-checking Amiga programs with the JIT and with the interpreter
-check: ami68x
+check: ami68x tests/lhatest
+	tests/run_lha.sh
 	tests/run_all.sh
 	tests/run_all.sh -i
 
@@ -90,7 +94,7 @@ lvo:
 	python3 tools/gen_lvo.py > src/lvo_tables.c
 
 clean:
-	rm -rf build build-win ami68x ami68x.exe tests/cputest tests/jittest
+	rm -rf build build-win ami68x ami68x.exe tests/cputest tests/jittest tests/lhatest
 
 -include $(OBJ:.o=.d)
 

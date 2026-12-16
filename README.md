@@ -640,6 +640,56 @@ icone classiche vanno, ma alcune GlowIcon su uno schermo a 8 colori escono
 vuote. La `icon.library` di ami68x, usata di serie, mostra le GlowIcon a
 colori, anche su questo schermo.
 
+#### Temi di icone: NewIcons e GlowIcons da Aminet
+
+Con `-I` il Workbench (e ogni programma che usa icon.library) mostra le
+icone di un set al posto di quelle dei dischi. Il set può essere una
+cartella di file `.info` o direttamente l'archivio LhA come si scarica da
+Aminet, senza estrarlo: ami68x legge da sé gli archivi LhA (metodi
+`-lh0-`, `-lh5-`, `-lh6-`, `-lh7-`, intestazioni di livello 0, 1 e 2, CRC
+controllato). Per esempio:
+
+* **NewIcons 4.6** (Aminet `util/wb/NewIcons46.lha`, freeware, liberamente
+  distribuibile ad archivio intatto): le icone di tutto il Workbench
+  (cassetti, editor delle preferenze, Shell, Clock, i `def_` per dischi,
+  RAM, cassetti, programmi e progetti);
+* **StandardGlowIcons** (Aminet `pix/gicon/StandardGlowIcons.lha`): una
+  raccolta di migliaia di GlowIcon di vari autori, ordinata per categoria.
+
+```
+$ ami68x -L workbench.library -A LIBS=libs -M DF0=wb.adf -M DF1=extras.adf \
+         -I StandardGlowIcons.lha -I NewIcons46.lha DF0:C/LoadWB
+C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf -I NewIcons46.lha DF0:C/LoadWB
+```
+
+Si possono dare più set: si cerca prima nel primo, poi negli altri. La
+variabile `AMI68X_ICONS` fa lo stesso (i set separati da `;`), così il tema
+vale per ogni avvio. I set non sono inclusi in ami68x: si scaricano da
+Aminet, ognuno con la sua licenza.
+
+Come si sceglie l'icona: un'icona letta da disco prende l'immagine dell'icona
+del set con lo stesso nome (Prefs, Font, Shell, Clock...); se ce ne sono più
+d'una, quella le cui cartelle somigliano di più al percorso dell'icona
+(`Prefs/Font` preferisce `Prefs/Font.info` o `Preferences/1/Font.info` a un
+`Font.info` qualsiasi), e un cassetto o un disco prende solo l'icona di un
+cassetto o di un disco, un programma o un progetto solo quella di un
+programma o di un progetto. Le icone dei volumi usano `def_RAMdisk`/`RAM`
+per RAM:, `HD`/`Harddisk` per i volumi dell'host, `def_disk` per i
+dischetti; le stampanti, le keymap e i monitor di `Devs` anche
+`Printer`/`Keymap`/`Monitor`. Le icone inventate per i file senza `.info`
+(`GetDiskObjectNew`, `GetDefDiskObject`) sono `def_disk`, `def_drawer`,
+`def_tool`, `def_project`, `def_trashcan` del set. Un'icona che il set non
+ha resta la sua.
+
+L'icona tiene tutto il resto di suo (tipo, default tool, tool types, finestra
+del cassetto). Siccome le immagini del set sono di solito più grandi, le
+posizioni salvate per le icone originali vengono allargate in proporzione
+(righe e colonne del cassetto restano tali), e così la finestra del cassetto;
+ciò che `PutDiskObject` riscrive (Snapshot, Informazioni) è l'icona
+originale, con la sua immagine e la sua posizione se non è stata spostata:
+il tema non entra nei dischi. `-v` mostra quale file del set è stato scelto
+per ogni icona.
+
 Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
 a programma avviato, il `Delete` integrato della mini-shell lavora solo
 sull'host.
@@ -759,6 +809,10 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -n           avviato da un disco, non montare gli ADF/HDF della cartella
                corrente (Work:) come dischi in più
   -p           LoadWB da un disco: non avviare prima C:IPrefs del disco
+  -I set       mostra le icone di un set: una cartella di .info o un archivio
+               LhA, es. NewIcons46.lha o StandardGlowIcons.lha da Aminet;
+               ripetuto, i set seguenti fanno da riserva (anche
+               AMI68X_ICONS, i set separati da ';')
   -z N         scala delle finestre (default 2)
 ```
 
@@ -851,7 +905,8 @@ $ ./ami68x -t tests/bin/hello
 
 ```sh
 make test-programs   # compila i programmi Amiga di prova (gcc-m68k-linux-gnu, pyelftools)
-make check           # li esegue con il JIT e con l'interprete
+make check           # li esegue con il JIT e con l'interprete, più il lettore LhA
+                     # (archivi di ogni metodo e livello scritti da tools/gen_lha.py)
 make difftest        # CPU contro Musashi e JIT contro interprete
 ```
 
@@ -952,11 +1007,13 @@ src/iffparse.c       iffparse.library
 src/datatypes.inc    datatypes.library: classi picture e sound
 src/colorwheel.inc   colorwheel.gadget e gradientslider.gadget
 src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
+src/lha.c            lettura degli archivi LhA (i set di icone di Aminet)
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/lvo_tables.c     tabelle di salto generate dai file .fd
 libs/                workbench.library 40.5 di Cloanto (download gratuito, non di ami68x)
-tools/               gen_lvo.py, elf2hunk.py, mkadf.py (crea ADF/HDF), get-wblib.sh
+tools/               gen_lvo.py, elf2hunk.py, mkadf.py (crea ADF/HDF), gen_lha.py (archivi LhA
+                     per i test), gen_icon.py, get-wblib.sh
                      (scarica la workbench.library di Cloanto); tools/fd: .fd assenti da amitools
 tests/               difftest.py, jittest.c, cputest.c, programmi Amiga di prova
 ```

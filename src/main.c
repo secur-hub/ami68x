@@ -113,6 +113,10 @@ static void usage(void)
         "  -n            started from a disk, do not mount the ADF/HDF files of\n"
         "                the current directory (Work:) as further disks\n"
         "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n"
+        "  -I <set>      show the icons of an icon set: a directory of .info files\n"
+        "                or an LhA archive, e.g. NewIcons46.lha or StandardGlowIcons.lha\n"
+        "                from Aminet; repeat it to fall back to further sets\n"
+        "                (also AMI68X_ICONS, the sets separated by ';')\n"
         "  -b            menus in the bar on the window's title bar, as on the Amiga\n"
         "                (default: pop-up menus at the pointer)\n");
     exit(10);
@@ -200,11 +204,18 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
         else if (!strcmp(o, "-L") && i + 1 < argc) os_prefer_disk(argv[++i]);
         else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
+        else if (!strcmp(o, "-I") && i + 1 < argc) icon_theme_add(argv[++i]);
         else if (!strcmp(o, "-M") && i + 1 < argc && nmount < 16) mounts[nmount++] = argv[++i];
         else if (!strcmp(o, "-z") && i + 1 < argc) { extern int g_disp_scale; g_disp_scale = atoi(argv[++i]); if (g_disp_scale < 1) g_disp_scale = 1; }
         else usage();
     }
     if (i >= argc) usage();
+    const char *ienv = getenv("AMI68X_ICONS");
+    if (ienv && *ienv) {
+        char *dup = strdup(ienv), *save = NULL;
+        for (char *t = strtok_r(dup, ";", &save); t; t = strtok_r(NULL, ";", &save)) if (*t) icon_theme_add(t);
+        free(dup);
+    }
     if (fast_mb < 1 || fast_mb > 1024) fast_mb = 64;
     if (stack_kb < 4) stack_kb = 4;
 

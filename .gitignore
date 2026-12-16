@@ -9,3 +9,5 @@ build-win/
 ami68x.exe
 build-win-deps/
 ami68x-windows.zip
+tests/lhatest
+tests/*.d

@@ -12,6 +12,7 @@
  * A DiskObject read here is one guest allocation, freed by FreeDiskObject. */
 #include "os.h"
 #include "gfx.h"
+#include "lha.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 #include <ctype.h>
 #include <sys/stat.h>
+#include <dirent.h>
 
 #define DO_MAGIC 0xE310
 #define DO_GADGET 4
@@ -219,7 +221,7 @@ static int newicon_decode(const uint8_t *f, size_t len, cicon_t *ci)
 
 /* the icons whose planes are pictures of ours: what PutDiskObject writes
  * back is the original (its planar images and its FORM ICON), not that */
-typedef struct { uint32_t render, select, orender, oselect; int ow, oh, oflags; uint8_t *form; size_t formlen; } cdob_t;
+typedef struct { uint32_t render, select, orender, oselect; int ow, oh, oflags; int32_t ox, oy, sx, sy; int moved, dw, dh, sdw, sdh; uint8_t *form; size_t formlen; } cdob_t;
 #define MAXCDOB 1024
 static cdob_t cdobs[MAXCDOB];
 
@@ -261,13 +263,269 @@ static void color_planes(const uint32_t *img, int w, int h, uint32_t data)
         }
 }
 
-/* parse a .info file held in memory into guest memory */
-static uint32_t parse_icon(const uint8_t *f, size_t len)
+/* ------------------------------------------------------------------ */
+/* Icon themes (-I): a set of .info files, a directory or an LhA archive as
+ * Aminet has them (NewIcons, GlowIcons). An icon read from a disk shows the
+ * picture of the theme's icon of the same name, if there is one: of those,
+ * the one whose directories match the icon's own path the most. The icon
+ * keeps all the rest of its own (position, type, tool types), and what
+ * PutDiskObject writes back is its own images. The icons made up for files
+ * without one are the theme's def_disk, def_drawer, def_tool... */
+
+typedef struct { char *key, *path; const char *base; int src, ent; } tent_t;
+typedef struct { char *root; uint8_t *arc; size_t len; lha_entry_t *ents; int nents; } tsrc_t;
+#define MAXTSRC 8
+static tsrc_t tsrcs[MAXTSRC];
+static int ntsrcs;
+static tent_t *tents;
+static int ntents, captents;
+
+static void theme_add_entry(int src, int ent, const char *rel)
 {
-    if (len < DO_SIZE || be16(f) != DO_MAGIC) return 0;
+    size_t n = strlen(rel);
+    if (n < 6 || strcasecmp(rel + n - 5, ".info")) return;
+    if (ntents == captents) { captents = captents ? captents * 2 : 1024; tents = realloc(tents, sizeof *tents * (size_t)captents); }
+    tent_t *t = &tents[ntents++];
+    t->path = strdup(rel);
+    t->key = malloc(n - 4);
+    for (size_t i = 0; i < n - 5; i++) t->key[i] = (char)tolower((unsigned char)(rel[i] == '\\' ? '/' : rel[i]));
+    t->key[n - 5] = 0;
+    const char *sl = strrchr(t->key, '/');
+    t->base = sl ? sl + 1 : t->key;
+    t->src = src; t->ent = ent;
+}
+
+static void theme_walk(int src, const char *dir, const char *rel, int depth)
+{
+    char p[2048], r[1024];
+    snprintf(p, sizeof p, "%s%s%s", dir, *rel ? "/" : "", rel);
+    DIR *d = opendir(p);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        snprintf(r, sizeof r, "%s%s%s", rel, *rel ? "/" : "", e->d_name);
+        snprintf(p, sizeof p, "%s/%s", dir, r);
+        struct stat st;
+        if (stat(p, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth < 12) theme_walk(src, dir, r, depth + 1); }
+        else theme_add_entry(src, -1, r);
+    }
+    closedir(d);
+}
+
+/* -I path: a directory of icons or an LhA archive; the first given wins */
+int icon_theme_add(const char *path)
+{
+    if (ntsrcs == MAXTSRC) { warn("icons: at most %d icon sets", MAXTSRC); return 0; }
+    struct stat st;
+    if (stat(path, &st)) { warn("icons: %s not found", path); return 0; }
+    tsrc_t *s = &tsrcs[ntsrcs];
+    memset(s, 0, sizeof *s);
+    int before = ntents;
+    if (S_ISDIR(st.st_mode)) {
+        s->root = strdup(path);
+        theme_walk(ntsrcs, path, "", 0);
+    } else {
+        FILE *f = fopen(path, "rb");
+        if (!f) { warn("icons: cannot read %s", path); return 0; }
+        s->len = (size_t)st.st_size;
+        s->arc = malloc(s->len ? s->len : 1);
+        if (fread(s->arc, 1, s->len, f) != s->len) s->len = 0;
+        fclose(f);
+        s->nents = lha_index(s->arc, s->len, &s->ents);
+        if (s->nents <= 0) { warn("icons: %s is not an LhA archive", path); free(s->arc); return 0; }
+        for (int i = 0; i < s->nents; i++) theme_add_entry(ntsrcs, i, s->ents[i].name);
+    }
+    if (ntents == before) { warn("icons: no .info files in %s", path); return 0; }
+    if (g_verbose) warn("icons: %d icons in %s", ntents - before, path);
+    ntsrcs++;
+    return 1;
+}
+
+static uint8_t *theme_read(const tent_t *t, size_t *len)
+{
+    tsrc_t *s = &tsrcs[t->src];
+    if (t->ent >= 0) { *len = s->ents[t->ent].orig; return lha_extract(s->arc, &s->ents[t->ent]); }
+    char p[2048];
+    snprintf(p, sizeof p, "%s/%s", s->root, t->path);
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *b = n > 0 ? malloc((size_t)n) : NULL;
+    *len = b ? fread(b, 1, (size_t)n, f) : 0;
+    fclose(f);
+    return b;
+}
+
+/* a directory of the icon's path in a theme's, by another name: sets
+ * sorted by kind call Prefs Preferences, programs Applications */
+static int theme_dir_in(const char *key, const char *d)
+{
+    static const char *const syn[][2] = { { "prefs", "preferences" }, { "tools", "applications" }, { "utilities", "applications" },
+                                          { "system", "applications" }, { "c", "applications" } };
+    const char *alt[4] = { d, NULL, NULL, NULL };
+    int na = 1;
+    for (size_t i = 0; i < sizeof syn / sizeof syn[0] && na < 4; i++) if (!strcmp(d, syn[i][0])) alt[na++] = syn[i][1];
+    for (int a = 0; a < na; a++) {
+        size_t l = strlen(alt[a]);
+        for (const char *p = key; p; p = strchr(p, '/'), p = p ? p + 1 : NULL)
+            if (!strncmp(p, alt[a], l) && p[l] == '/') return 1;
+    }
+    return 0;
+}
+
+/* how well a theme's icon fits the icon's path: ten for each of the
+ * directories it is in that the theme's is in too, from the innermost; one
+ * for each of them that is anywhere in the theme's path */
+static int theme_score(const tent_t *t, char *const *dirs, int nd)
+{
+    int sc = 0;
+    const char *end = t->base > t->key ? t->base - 1 : t->key;
+    for (int k = nd - 1; k >= 0 && end > t->key; k--) {
+        const char *st = end;
+        while (st > t->key && st[-1] != '/') st--;
+        size_t l = (size_t)(end - st);
+        if (strlen(dirs[k]) != l || strncmp(st, dirs[k], l)) break;
+        sc += 10;
+        end = st > t->key ? st - 1 : t->key;
+    }
+    for (int k = 0; k < nd; k++) sc += theme_dir_in(t->key, dirs[k]);
+    return sc;
+}
+
+/* the picture of a theme's icon; group 0, a disk or drawer, only takes a
+ * disk's or a drawer's, 1, a tool or project, only a tool's or project's,
+ * 2 only a disk's, -1 any */
+static int theme_try(const tent_t *t, int group, cicon_t *ci, uint8_t **raw, size_t *rawlen)
+{
+    size_t len = 0;
+    uint8_t *b = theme_read(t, &len);
+    if (!b) return 0;
+    int ok = len >= DO_SIZE && be16(b) == DO_MAGIC;
+    if (ok && group >= 0) ok = group == 2 ? b[DO_TYPE] == 1 : (b[DO_TYPE] == 3 || b[DO_TYPE] == 4) == (group == 1);
+    if (ok) {
+        size_t fp, fl;
+        memset(ci, 0, sizeof *ci);
+        if (!glow_decode(b, len, ci, &fp, &fl)) { cicon_free(ci); if (!newicon_decode(b, len, ci)) { cicon_free(ci); ok = 0; } }
+    }
+    if (ok && raw) { *raw = b; *rawlen = len; } else free(b);
+    return ok;
+}
+
+typedef struct { int i, sc; } tcand_t;
+static int tcand_cmp(const void *a, const void *b)
+{
+    const tcand_t *x = a, *y = b;
+    return x->sc != y->sc ? y->sc - x->sc : x->i - y->i;
+}
+
+/* the best icon called 'name' (lower case) of one set */
+static int theme_find_in(int src, const char *name, char *const *dirs, int nd, int group, cicon_t *ci, uint8_t **raw, size_t *rawlen)
+{
+    tcand_t c[64];
+    int n = 0;
+    for (int i = 0; i < ntents && n < 64; i++)
+        if (tents[i].src == src && !strcmp(tents[i].base, name)) { c[n].i = i; c[n].sc = theme_score(&tents[i], dirs, nd); n++; }
+    qsort(c, (size_t)n, sizeof *c, tcand_cmp);
+    for (int k = 0; k < n; k++)
+        if (theme_try(&tents[c[k].i], group, ci, raw, rawlen)) {
+            if (g_verbose) warn("icons: %s: %s", name, tents[c[k].i].path);
+            return 1;
+        }
+    return 0;
+}
+
+/* the first of the names found in the first set that has one */
+static int theme_find(const char *const *names, char *const *dirs, int nd, int group, cicon_t *ci, uint8_t **raw, size_t *rawlen)
+{
+    for (int s = 0; s < ntsrcs; s++)
+        for (int k = 0; names[k]; k++)
+            if (theme_find_in(s, names[k], dirs, nd, group, ci, raw, rawlen)) return 1;
+    return 0;
+}
+
+/* the theme's picture for the icon of the Amiga file 'name' of type 'type' */
+static int theme_lookup(const char *name, int type, cicon_t *ci)
+{
+    if (!ntsrcs) return 0;
+    char full[1024], low[1024];
+    if (strchr(name, ':')) snprintf(full, sizeof full, "%s", name);
+    else {
+        char cd[512];
+        dos_cur_dir_name(cd, sizeof cd);
+        size_t l = strlen(cd);
+        snprintf(full, sizeof full, "%s%s%s", cd, l && cd[l - 1] != ':' && cd[l - 1] != '/' && *name ? "/" : "", name);
+    }
+    const char *colon = strchr(full, ':');
+    char vol[256];
+    snprintf(vol, sizeof vol, "%.*s", (int)(colon - full), full);
+    size_t j = 0;
+    for (const char *p = colon + 1; *p && j + 1 < sizeof low; p++) low[j++] = (char)tolower((unsigned char)*p);
+    low[j] = 0;
+    char *dirs[32], *save = NULL;
+    int nd = 0;
+    for (char *t = strtok_r(low, "/", &save); t && nd < 32; t = strtok_r(NULL, "/", &save)) {
+        if (!strcmp(t, "")) continue;
+        dirs[nd++] = t;
+    }
+    if (!nd) return 0;
+    const char *base = dirs[--nd];
+    int group = type == 3 || type == 4;
+    if (!nd && !strcmp(base, "disk")) {                /* a volume's own icon */
+        static const char *const ram[] = { "ramdisk", "def_ramdisk", "ram", "ram disk", "def_ram1", NULL };
+        static const char *const hd[] = { "hd-system", "hd", "harddisk", "amigahdisk", "def_harddisk", "def_disk", "disk", NULL };
+        static const char *const fd[] = { "def_disk", "disk", "df0", NULL };
+        char rv[300];
+        snprintf(rv, sizeof rv, "%s:", vol);
+        char *hv = dos_to_host(rv), *hr = dos_to_host("RAM:");
+        struct stat st;
+        int isram = !strcasecmp(vol, "RAM") || !strcasecmp(vol, "Ram Disk") || (hv && hr && !strcmp(hv, hr));
+        int ishost = hv && stat(hv, &st) == 0 && S_ISDIR(st.st_mode);
+        free(hv); free(hr);
+        const char *const *names = isram ? ram : ishost ? hd : fd;
+        for (int s = 0; s < ntsrcs; s++)                /* each name a disk's icon first, then any */
+            for (int k = 0; names[k]; k++)
+                if (theme_find_in(s, names[k], dirs, nd, 2, ci, NULL, NULL) || theme_find_in(s, names[k], dirs, nd, -1, ci, NULL, NULL)) return 1;
+        return 0;
+    }
+    const char *names[4] = { base, NULL, NULL, NULL };
+    char sing[64];
+    int k = 1;
+    if (!strcmp(base, "trashcan")) { names[k++] = "trash"; names[k++] = "def_trashcan"; }
+    else if (nd && type == 4) {                        /* Devs/Printers/Generic: a printer */
+        size_t l = strlen(dirs[nd - 1]);
+        if (l > 2 && l < sizeof sing && dirs[nd - 1][l - 1] == 's') { snprintf(sing, sizeof sing, "%.*s", (int)l - 1, dirs[nd - 1]); names[k++] = sing; }
+    }
+    return theme_find(names, dirs, nd, group, ci, NULL, NULL);
+}
+
+/* the theme's icon for a made-up one of type 'type' */
+static uint8_t *theme_default(int type, size_t *len)
+{
+    static const char *const disk[] = { "def_disk", NULL }, *const drawer[] = { "def_drawer", NULL },
+        *const tool[] = { "def_tool", NULL }, *const project[] = { "def_project", NULL },
+        *const trash[] = { "def_trashcan", "trashcan", "trash", NULL }, *const kick[] = { "def_kick", NULL };
+    const char *const *names = type == 1 ? disk : type == 2 ? drawer : type == 3 ? tool : type == 5 ? trash : type == 7 ? kick : project;
+    cicon_t ci;
+    uint8_t *raw = NULL;
+    if (!ntsrcs || !theme_find(names, NULL, 0, type == 3 || type == 4, &ci, &raw, len)) return NULL;
+    cicon_free(&ci);
+    return raw;
+}
+
+/* parse a .info file held in memory into guest memory; 'theme', when it
+ * holds a picture, is shown in place of the icon's own (and is taken) */
+static uint32_t parse_icon(const uint8_t *f, size_t len, cicon_t *theme)
+{
+    if (len < DO_SIZE || be16(f) != DO_MAGIC) { if (theme) cicon_free(theme); return 0; }
     cicon_t ci = { 0 };
     size_t formpos = 0, formlen = 0;
     if (!glow_decode(f, len, &ci, &formpos, &formlen)) { cicon_free(&ci); formlen = 0; if (!newicon_decode(f, len, &ci)) cicon_free(&ci); }
+    int themed = theme && theme->img[0];
+    if (themed) { cicon_free(&ci); ci = *theme; memset(theme, 0, sizeof *theme); }
     if (ci.img[0] && !ci.img[1]) {                     /* selected: the picture a little darker */
         ci.img[1] = malloc((size_t)ci.w * ci.h * 4);
         for (size_t k = 0; k < (size_t)ci.w * ci.h; k++) {
@@ -389,6 +647,31 @@ static uint32_t parse_icon(const uint8_t *f, size_t len)
         wr16(dob + DO_GADGET + 8, (uint32_t)ci.w);
         wr16(dob + DO_GADGET + 10, (uint32_t)ci.h);
         wr16(dob + DO_GADGET + 12, (rd16(dob + DO_GADGET + 12) & ~3u) | 2);   /* GFLG_GADGHIMAGE */
+        if (themed && cd) {
+            /* the places were chosen for the icon's own picture: spread out
+               as much as the theme's is bigger (rows and columns of the
+               drawer stay rows and columns); what is written back is the
+               original place, unless the icon was moved */
+            int32_t x = (int32_t)rd32(dob + DO_CURRENTX), y = (int32_t)rd32(dob + DO_CURRENTY);
+            cd->ox = cd->sx = x; cd->oy = cd->sy = y; cd->moved = 1;
+            if ((uint32_t)x != NO_ICON_POSITION && (uint32_t)y != NO_ICON_POSITION) {
+                int64_t nx = (int64_t)x * (ci.w + 16) / (cd->ow + 16), ny = (int64_t)y * (ci.h + 12) / (cd->oh + 12);
+                cd->sx = nx > x ? (int32_t)nx : x; cd->sy = ny > y ? (int32_t)ny : y;
+                wr32(dob + DO_CURRENTX, (uint32_t)cd->sx);
+                wr32(dob + DO_CURRENTY, (uint32_t)cd->sy);
+            }
+            uint32_t dd = rd32(dob + DO_DRAWERDATA);
+            if (dd) {                                  /* its window, for icons as big as this */
+                cd->dw = cd->sdw = (int)rd16(dd + 4); cd->dh = cd->sdh = (int)rd16(dd + 6);
+                int nw = cd->dw * (ci.w + 16) / (cd->ow + 16), nh = cd->dh * (ci.h + 12) / (cd->oh + 12);
+                if (nw > cd->dw) cd->sdw = nw < 640 ? nw : 640;
+                if (nh > cd->dh) cd->sdh = nh < 400 ? nh : 400;
+                if (cd->sdw < cd->dw) cd->sdw = cd->dw;
+                if (cd->sdh < cd->dh) cd->sdh = cd->dh;
+                wr16(dd + 4, (uint32_t)cd->sdw);
+                wr16(dd + 6, (uint32_t)cd->sdh);
+            }
+        }
         cicon_free(&ci);
     }
     register_dobj(dob, a.size);
@@ -409,14 +692,37 @@ uint32_t icon_get(const char *name)
     int err = 0;
     uint8_t *b = dos_read_file(path, &len, &err);   /* on the host or on a disk image */
     if (!b) { dos_ioerr_set(205); return 0; }       /* ERROR_OBJECT_NOT_FOUND */
-    uint32_t d = parse_icon(b, len);
+    cicon_t th = { 0 };
+    if (len > DO_TYPE) theme_lookup(name, b[DO_TYPE], &th);
+    uint32_t d = parse_icon(b, len, &th);
     free(b);
     return d;
 }
 
 /* --- default icons: a simple framed picture, 2 planes --- */
 
+static uint32_t default_icon_plain(int type);
+
+/* a made-up icon: the theme's, if one has it (no position, tool or tool types) */
 static uint32_t default_icon(int type)
+{
+    size_t len = 0;
+    uint8_t *b = theme_default(type, &len);
+    if (b && (type == 1 || type == 2 || type == 5) && !be32(b + DO_DRAWERDATA)) { free(b); b = NULL; }   /* a drawer needs its window */
+    uint32_t dob = b ? parse_icon(b, len, NULL) : 0;
+    free(b);
+    if (!dob) return default_icon_plain(type);
+    wr8(dob + DO_TYPE, (uint32_t)type);
+    wr32(dob + DO_CURRENTX, NO_ICON_POSITION);
+    wr32(dob + DO_CURRENTY, NO_ICON_POSITION);
+    wr32(dob + DO_DEFAULTTOOL, 0);
+    wr32(dob + DO_TOOLTYPES, 0);
+    wr32(dob + DO_TOOLWINDOW, 0);
+    if (type == 3 && rd32(dob + DO_STACKSIZE) < 4096) wr32(dob + DO_STACKSIZE, 4096);
+    return dob;
+}
+
+static uint32_t default_icon_plain(int type)
 {
     static const char *art[] = {
         "################################",
@@ -503,8 +809,20 @@ static int icon_put(const char *name, uint32_t dob)
             o.b[DO_GADGET + G_RENDER + k] = r ? 0xAA : 0;
             o.b[DO_GADGET + G_SELECT + k] = sel ? 0xAA : 0;
         }
+        if (cd->moved && (int32_t)rd32(dob + DO_CURRENTX) == cd->sx && (int32_t)rd32(dob + DO_CURRENTY) == cd->sy)   /* not moved: its own place */
+            for (int k = 0; k < 4; k++) {
+                o.b[DO_CURRENTX + k] = (uint8_t)((uint32_t)cd->ox >> (24 - 8 * k));
+                o.b[DO_CURRENTY + k] = (uint8_t)((uint32_t)cd->oy >> (24 - 8 * k));
+            }
     }
-    if (dd) ob_guest(&o, dd, 56);
+    if (dd) {
+        size_t at = o.n;
+        ob_guest(&o, dd, 56);
+        if (cd && cd->moved && (int)rd16(dd + 4) == cd->sdw && (int)rd16(dd + 6) == cd->sdh) {   /* not resized: its own size */
+            o.b[at + 4] = (uint8_t)(cd->dw >> 8); o.b[at + 5] = (uint8_t)cd->dw;
+            o.b[at + 6] = (uint8_t)(cd->dh >> 8); o.b[at + 7] = (uint8_t)cd->dh;
+        }
+    }
     uint32_t imgs[2] = { r, sel };
     for (int k = 0; k < 2; k++) {
         uint32_t im = imgs[k];
