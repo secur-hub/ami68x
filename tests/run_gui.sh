@@ -185,9 +185,11 @@ done
 
 # window backgrounds: a WA_BackFill hook tiling a bitmap as workbench.library
 # does (BltBitMap at screen coordinates), EraseRect through it, the frame left
-# alone; the public screen list; file notification by signal and by message
-out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none timeout 30 "$A" sfondi 2>/dev/null)
-for e in "schermi pubblici: Workbench trovato" "hook chiamato: si, RastPort senza layer: si" \
+# alone; the public screen list; file notification by signal and by message;
+# a GADGHCOMP gadget complemented while pressed and restored on release, over
+# imagery the program drew; cli_Module holds the running command's seglist
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="400:down:40:30;900:up:40:30" timeout 30 "$A" sfondi 2>/dev/null)
+for e in "cli_Module: il comando stesso" "gadget premuto: 4" "gadget rilasciato: 3" "schermi pubblici: Workbench trovato" "hook chiamato: si, RastPort senza layer: si" \
          "sfondo: 2, punto della piastrella: 3" "cornice intatta: si" "dopo RectFill: 1" "dopo EraseRect: 2 (hook chiamato)" \
          "StartNotify (segnale): si" "segnale senza modifiche: no" "segnale dopo la scrittura: si" "StartNotify (messaggio): si" \
          "messaggio iniziale: classe 40000000, codice 1234, richiesta giusta" "messaggio dopo DeleteFile: si" "fine"; do

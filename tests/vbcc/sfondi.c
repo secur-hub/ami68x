@@ -1,7 +1,10 @@
 /* window backgrounds: a WA_BackFill hook that tiles a bitmap the way
  * workbench.library does (BltBitMap into the RastPort's BitMap, at screen
  * coordinates), EraseRect going through it; the public screen list; file
- * notification (StartNotify) by signal and by message, as IPrefs uses it */
+ * notification (StartNotify) by signal and by message, as IPrefs uses it;
+ * a GADGHCOMP gadget over imagery the program drew (WBPattern's presets)
+ * complemented while pressed and restored after; cli_Module, where a
+ * program that detaches from its shell (IPrefs) finds its own segments */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <intuition/intuition.h>
@@ -9,6 +12,7 @@
 #include <graphics/gfx.h>
 #include <dos/dos.h>
 #include <dos/notify.h>
+#include <dos/dosextens.h>
 #include <utility/hooks.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -84,7 +88,57 @@ static void notifiche(void)
     DeleteMsgPort(port);
 }
 
-int main(void)
+/* wait up to 3 seconds for an IDCMP message of this class */
+static int aspetta(struct Window *w, ULONG classe)
+{
+    int i;
+    for (i = 0; i < 150; i++) {
+        struct IntuiMessage *m;
+        while ((m = (struct IntuiMessage *)GetMsg(w->UserPort))) {
+            ULONG c = m->Class;
+            ReplyMsg(&m->ExecMessage);
+            if (c == classe) return 1;
+        }
+        Delay(1);
+    }
+    return 0;
+}
+
+static void gadget(void)
+{
+    static struct Gadget g;
+    struct Window *w;
+    g.LeftEdge = 20; g.TopEdge = 20; g.Width = 40; g.Height = 20;
+    g.Flags = GFLG_GADGHCOMP; g.Activation = GACT_IMMEDIATE | GACT_RELVERIFY; g.GadgetType = GTYP_BOOLGADGET;
+    w = OpenWindowTags(NULL, WA_Left, 40, WA_Top, 40, WA_Width, 120, WA_Height, 60, WA_Title, (ULONG)"Gadget",
+                       WA_DragBar, TRUE, WA_Activate, TRUE, WA_Gadgets, (ULONG)&g,
+                       WA_IDCMP, IDCMP_GADGETDOWN | IDCMP_GADGETUP, TAG_DONE);
+    if (!w) { printf("finestra del gadget non aperta\n"); return; }
+    SetAPen(w->RPort, 3);
+    RectFill(w->RPort, 20, 20, 59, 39);            /* the program draws the gadget's imagery */
+    if (aspetta(w, IDCMP_GADGETDOWN)) printf("gadget premuto: %ld\n", (long)ReadPixel(w->RPort, 40, 30));
+    else printf("gadget premuto: nessun messaggio\n");
+    if (aspetta(w, IDCMP_GADGETUP)) printf("gadget rilasciato: %ld\n", (long)ReadPixel(w->RPort, 40, 30));
+    else printf("gadget rilasciato: nessun messaggio\n");
+    CloseWindow(w);
+}
+
+/* run as a command (sfondi modulo): is cli_Module this program's seglist? */
+static int modulo(void)
+{
+    struct CommandLineInterface *cli = Cli();
+    BPTR s = cli ? cli->cli_Module : 0;
+    int mio = 0;
+    while (s) {
+        ULONG *seg = (ULONG *)BADDR(s);
+        if ((ULONG)modulo >= (ULONG)seg && (ULONG)modulo < (ULONG)seg + seg[-1]) mio = 1;
+        s = (BPTR)seg[0];
+    }
+    printf("cli_Module: %s\n", mio ? "il comando stesso" : "altro");
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     struct Hook hook;
     struct RastPort trp;
@@ -93,9 +147,12 @@ int main(void)
     struct PubScreenNode *psn;
     struct Screen *wb;
     int x, y, bl, bt;
+    if (argc > 1 && !strcmp(argv[1], "modulo")) return modulo();
     IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
     GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 39);
     if (!IntuitionBase || !GfxBase) { printf("librerie mancanti\n"); return 20; }
+    if (SystemTagList((STRPTR)"PROGDIR:sfondi modulo", NULL) != 0) printf("cli_Module: comando non avviato\n");
+    gadget();
 
     wb = LockPubScreen((STRPTR)"Workbench");
     l = LockPubScreenList();

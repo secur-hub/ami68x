@@ -2842,6 +2842,10 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
     uint32_t old_lo = rd32(pr + TC_SPLOWER), old_hi = rd32(pr + TC_SPUPPER);
     uint32_t old_sigalloc = rd32(pr + TC_SIGALLOC), old_ret = rd32(pr + PR_RETURNADDR);
     uint32_t old_cmdname = cli ? rd32(cli + CLI_COMMANDNAME) : 0;
+    uint32_t old_module = cli ? rd32(cli + CLI_MODULE) : 0;
+    /* cli_Module: the command's seglist; a program that detaches (cback)
+       takes its segments from there and clears it, so they stay loaded */
+    if (cli && !res) wr32(cli + CLI_MODULE, seg);
 
     /* set up the child */
     size_t al = strlen(args);
@@ -2912,7 +2916,9 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
     mem_free(gargs, (uint32_t)al + 2);
     mem_free(stack, stacksize);
     if (res) wr32(res + 4, rd32(res + 4) - 1);
-    else unload_seg(seg);                     /* also drops its translated code */
+    else if (!cli) unload_seg(seg);           /* also drops its translated code */
+    else if (rd32(cli + CLI_MODULE)) unload_seg(rd32(cli + CLI_MODULE));   /* what the program left there */
+    if (cli && !res) wr32(cli + CLI_MODULE, old_module);
     free(arg_line);
     arg_line = old_line;
     free(prog_name);
@@ -3334,7 +3340,7 @@ static void notify_changed(const char *hostpath)
     char *c = canon_path(hostpath), *dir = strdup(c), *sl = strrchr(dir, '/');
     if (sl) *sl = 0;
     for (int i = 0; i < MAXNOTIFY; i++)
-        if (notes[i].nr && notes[i].path && (!strcmp(notes[i].path, c) || !strcmp(notes[i].path, dir)))
+        if (notes[i].nr && notes[i].path && (!strcasecmp(notes[i].path, c) || !strcasecmp(notes[i].path, dir)))   /* Amiga names: any case */
             notify_send(&notes[i]);
     free(c);
     free(dir);
