@@ -2,7 +2,7 @@
 
 <p align="center"><img src="dist/logo/ami68x.png" width="200" alt="ami68x"></p>
 
-# ami68x — a "Rosetta" for Amiga programs
+# Run Amiga Native on Windows and macOS X on Intel
 
 ami68x runs AmigaOS 68k programs (*hunk* executables) directly on Linux x86-64.
 It does not emulate a whole Amiga the way UAE does: it works like Rosetta on the Mac.
