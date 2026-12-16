@@ -249,7 +249,8 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   (immagini, default tool, tooltype, dati del cassetto): `GetDiskObject`,
   `GetDiskObjectNew` (icona predefinita del tipo giusto se manca),
   `PutDiskObject`, `DeleteDiskObject`, `GetDefDiskObject`, `FindToolType`,
-  `MatchToolValue`. `tools/gen_icon.py` crea file `.info` per le prove.
+  `MatchToolValue`. `tools/gen_icon.py` crea file `.info` per le prove
+  (con `--glow` o `--newicon` anche a colori).
 * **Requester ASL** (`AllocAslRequest`, `AslRequest`, `FreeAslRequest` e
   le vecchie `AllocFileRequest`/`RequestFile`): sono vere finestre Intuition
   costruite con i gadget GadTools, ridimensionabili.
@@ -528,7 +529,23 @@ Workbench funzionano:
 * **le icone si trascinano**: i GEL di graphics (`InitGels`, `AddBob`,
   `SortGList`, `DrawGList`, `RemIBob`...) mostrano il Bob dell'icona in una
   finestra trasparente che segue il mouse, e il Workbench la sposta o la
-  copia dove la lasci;
+  copia dove la lasci. Finché il tasto è premuto il mouse resta alla
+  finestra che ha ricevuto la pressione, come su Amiga: il trascinamento
+  segue il puntatore anche fuori dalle finestre Amiga e il rilascio arriva
+  sempre;
+* **icone a colori**: le GlowIcon (il formato delle icone di AmigaOS 3.5 e
+  3.2, con fino a 256 colori propri) e le NewIcons si vedono nei loro colori
+  veri, con la trasparenza, anche mentre si trascinano; l'icona scelta è la
+  seconda immagine o, se manca, la prima scurita. Non serve Picasso96 né
+  uno schermo a più colori: ami68x disegna l'immagine a colori direttamente
+  nella finestra host, e ai programmi resta un'immagine a 8 colori con le
+  penne più vicine. `PutDiskObject` (Snapshot, Informazioni) conserva la
+  parte a colori. Il Workbench 3.1 disegna comunque la cornice delle icone;
+  le icone PNG di AmigaOS 4 e AROS non sono ancora lette;
+* **gadget di zoom**: le finestre con il gadget di ridimensionamento e
+  quello di profondità hanno anche lo zoom (come su AmigaOS), che alterna
+  la misura attuale con quella data da `WA_Zoom` o con la minima;
+  `ZipWindow` fa lo stesso;
 * **Shell** dal cassetto System: la shell ha `CD`, `Echo`, `Prompt`,
   `EndCLI`/`EndShell`, `Why`, `NewShell`/`NewCLI` integrati, e gli altri
   comandi vengono da C: del dischetto;
@@ -564,7 +581,7 @@ Keunecke, Aminet `util/libs/IconLib_46.4.lha`, vedi `libs/LEGGIMI.txt`):
 `-L icon.library` la usa al posto di quella di ami68x. È sperimentale: le
 icone classiche vanno, ma alcune GlowIcon su uno schermo a 8 colori escono
 vuote. La `icon.library` di ami68x, usata di serie, mostra le GlowIcon a
-colori.
+colori, anche su questo schermo.
 
 Limiti: niente `DOS\6`/`DOS\7` (nomi lunghi), niente cambio di dischetto
 a programma avviato, il `Delete` integrato della mini-shell lavora solo

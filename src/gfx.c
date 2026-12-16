@@ -993,6 +993,8 @@ void gfx_rp_rgb_pixels(uint32_t rp, int x, int y, int w, int h, const uint32_t *
         }
 }
 
+static int blit_color(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint8_t m);
+
 /* Intuition Image: planar data with PlanePick / PlaneOnOff */
 void gfx_rp_image(uint32_t rp, uint32_t img, int x, int y)
 {
@@ -1005,6 +1007,14 @@ void gfx_rp_image(uint32_t rp, uint32_t img, int x, int y)
         int pick = rd8(img + 14), onoff = rd8(img + 15);
         if (w <= 0 || h <= 0 || depth < 0 || depth > 8) continue;
         uint32_t wpr = (uint32_t)(w + 15) / 16 * 2, plane_size = wpr * (uint32_t)h;
+        if (data && depth > 0 && (pick & ((1 << depth) - 1)) == (1 << depth) - 1 && !onoff) {   /* a colour icon's image */
+            tgt_t s;
+            memset(&s, 0, sizeof s);
+            s.bpr = wpr; s.depth = depth; s.mask = 0xFF;
+            for (int i = 0; i < depth; i++) s.planes[i] = data + (uint32_t)i * plane_size;
+            s.x1 = w - 1; s.y1 = h - 1;
+            if (blit_color(&s, 0, 0, &t, ix, iy, w, h, 0xC0)) continue;
+        }
         for (int py = 0; py < h; py++)
             for (int px = 0; px < w; px++) {
                 int pen = 0, plane = 0;
@@ -2087,10 +2097,136 @@ static uint32_t minterm_op(uint32_t m, uint32_t sv, uint32_t dv)
     return r;
 }
 
+/* ------------------------------------------------------------------ */
+/* Colour pictures behind planar images (colour icons): icon.library
+ * registers the true-colour picture of an image whose planes it made; a
+ * copy of those planes to a window draws the picture instead, with its
+ * transparency. The planes are checked (a hash) before each use, so memory
+ * used again for something else is never mistaken for the icon. */
+
+typedef struct { uint32_t plane0; int w, h, depth; uint32_t hash; uint32_t *argb; int composite; } cimg_t;
+/* composite: planes a picture was copied into; elsewhere they show their pens */
+#define MAXCIMG 2048
+static cimg_t cimgs[MAXCIMG];
+static int ncimg;
+
+static uint32_t planes_hash(uint32_t plane0, int w, int h, int depth)
+{
+    uint32_t n = (uint32_t)((w + 15) / 16 * 2 * h * depth), x = 2166136261u;
+    if (!mem_valid(plane0, n)) return 0;
+    for (uint32_t i = 0; i < n; i++) x = (x ^ rd8(plane0 + i)) * 16777619u;
+    return x | 1;
+}
+
+void gfx_color_image_add(uint32_t plane0, int w, int h, int depth, const uint32_t *argb)
+{
+    if (!plane0 || w <= 0 || h <= 0) return;
+    cimg_t *c = NULL;
+    for (int i = 0; i < ncimg && !c; i++) if (!cimgs[i].plane0 || cimgs[i].plane0 == plane0) c = &cimgs[i];
+    if (!c && ncimg < MAXCIMG) c = &cimgs[ncimg++];
+    if (!c) return;
+    free(c->argb);
+    c->plane0 = plane0; c->w = w; c->h = h; c->depth = depth;
+    c->hash = planes_hash(plane0, w, h, depth);
+    c->argb = malloc((size_t)w * h * 4);
+    memcpy(c->argb, argb, (size_t)w * h * 4);
+    c->composite = 0;
+}
+
+void gfx_color_image_forget(uint32_t lo, uint32_t hi)
+{
+    for (int i = 0; i < ncimg; i++)
+        if (cimgs[i].plane0 && cimgs[i].plane0 >= lo && cimgs[i].plane0 < hi) { free(cimgs[i].argb); cimgs[i].argb = NULL; cimgs[i].plane0 = 0; }
+}
+
+static cimg_t *cimg_find(uint32_t plane0, int depth)
+{
+    if (!plane0 || !ncimg) return NULL;
+    for (int i = 0; i < ncimg; i++)
+        if (cimgs[i].plane0 == plane0 && cimgs[i].depth <= depth) {
+            if (planes_hash(plane0, cimgs[i].w, cimgs[i].h, cimgs[i].depth) == cimgs[i].hash) return &cimgs[i];
+            free(cimgs[i].argb); cimgs[i].argb = NULL; cimgs[i].plane0 = 0;   /* the memory holds something else now */
+            return NULL;
+        }
+    return NULL;
+}
+
+/* the picture behind planes, for a Bob: its size and ARGB pixels */
+const uint32_t *gfx_color_image(uint32_t plane0, int depth, int *w, int *h)
+{
+    cimg_t *c = cimg_find(plane0, depth);
+    if (!c) return NULL;
+    *w = c->w; *h = c->h;
+    return c->argb;
+}
+
+/* a palette canvas that is to show true colour gets its colour layer */
+static void canvas_want_rgb(canvas_t *cv)
+{
+    if (cv->rgb) return;
+    const uint32_t *pal = cv->scr ? cv->scr->pal : default_pal();
+    cv->rgb = malloc((size_t)cv->w * cv->h * 4);
+    for (size_t i = 0; i < (size_t)cv->w * cv->h; i++) cv->rgb[i] = pal[cv->pix[i]];
+}
+
+/* the picture of a colour image, where its planes are copied to a canvas */
+static int blit_color(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint8_t m)
+{
+    if (s->cv || s->cbuf || d->cbuf || m != 0xC0) return 0;
+    cimg_t *c = cimg_find(s->planes[0], s->depth);
+    if (!c || (int)s->bpr != (c->w + 15) / 16 * 2) return 0;
+    if (!d->cv) {
+        /* into planes (a Bob's, say): the planes are copied as ever, and the
+           picture goes along with them, where a copy of it would show */
+        if (!d->planes[0] || d->bpr == 0 || d->bpr > 512 || d->y1 < 0 || d->y1 >= 2048) return 0;
+        int dw = (int)d->bpr * 8, dh = d->y1 + 1;
+        uint32_t *argb = NULL;
+        cimg_t *o = cimg_find(d->planes[0], d->depth);
+        if (o && o->w == dw && o->h == dh) { argb = o->argb; o->argb = NULL; }
+        if (!argb) argb = calloc((size_t)dw * dh, 4);
+        int x0 = d->x0 > xd ? d->x0 : xd, y0 = d->y0 > yd ? d->y0 : yd;
+        int x1 = d->x1 < xd + w - 1 ? d->x1 : xd + w - 1, y1 = d->y1 < yd + h - 1 ? d->y1 : yd + h - 1;
+        tgt_t dd = *d;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                int sx = xs + x - xd, sy = ys + y - yd;
+                tput(&dd, x, y, tread(s, sx, sy), 0);
+                if (x < dw && sx >= 0 && sy >= 0 && sx < c->w && sy < c->h) argb[(size_t)y * dw + x] = c->argb[(size_t)sy * c->w + sx];
+            }
+        gfx_color_image_add(d->planes[0], dw, dh, d->depth, argb);
+        free(argb);
+        if ((o = cimg_find(d->planes[0], d->depth))) o->composite = 1;
+        return 1;
+    }
+    canvas_want_rgb(d->cv);
+    d->tc = 1;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int sx = xs + x, sy = ys + y;
+            if (sx < 0 || sy < 0 || sx >= c->w || sy >= c->h) continue;
+            uint32_t a = c->argb[(size_t)sy * c->w + sx], al = a >> 24;
+            if (al == 0) {                                                  /* transparent: what is there stays */
+                if (c->composite) tput(d, xd + x, yd + y, tread(s, sx, sy), 0);
+                continue;
+            }
+            tput(d, xd + x, yd + y, tread(s, sx, sy), 0);                  /* the pens below, for programs */
+            uint32_t r = a & 0xFFFFFF;
+            if (al < 255) {
+                uint32_t b = tget_rgb(d, xd + x, yd + y), o = 0;
+                for (int k = 0; k < 24; k += 8)
+                    o |= ((((r >> k) & 0xFF) * al + ((b >> k) & 0xFF) * (255 - al)) / 255) << k;
+                r = o;
+            }
+            tput_rgb(d, xd + x, yd + y, r);
+        }
+    return 1;
+}
+
 static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int h, uint32_t minterm)
 {
     if (w <= 0 || h <= 0) return;
     uint8_t m = (uint8_t)minterm;
+    if (blit_color(s, xs, ys, d, xd, yd, w, h, m)) return;
     if (s->tc || d->tc) {                       /* RTG: copy colours, not pens */
         uint32_t *cb = malloc((size_t)w * h * 4);
         for (int y = 0; y < h; y++)

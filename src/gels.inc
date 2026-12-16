@@ -103,6 +103,8 @@ static uint32_t *gel_image(uint32_t vs, uint32_t bob, gscreen_t *s, int *pw, int
     int pick = rd8(vs + VS_PLANEPICK), onoff = rd8(vs + VS_PLANEONOFF);
     int masked = (rd16(vs + VS_FLAGS) & VSF_OVERLAY) && shadow && mem_valid(shadow, psize);
     uint32_t key = disp_overlay_keyed() ? DISP_KEY : s->pal[0] & 0xFFFFFF;
+    int cw = 0, ch = 0;
+    const uint32_t *argb = gfx_color_image(img, depth, &cw, &ch);   /* a colour icon's picture */
     uint32_t *px = malloc((size_t)w * (size_t)h * 4);
     uint32_t hsum = 2166136261u;
     int pmask = s->depth >= 8 ? 255 : (1 << s->depth) - 1;
@@ -120,6 +122,14 @@ static uint32_t *gel_image(uint32_t vs, uint32_t bob, gscreen_t *s, int *pw, int
                     pen |= v << p;
                 }
                 c = s->pal[pen & pmask] & 0xFFFFFF;
+                uint32_t a = argb && x < cw && y < ch ? argb[(size_t)y * cw + x] : 0, al = a >> 24;
+                if (al == 255) c = a & 0xFFFFFF;
+                else if (al) {
+                    uint32_t o = 0;
+                    for (int k = 0; k < 24; k += 8)
+                        o |= ((((a >> k) & 0xFF) * al + ((c >> k) & 0xFF) * (255 - al)) / 255) << k;
+                    c = o;
+                }
                 if (c == DISP_KEY) c ^= 0x010000;       /* never see-through by chance */
             }
             px[(size_t)y * w + x] = c;

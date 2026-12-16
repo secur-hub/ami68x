@@ -12,9 +12,9 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -168,6 +168,20 @@ for e in "avviato da Workbench con 2 argomenti" "argomento 0: SYS:icone" "argome
     if echo "$out" | grep -qF "$e"; then echo "ok    icone -w: $e"; else echo "FAIL  icone -w: expected \"$e\""; echo "$out"; status=1; fi
 done
 check icone "avviato da CLI" ""
+
+# colour icons: a GlowIcon and a NewIcon drawn in their own colours (the
+# selected GlowIcon darker), over the window's background where they are clear;
+# a GlowIcon written by PutDiskObject keeps its colours
+python3 "$OLDPWD/tools/gen_icon.py" dati/glow --glow
+python3 "$OLDPWD/tools/gen_icon.py" dati/newicon --newicon
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none timeout 30 "$A" -A dati="$W/dati" colori 2>/dev/null)
+for e in "icona dati/glow: 40x30" "icona dati/newicon: 40x30" \
+         "glow: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" \
+         "glow scelta: sopra 7d3e1f, sotto 1f647d, bordo 502878, angolo aaaaaa" \
+         "newicon: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" \
+         "icona T:copia_glow: 40x30" "copia: sopra c86432, sotto 32a0c8, bordo 8040c0, angolo aaaaaa" "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    colori: $e"; else echo "FAIL  colori: expected \"$e\""; echo "$out"; status=1; fi
+done
 
 # a CON: console window: formatted output, an edited line, status reports, RAW mode
 EV8="300:key:Amiga;350:key:bs;360:key:a;400:key:return;600:key:up;650:key:x"

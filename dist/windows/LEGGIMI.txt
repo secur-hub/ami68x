@@ -30,6 +30,10 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   Gli altri file .adf (e .hdf) di quella cartella compaiono sul Workbench
   come dischi inseriti, in DF1:, DF2:... (gli .hdf in DH0:...): basta
   copiarli lì prima di avviare. Con -n non vengono montati.
+  Le icone a colori (GlowIcon, come quelle di AmigaOS 3.2, e NewIcons) si
+  vedono nei loro colori veri, anche mentre si trascinano: basta metterle
+  nei cassetti, non serve Picasso96. Le finestre hanno anche il gadget di
+  zoom accanto a quello di profondità.
 
 I comandi di AmigaOS 3.1 dal dischetto:
 
@@ -60,7 +64,7 @@ restano di Cloanto. Il dischetto Workbench non è incluso.
 libs\icon.library è la 46.4 di IconLib (freeware di Peter Keunecke, Aminet
 util/libs/IconLib_46.4.lha). Si prova aggiungendo -L icon.library; è
 sperimentale (alcune GlowIcon possono uscire vuote): di serie ami68x usa la
-sua, che mostra le GlowIcon a colori.
+sua, che mostra GlowIcon e NewIcons a colori.
 
 Windows può avvisare che il programma non è firmato (SmartScreen):
 "Ulteriori informazioni" -> "Esegui comunque".
