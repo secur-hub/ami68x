@@ -44,9 +44,10 @@ quello di Homebrew), poi
   barra di ToolManager. Come sfondo mette ami68x-sfondo.png, che e' qui
   accanto (--sfondo immagine.png per uno sfondo tuo): un'immagine larga
   640 pixel o piu' riempie la finestra del Workbench, scalata.
-  I colori sono quelli di MagicWB (8 colori: le icone di MUI e degli
-  altri programmi in stile MagicWB si vedono giuste); --senza-magicwb
-  tiene i 4 grigi del Workbench 3.1.
+  Il Workbench ha 256 colori, i primi 8 di MagicWB (le icone di MUI e
+  degli altri programmi in stile MagicWB si vedono giuste, e Directory
+  Opus ha i suoi colori); --senza-magicwb tiene i 4 grigi del 3.1.
+  Su un HDF fatto prima: Prefs > ScreenMode, Colori 256, Salva.
   Mette anche in DH0:Icone i set di icone NewIcons e GlowIcons, che -I
   trova da solo:
 

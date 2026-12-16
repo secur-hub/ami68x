@@ -371,7 +371,7 @@ static void wb_init(void)
     wb.is_wb = 1;
     wb.w = dw < 640 ? 640 : dw;
     wb.h = dh < 256 ? 256 : dh;
-    wb.depth = 3;
+    wb.depth = 3;          /* 8 colours; Prefs/ScreenMode can give up to 256 (SetIPrefs) */
     for (int i = 0; i < 8; i++) wb.pal[i] = g_wb_palette[i];
     memcpy(wb.pens, wb_pens, sizeof wb_pens);
     screen_struct(&wb, "Workbench Screen");
@@ -634,6 +634,21 @@ NATIVE(i_GetPrefs)
 NATIVE(i_SetIPrefs)
 {
     uint32_t p = A(0), len = D(0);
+    if (D(1) == 1 && p && len >= 10 && mem_valid(p, len)) {
+        /* IScreenModePrefs: DisplayID, Width, Height, Depth, Control. More
+         * than 8 colours leave free pens beyond the 8 system ones, which
+         * ObtainBestPen gives to programs (Directory Opus, MUI) with their
+         * own colours, as on an AGA Workbench; fewer than 8 stay 8 */
+        int d = (int)rd16(p + 8);
+        wb_init();
+        d = d < 3 ? 3 : d > 8 ? 8 : d;
+        if (d != wb.depth) {
+            wb.depth = d;
+            wr8(wb.guest + S_BITMAP + 5, (uint32_t)d);
+            if (wb.drawinfo) wr16(wb.drawinfo + 12, (uint32_t)d);
+            gfx_screen_changed(&wb);
+        }
+    }
     if (D(1) == 8 && p && mem_valid(p, len)) {
         wb_init();
         for (uint32_t q = p; q + 8 <= p + len && rd16(q) != 0xFFFF; q += 8)
