@@ -1,0 +1,71 @@
+ami68x per macOS (Apple Silicon M1/M2/M3/M4... e Intel)
+========================================================
+
+ami68x esegue i programmi Amiga 68k traducendoli in codice Intel e
+reimplementando AmigaOS: ogni finestra Amiga diventa una finestra del Mac.
+ami68x è un file unico: non serve installare niente (SDL2 è dentro).
+
+Il programma è x86-64: sui Mac Intel gira direttamente, sui Mac con Apple
+Silicon (M1 e successivi) gira attraverso Rosetta 2, che traduce a sua volta
+il codice Intel prodotto da ami68x. È comunque molto più veloce che
+interpretare il 68k sul processore ARM. Serve macOS 10.15 o successivo.
+
+Primo avvio, dal Terminale, nella cartella estratta dallo zip:
+
+  xattr -dr com.apple.quarantine .     # il file scaricato non è firmato
+  softwareupdate --install-rosetta --agree-to-license   # solo su Apple Silicon,
+                                                         # se Rosetta non c'è già
+  ./ami68x programma_amiga [argomenti...]
+
+(Senza Rosetta il Terminale risponde "Bad CPU type in executable".)
+
+Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
+
+  ./ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+
+Un disco di sistema intero (HDF, per esempio con AmigaOS 3.1 installato
+dall'Installer dai tuoi dischetti): esegue la Startup-Sequence, User-Startup,
+IPrefs e LoadWB come un Amiga.
+
+  ./ami68x -M DH0=wb31.hdf DH0:
+
+  Doppio clic sulle icone per aprire i cassetti e lanciare i programmi;
+  le icone si trascinano col mouse. Le finestre si spostano trascinando la
+  barra del titolo, si ridimensionano col gadget in basso a destra, e il
+  pulsante destro (o il clic a due dita sul trackpad) apre i menu vicino
+  al puntatore; con -b tornano sulla barra del titolo.
+  La cartella da cui lanci ami68x diventa il disco Work:. Gli altri file
+  .adf e .hdf di quella cartella compaiono sul Workbench come dischi
+  inseriti (DF1:, DF2:..., gli .hdf in DH0:...). Con -n non vengono montati.
+  Le icone a colori (GlowIcon e NewIcons) si vedono nei loro colori veri;
+  con -I NewIcons46.lha (da Aminet) tutte le icone prendono quelle del set.
+
+I comandi di AmigaOS 3.1 dal dischetto:
+
+  ./ami68x -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+
+Opzioni utili:
+  -A NOME=cartella   un assign, es. -A Work=/Users/io/Amiga
+  -M DF0=file.adf    monta un dischetto (ADF) o un hard disk (HDF)
+  -n                 non montare gli altri .adf/.hdf della cartella
+  -L nome.library    usa la libreria da LIBS: invece di quella di ami68x
+  -z 1               finestre a grandezza originale (default 2)
+  -w                 avvia il programma come da Workbench
+  -b                 menu sulla barra del titolo invece che vicino al puntatore
+  -I set             icone di un set (cartella o archivio .lha)
+
+Dove stanno le cose:
+  SYS:   la cartella da cui lanci ami68x (o il disco avviato)
+  RAM:   $TMPDIR/ami68x-ram-<utente>
+  ENV:   ~/.ami68x/env
+
+libs/workbench.library è la 40.5 di Cloanto, che la offre in download
+gratuito su https://www.amigaforever.com/classic/download/ ; i diritti
+restano di Cloanto. Il dischetto Workbench non è incluso.
+
+libs/icon.library è la 46.4 di IconLib (freeware di Peter Keunecke, Aminet
+util/libs/IconLib_46.4.lha). Si prova aggiungendo -L icon.library; è
+sperimentale: di serie ami68x usa la sua, che mostra GlowIcon e NewIcons a
+colori.
+
+Sorgenti: https://github.com/secur-hub/ami68x

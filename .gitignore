@@ -11,3 +11,5 @@ build-win-deps/
 ami68x-windows.zip
 tests/lhatest
 tests/*.d
+build-mac-deps/
+ami68x-macos.zip
