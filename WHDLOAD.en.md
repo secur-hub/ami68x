@@ -134,13 +134,13 @@ ami68x --whdload Games/IK+/IK+.slave       (or an icon with Default Tool WHDLoad
 ```
 
 ```
-whdload/  (new files)
+src/whdload/  (new files)
   slave.c      Slave parser and validation, --whdinfo diagnostic command
   resload.c    resload tower (line-A + RTS) and dispatcher, call tracing
   wfiles.c     files and disk images, only inside the game's folder
   patch.c      patch list engine (PLCMD_*), with a log of what changed
   decrunch.c   RNC1/2, Imploder, CrunchMania, TPWM
-chipset/  (new files)
+src/chipset/  (new files)
   custom.c     $DFF000 registers, DMACON, INTENA/INTREQ, interrupts to the CPU
   cia.c        CIA A/B: timers, ICR, serial keyboard, joystick ports, TOD
   copper.c, denise.c (bitplanes, sprites, colours -> RGB frame per line)

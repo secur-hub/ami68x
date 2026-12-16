@@ -133,13 +133,13 @@ ami68x --whdload Giochi/IK+/IK+.slave       (o un'icona con Default Tool WHDLoad
 ```
 
 ```
-whdload/  (nuovi file)
+src/whdload/  (nuovi file)
   slave.c      parser e convalida dello Slave, comando diagnostico --whdinfo
   resload.c    torre resload (line-A + RTS) e dispatcher, traccia delle chiamate
   wfiles.c     file e immagini disco, solo dentro la cartella del gioco
   patch.c      motore delle patch list (PLCMD_*), con registro delle modifiche
   decrunch.c   RNC1/2, Imploder, CrunchMania, TPWM
-chipset/  (nuovi file)
+src/chipset/  (nuovi file)
   custom.c     registri $DFF000, DMACON, INTENA/INTREQ, interrupt alla CPU
   cia.c        CIA A/B: timer, ICR, tastiera seriale, porte joystick, TOD
   copper.c, denise.c (bitplane, sprite, colori -> fotogramma RGB per riga)
