@@ -99,6 +99,13 @@
 #define STM_RESUME 15
 #define GID_PICTURE 0x70696374u      /* 'pict' */
 #define GID_SOUND 0x736F756Eu        /* 'soun' */
+#define GID_TEXT 0x74657874u         /* 'text' */
+#define TDTA_Buffer (DTA_Dummy + 300)
+#define TDTA_BufferLen (DTA_Dummy + 301)
+#define TDTA_LineList (DTA_Dummy + 302)
+#define TDTA_WordSelect (DTA_Dummy + 303)
+#define TDTA_WordDelim (DTA_Dummy + 304)
+#define TDTA_WordWrap (DTA_Dummy + 305)
 #define DTERROR_UNKNOWN_DATATYPE 2000
 #define DTERROR_COULDNT_OPEN 2002
 #define DTERROR_INVALID_DATA 2008
@@ -108,7 +115,7 @@
 #define ERROR_NO_FREE_STORE 103
 
 /* the datatypes known here: header data for struct DataType */
-enum { F_ILBM, F_PNG, F_GIF, F_BMP, F_8SVX, F_WAVE, F_N };
+enum { F_ILBM, F_PNG, F_GIF, F_BMP, F_8SVX, F_WAVE, F_ASCII, F_N };
 static const struct { const char *name, *base, *cls; uint32_t group, id; int bc; } dtfmt[F_N] = {
     { "ILBM", "ilbm", "ilbm.datatype", GID_PICTURE, 0x494C424Du, BC_ILBMDT },
     { "PNG", "png", "png.datatype", GID_PICTURE, 0x504E4720u, BC_PNGDT },
@@ -116,6 +123,7 @@ static const struct { const char *name, *base, *cls; uint32_t group, id; int bc;
     { "BMP", "bmp", "bmp.datatype", GID_PICTURE, 0x424D5020u, BC_BMPDT },
     { "8SVX", "8svx", "8svx.datatype", GID_SOUND, 0x38535658u, BC_8SVXDT },
     { "WAVE", "wave", "wave.datatype", GID_SOUND, 0x57415645u, BC_WAVEDT },
+    { "ascii", "ascii", "ascii.datatype", GID_TEXT, 0x61736369u, BC_ASCIIDT },
 };
 static uint32_t dt_types[F_N];
 
@@ -133,14 +141,14 @@ static uint32_t dt_type(int f)
     wr32(h + 8, guest_strdup("#?"));
     wr32(h + 16, dtfmt[f].group);
     wr32(h + 20, dtfmt[f].id);
-    wr16(h + 28, f >= F_8SVX || f == F_ILBM ? 2 : 0);              /* DTF_IFF / DTF_BINARY */
+    wr16(h + 28, f == F_ASCII ? 1 : f >= F_8SVX || f == F_ILBM ? 2 : 0);   /* DTF_ASCII / DTF_IFF / DTF_BINARY */
     dt_types[f] = t;
     return t;
 }
 
 typedef struct dto {
     uint32_t o;
-    int kind;                         /* 1 picture, 2 sound */
+    int kind;                         /* 1 picture, 2 sound, 3 text */
     int fmt;
     uint32_t name, objname;           /* guest strings */
     uint32_t userdata;
@@ -153,6 +161,11 @@ typedef struct dto {
     uint32_t vhdr, sample, slen, play, playbytes, playtype;   /* play: the buffer played (16-bit or stereo) */
     uint32_t period, volume, cycles, sigtask, sigmask, rate;
     int bits, channels, handle, owns_sample;
+    /* text: Latin-1 with the tabs expanded, split in lines */
+    char *txt;
+    int *lofs, *llen, nlines, maxlen;
+    int fw, fh;                       /* the font's cell: the units of the scrollers */
+    uint32_t tbuf, tbuflen;           /* TDTA_Buffer: the text as read (in Latin-1) */
 } dto_t;
 
 #define MAXDTO 64
@@ -349,6 +362,122 @@ static void snd_play(dto_t *d)
     } else d->handle = audio_play(d->sample, d->slen, 0, rate, vol, 0x8000, cyc, task, d->sigmask);
 }
 
+/* ---- text ---- */
+
+/* a text file as Latin-1, the Amiga's character set: a file that is valid
+ * UTF-8 (what host editors write) is converted, anything else kept as is */
+static char *txt_latin1(const uint8_t *b, size_t n, size_t *out)
+{
+    int utf8 = 0;
+    for (size_t i = 0; i < n;) {
+        uint8_t c = b[i];
+        int k = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : -1;
+        if (k < 0 || i + (size_t)k >= n + (k == 0)) { utf8 = 0; break; }
+        for (int j = 1; j <= k; j++) if ((b[i + (size_t)j] & 0xC0) != 0x80) { k = -1; break; }
+        if (k < 0) { utf8 = 0; break; }
+        if (k) utf8 = 1;
+        i += (size_t)k + 1;
+    }
+    char *s = malloc(n * 3 + 1);
+    size_t o = 0;
+    if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF && utf8) b += 3, n -= 3;   /* BOM */
+    for (size_t i = 0; i < n;) {
+        uint32_t c = b[i];
+        if (!utf8 || c < 0x80) { s[o++] = (char)c; i++; continue; }
+        int k = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : 3;
+        c &= 0x3Fu >> k;
+        for (int j = 1; j <= k; j++) c = c << 6 | (b[i + (size_t)j] & 0x3F);
+        i += (size_t)k + 1;
+        const char *rep = NULL;
+        switch (c) {
+        case 0x2018: case 0x2019: case 0x201A: case 0x2032: rep = "'"; break;
+        case 0x201C: case 0x201D: case 0x201E: case 0x2033: rep = "\""; break;
+        case 0x2013: case 0x2014: case 0x2212: rep = "-"; break;
+        case 0x2026: rep = "..."; break;
+        case 0x2022: case 0x2219: rep = "\xB7"; break;
+        case 0x20AC: rep = "EUR"; break;
+        case 0x2192: rep = "->"; break;
+        case 0x2190: rep = "<-"; break;
+        case 0x00A0: case 0x2002: case 0x2003: case 0x2009: case 0x202F: rep = " "; break;
+        }
+        if (rep) { size_t l = strlen(rep); memcpy(s + o, rep, l); o += l; }
+        else s[o++] = c <= 0xFF ? (char)c : '?';
+    }
+    s[o] = 0;
+    *out = o;
+    return s;
+}
+
+static void txt_free(dto_t *d)
+{
+    free(d->txt); free(d->lofs); free(d->llen);
+    d->txt = NULL; d->lofs = d->llen = NULL;
+    d->nlines = d->maxlen = 0;
+    if (d->tbuf) mem_free(d->tbuf, d->tbuflen + 1);
+    d->tbuf = d->tbuflen = 0;
+}
+
+static void txt_load(dto_t *d, const uint8_t *b, size_t n)
+{
+    size_t ln;
+    char *l1 = txt_latin1(b, n, &ln);
+    txt_free(d);
+    d->tbuflen = (uint32_t)ln;
+    d->tbuf = mem_alloc(d->tbuflen + 1, MEMF_PUBLIC | MEMF_CLEAR);
+    if (d->tbuf) memcpy(H(d->tbuf), l1, ln);
+    size_t cap = ln * 2 + 64, o = 0;
+    d->txt = malloc(cap);
+    int lcap = 64, col = 0;
+    d->lofs = malloc(sizeof(int) * (size_t)lcap);
+    d->llen = malloc(sizeof(int) * (size_t)lcap);
+    d->lofs[0] = 0;
+    for (size_t i = 0; i <= ln; i++) {
+        int c = i < ln ? (uint8_t)l1[i] : '\n';
+        if (c == '\r') { if (i + 1 < ln && l1[i + 1] == '\n') continue; c = '\n'; }
+        if (c == '\n' || c == '\f') {
+            if (i == ln && col == 0 && d->nlines > 0) break;      /* no empty line after the last newline */
+            d->llen[d->nlines] = col;
+            if (col > d->maxlen) d->maxlen = col;
+            d->nlines++;
+            if (d->nlines >= lcap) {
+                lcap *= 2;
+                d->lofs = realloc(d->lofs, sizeof(int) * (size_t)lcap);
+                d->llen = realloc(d->llen, sizeof(int) * (size_t)lcap);
+            }
+            d->lofs[d->nlines] = (int)o;
+            col = 0;
+            continue;
+        }
+        int rep = c == '\t' ? 8 - col % 8 : 1;
+        if (o + (size_t)rep + 1 > cap) { cap = cap * 2 + (size_t)rep; d->txt = realloc(d->txt, cap); }
+        for (int k = 0; k < rep; k++) d->txt[o++] = c == '\t' ? ' ' : c < 32 && c != 27 ? ' ' : (char)c;
+        col += rep;
+    }
+    free(l1);
+}
+
+/* the font the text is drawn with: the window's, or topaz 8 */
+static void txt_font(dto_t *d, uint32_t rp)
+{
+    uint32_t tf = rp ? rd32(rp + RP_FONT) : 0;
+    d->fw = tf ? (int)rd16(tf + 24) : 8;
+    d->fh = tf ? (int)rd16(tf + 20) : 8;
+    if (d->fw <= 0) d->fw = 8;
+    if (d->fh <= 0) d->fh = 8;
+}
+
+static int looks_like_text(const uint8_t *b, size_t n)
+{
+    if (!n) return 1;
+    size_t bad = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = b[i];
+        if (!c) return 0;
+        if (c < 32 && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != 27) bad++;
+    }
+    return bad * 20 < n;
+}
+
 /* ---- loading ---- */
 
 static uint8_t *read_host_file(const char *apath, size_t *n, uint32_t *err)
@@ -367,6 +496,7 @@ static int sniff_fmt(const uint8_t *b, size_t n)
     if (n >= 4 && !memcmp(b, "GIF8", 4)) return F_GIF;
     if (n >= 8 && !memcmp(b, "\x89PNG", 4)) return pic_sniff(b, n) ? F_PNG : -1;
     if (n >= 14 && b[0] == 'B' && b[1] == 'M') return F_BMP;
+    if (looks_like_text(b, n)) return F_ASCII;
     return -1;
 }
 
@@ -409,22 +539,43 @@ static int dt_set(dto_t *d, uint32_t tags)
     return vis;
 }
 
+/* the size of the contents in units (pixels, or characters and lines for text) */
+static int dt_total(dto_t *d, int vert)
+{
+    if (d->kind == 1) return vert ? d->pic.h : d->pic.w;
+    if (d->kind == 3) return vert ? d->nlines : d->maxlen;
+    return vert ? 64 : 256;
+}
+
+static int dt_unit(dto_t *d, int vert)
+{
+    if (d->kind != 3) return 1;
+    if (!d->fh) txt_font(d, 0);
+    return vert ? d->fh : d->fw;
+}
+
 static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
 {
     uint32_t v;
     pic_t *p = &d->pic;
     switch (tag) {
     case DTA_Name: v = d->name; break;
-    case DTA_ObjName: v = d->objname; break;
+    case DTA_ObjName: case DTA_Title: v = d->objname; break;
     case DTA_DataType: v = d->fmt >= 0 ? dt_type(d->fmt) : 0; break;
     case DTA_UserData: v = d->userdata; break;
     case DTA_TopVert: v = (uint32_t)d->topv; break;
     case DTA_TopHoriz: v = (uint32_t)d->toph; break;
-    case DTA_TotalVert: case DTA_NominalVert: v = d->kind == 1 ? (uint32_t)p->h : 64; break;
-    case DTA_TotalHoriz: case DTA_NominalHoriz: v = d->kind == 1 ? (uint32_t)p->w : 256; break;
-    case DTA_VertUnit: case DTA_HorizUnit: v = 1; break;
-    case DTA_VisibleVert: v = (uint32_t)(int16_t)rd16(d->o + G_HEIGHT); break;
-    case DTA_VisibleHoriz: v = (uint32_t)(int16_t)rd16(d->o + G_WIDTH); break;
+    case DTA_TotalVert: v = (uint32_t)dt_total(d, 1); break;
+    case DTA_TotalHoriz: v = (uint32_t)dt_total(d, 0); break;
+    case DTA_NominalVert: v = (uint32_t)(dt_total(d, 1) * dt_unit(d, 1)); break;
+    case DTA_NominalHoriz: v = (uint32_t)(dt_total(d, 0) * dt_unit(d, 0)); break;
+    case DTA_VertUnit: v = (uint32_t)dt_unit(d, 1); break;
+    case DTA_HorizUnit: v = (uint32_t)dt_unit(d, 0); break;
+    case DTA_VisibleVert: v = (uint32_t)((int16_t)rd16(d->o + G_HEIGHT) / dt_unit(d, 1)); break;
+    case DTA_VisibleHoriz: v = (uint32_t)((int16_t)rd16(d->o + G_WIDTH) / dt_unit(d, 0)); break;
+    case TDTA_Buffer: if (d->kind != 3) return 0; v = d->tbuf; break;
+    case TDTA_BufferLen: if (d->kind != 3) return 0; v = d->tbuflen; break;
+    case TDTA_WordWrap: v = 0; break;
     case DTA_Busy: case DTA_Sync: v = 0; break;
     case DTA_Methods: case DTA_TriggerMethods: return 0;
     case PDTA_ModeID: v = p->modeid ? p->modeid : 0x8000; break;
@@ -471,6 +622,7 @@ static void dto_free(dto_t *d)
     if (d->play) mem_free(d->play, d->playbytes ? d->playbytes : 1);
     if (d->vhdr) mem_free(d->vhdr, 20);
     pic_free(&d->pic);
+    txt_free(d);
     for (int i = 0; i < MAXDTO; i++) if (dtos[i] == d) dtos[i] = NULL;
     free(d);
 }
@@ -501,6 +653,22 @@ static void dt_render(dto_t *d, iwin_t *iw, uint32_t rp)
             }
             gfx_rp_line(rp, x + i, mid - hi * (h / 2 - 1) / 128, x + i, mid - lo * (h / 2 - 1) / 128, pen(s, P_FILL), JAM1);
         }
+    } else if (d->kind == 3) {                       /* the lines from TopVert, the columns from TopHoriz */
+        txt_font(d, rp);
+        uint32_t tf = rd32(rp + RP_FONT);
+        gfx_rp_fill(rp, x, y, x + w - 1, y + h - 1, pen(s, P_BACKGROUND), JAM2);
+        int rows = h / d->fh, cols = (w + d->fw - 1) / d->fw;
+        for (int r = 0; r < rows; r++) {
+            int ln = d->topv + r;
+            if (ln < 0) continue;
+            if (ln >= d->nlines) break;
+            int n = d->llen[ln] - d->toph;
+            if (n > cols) n = cols;
+            if (n <= 0) continue;
+            const uint8_t *t = (const uint8_t *)d->txt + d->lofs[ln] + d->toph;
+            while (n > 0 && gfx_text_width(tf, t, n) > w) n--;    /* proportional fonts: what fits */
+            if (n > 0) gfx_rp_text_font(rp, tf, x, y + r * d->fh, t, n, pen(s, P_TEXT), 0, JAM1, 0);
+        }
     }
 }
 
@@ -519,7 +687,8 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
             d = calloc(1, sizeof *d);
             d->o = ob;
             d->fmt = dt_class_fmt(bo_builtin(o));
-            d->kind = id == BC_SNDDT || (d->fmt >= 0 && dtfmt[d->fmt].group == GID_SOUND) ? 2 : 1;
+            d->kind = id == BC_SNDDT || (d->fmt >= 0 && dtfmt[d->fmt].group == GID_SOUND) ? 2 :
+                      id == BC_TEXTDT || (d->fmt >= 0 && dtfmt[d->fmt].group == GID_TEXT) ? 3 : 1;
             d->remap = 1;
             d->handle = -1;
             d->cycles = 1; d->volume = 64; d->rate = 8363; d->period = 3546895 / 8363;
@@ -551,15 +720,18 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
     case GM_LAYOUT: case DTM_PROCLAYOUT: case DTM_ASYNCLAYOUT: {
         uint32_t gi = rd32(msg + 4);
         if (d->kind == 1) pic_layout(d, gi ? rd32(gi) : 0);
+        if (d->kind == 3) txt_font(d, gi ? rd32(gi + 12) : 0);
         if (gi) {                                      /* tell the application: layout done (DTA_Sync) */
-            pic_t *p = &d->pic;
             int x, y, w = 0, h = 0;
             iwin_t *iw = win_with_gadget(o);
             if (iw) gad_box(iw, o, &x, &y, &w, &h);
+            int uv = dt_unit(d, 1), uh = dt_unit(d, 0);
             uint32_t pairs[] = { GA_ID, rd16(o + G_GADGETID), DTA_TopVert, (uint32_t)d->topv,
-                                 DTA_VisibleVert, (uint32_t)h, DTA_TotalVert, d->kind == 1 ? (uint32_t)p->h : 64,
-                                 DTA_TopHoriz, (uint32_t)d->toph, DTA_VisibleHoriz, (uint32_t)w,
-                                 DTA_TotalHoriz, d->kind == 1 ? (uint32_t)p->w : 256, DTA_Busy, 0, DTA_Sync, 1 };
+                                 DTA_VisibleVert, (uint32_t)(h / uv), DTA_TotalVert, (uint32_t)dt_total(d, 1),
+                                 DTA_TopHoriz, (uint32_t)d->toph, DTA_VisibleHoriz, (uint32_t)(w / uh),
+                                 DTA_TotalHoriz, (uint32_t)dt_total(d, 0), DTA_VertUnit, (uint32_t)uv,
+                                 DTA_HorizUnit, (uint32_t)uh, d->objname ? DTA_Title : 1u /* TAG_IGNORE */, d->objname,
+                                 DTA_Busy, 0, DTA_Sync, 1 };
             bo_notify(o, gi, 0, pairs, (int)(sizeof pairs / sizeof *pairs / 2));
             if (iw && m != DTM_PROCLAYOUT) { render_gadget(iw, o); gfx_after_draw(); }   /* as the layout task does */
         }
@@ -626,10 +798,10 @@ static uint32_t dt_dispatch(int id, uint32_t cl, uint32_t o, uint32_t msg)
         wr32(fi, d->kind == 1 ? (p->modeid ? p->modeid : 0x8000) : 0);
         wr16(fi + 4, 44); wr16(fi + 6, 44);
         wr8(fi + 8, tc ? 8 : 4); wr8(fi + 9, tc ? 8 : 4); wr8(fi + 10, tc ? 8 : 4);
-        wr32(fi + 12, d->kind == 1 ? (uint32_t)p->w : 256);
-        wr32(fi + 16, d->kind == 1 ? (uint32_t)p->h : 64);
+        wr32(fi + 12, (uint32_t)(dt_total(d, 0) * dt_unit(d, 0)));
+        wr32(fi + 16, (uint32_t)(dt_total(d, 1) * dt_unit(d, 1)));
         wr32(fi + 20, d->kind == 1 ? (uint32_t)(tc ? 24 : p->depth > 8 ? 8 : p->depth) : 1);
-        wr32(fi + 32, d->kind == 1 ? (tc ? 0 : 4u) | 2u : 0);   /* FIF_REMAPPABLE, FIF_SCROLLABLE */
+        wr32(fi + 32, d->kind == 1 ? (tc ? 0 : 4u) | 2u : d->kind == 3 ? 2u : 0);   /* FIF_REMAPPABLE, FIF_SCROLLABLE */
         return 1;
     }
     case DTM_REMOVEDTOBJECT: case DTM_SELECT: case DTM_CLEARSELECTED:
@@ -688,9 +860,9 @@ NATIVE(dt_NewDTObjectA)
         memcpy(data, H(a), sz);
         n = sz;
     } else if (stype == DTST_RAM) {                    /* an empty object of the group asked for */
-        int f = group == GID_SOUND ? F_8SVX : F_ILBM;
+        int f = group == GID_SOUND ? F_8SVX : group == GID_TEXT ? F_ASCII : F_ILBM;
         bo_init();
-        uint32_t base = bo_class[group == GID_SOUND ? BC_SNDDT : BC_PICDT];
+        uint32_t base = bo_class[group == GID_SOUND ? BC_SNDDT : group == GID_TEXT ? BC_TEXTDT : BC_PICDT];
         uint32_t w[3] = { OM_NEW, tags, 0 }, msg = bo_msg(3, w);
         uint32_t o = bo_call(base, base, msg);
         bo_msg_free(msg);
@@ -705,6 +877,24 @@ NATIVE(dt_NewDTObjectA)
     if (group && dtfmt[f].group != group) { free(data); free(hname); dos_ioerr_set(ERROR_OBJECT_WRONG_TYPE); return 0; }
     pic_t pic;
     snd_t snd;
+    if (dtfmt[f].group == GID_TEXT) {
+        uint32_t o = new_dt_object(f, tags);
+        dto_t *d = dto_of(o);
+        if (!d) { free(data); free(hname); dos_ioerr_set(ERROR_NO_FREE_STORE); return 0; }
+        d->fmt = f;
+        txt_load(d, data, n);
+        free(data);
+        if (hname) {
+            d->name = guest_strdup(hname);
+            const char *b = strrchr(hname, '/');
+            if (!b) b = strrchr(hname, ':');
+            d->objname = guest_strdup(b ? b + 1 : hname);
+        }
+        free(hname);
+        dt_set(d, tags);
+        D(0) = o;
+        return 0;
+    }
     if (dtfmt[f].group == GID_PICTURE ? pic_load(data, n, &pic) : snd_load(data, n, &snd)) {
         if (g_verbose) warn("NewDTObject: %s", dtfmt[f].group == GID_PICTURE ? pic.err : snd.err);
         free(data); free(hname);
@@ -821,7 +1011,7 @@ NATIVE(dt_DoDTMethodA)
     return 0;
 }
 
-static uint32_t dt_methods_pic, dt_methods_snd, dt_trig_snd;
+static uint32_t dt_methods_pic, dt_methods_snd, dt_methods_txt, dt_trig_snd;
 
 NATIVE(dt_GetDTMethods)
 {
@@ -835,8 +1025,12 @@ NATIVE(dt_GetDTMethods)
         for (unsigned i = 0; i < sizeof pm / 4; i++) wr32(dt_methods_pic + 4 * i, pm[i]);
         dt_methods_snd = mem_alloc(sizeof sm, MEMF_PUBLIC);
         for (unsigned i = 0; i < sizeof sm / 4; i++) wr32(dt_methods_snd + 4 * i, sm[i]);
+        static const uint32_t tm[] = { OM_NEW, OM_GET, OM_SET, OM_UPDATE, OM_DISPOSE, GM_LAYOUT, GM_HITTEST, GM_RENDER,
+                                       DTM_PROCLAYOUT, DTM_ASYNCLAYOUT, 0xFFFFFFFFu };
+        dt_methods_txt = mem_alloc(sizeof tm, MEMF_PUBLIC);
+        for (unsigned i = 0; i < sizeof tm / 4; i++) wr32(dt_methods_txt + 4 * i, tm[i]);
     }
-    D(0) = !d ? 0 : d->kind == 2 ? dt_methods_snd : dt_methods_pic;
+    D(0) = !d ? 0 : d->kind == 2 ? dt_methods_snd : d->kind == 3 ? dt_methods_txt : dt_methods_pic;
     return 0;
 }
 

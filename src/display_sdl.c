@@ -377,6 +377,8 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
     while (got) {
         int s = g_disp_scale;
         ev->qual = qualifier();
+        ev->age_ms = SDL_GetTicks() - e.common.timestamp;   /* the program may have been busy */
+        if (ev->age_ms > 10000) ev->age_ms = 0;
         switch (e.type) {
         case SDL_WINDOWEVENT:
             ev->d = from_id(e.window.windowID);

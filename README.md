@@ -61,11 +61,14 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   barra del titolo, si ridimensiona col gadget in basso a destra
   (`IDCMP_NEWSIZE`) e va sopra o sotto le altre col gadget di profondità.
   Con `AMI68X_HOSTFRAME=1` le finestre riprendono la cornice dell'host.
-* **Menu di ogni finestra, non tagliati**: col pulsante destro la barra dei
-  menu copre la barra del titolo della finestra e le tendine scendono da lì,
-  in finestre dell'host sempre in primo piano: un menu più lungo o più largo
-  della finestra esce dai suoi bordi invece di essere tagliato, e resta
-  dentro la parte visibile del desktop. Le finestre aperte con
+* **Menu a comparsa vicino al puntatore**: col pulsante destro, nella
+  finestra dove si preme, compare una colonna coi titoli dei menu sotto il
+  puntatore e le voci del titolo indicato si aprono accanto (come facevano le
+  utility a menu pop-up del Workbench); un clic veloce lascia il menu aperto
+  e il clic seguente sceglie. Sono finestre dell'host sempre in primo piano,
+  quindi non vengono tagliate dai bordi della finestra e restano dentro la
+  parte visibile del desktop. Con `-b` (o `AMI68X_MENUS=bar`) si torna alla
+  barra dei menu sopra la barra del titolo della finestra. Le finestre aperte con
   `WA_NewLookMenus` (il Workbench) hanno i menu bianchi di AmigaOS 3; le altre
   (Ed, i programmi per 2.0) quelli scuri coi pennini `BlockPen`/`DetailPen`
   dello schermo, come su un Amiga.
@@ -86,8 +89,8 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   (`AllocBitMap`, `InitBitMap`, disegno off-screen) e blit (`BltBitMap`,
   `BltBitMapRastPort`, `ClipBlit` con minterm), `WritePixelArray8`, pen e
   palette, `WaitTOF` a 50 Hz.
-* **Menu**: con il tasto destro premuto compaiono la barra dei menu, la
-  tendina e i sottomenu; al rilascio arriva `IDCMP_MENUPICK` con il numero
+* **Menu**: con il tasto destro premuto compaiono i menu (a comparsa, o la
+  barra con `-b`), la tendina e i sottomenu; al rilascio arriva `IDCMP_MENUPICK` con il numero
   standard menu/voce/sottovoce (o `MENUNULL`). Voci a spunta (`CHECKIT`,
   `MENUTOGGLE`, `MutualExclude`), voci e menu disabilitati, separatori,
   scorciatoie Amiga destro + tasto (`COMMSEQ`; sull'host il tasto Win/Cmd o
@@ -216,11 +219,13 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   ignota, corretta alla chiusura), `WriteChunkBytes`, `PopChunk`; stream DOS
   (`InitIFFasDOS`) o hook del programma (`InitIFF`); local item. Niente
   clipboard.
-* **datatypes.library**: `picture.datatype` e `sound.datatype` sono
-  sottoclassi BOOPSI di `datatypesclass` (che è un gadget), con una
-  sottoclasse per formato: ILBM (ByteRun1, EHB, HAM6/HAM8, ILBM profondi a
-  24 bit), PNG (con libpng), GIF, BMP; 8SVX (anche delta di Fibonacci) e
-  WAV. I file sono decodificati sull'host. `NewDTObjectA` (da file, da
+* **datatypes.library**: `picture.datatype`, `sound.datatype` e
+  `text.datatype` sono sottoclassi BOOPSI di `datatypesclass` (che è un
+  gadget), con una sottoclasse per formato: ILBM (ByteRun1, EHB, HAM6/HAM8,
+  ILBM profondi a 24 bit), PNG (con libpng), GIF, BMP; 8SVX (anche delta di
+  Fibonacci) e WAV; `ascii.datatype` per i file di testo (`TDTA_Buffer`,
+  righe e colonne come unità di scorrimento, `DTA_Title`). I file sono
+  decodificati sull'host. `NewDTObjectA` (da file, da
   memoria o vuoto), `GetDTAttrsA`/`SetDTAttrsA` (`PDTA_BitMapHeader`,
   `PDTA_ColorRegisters`, `PDTA_CRegs`, `PDTA_NumColors`, `PDTA_BitMap`,
   `PDTA_DestBitMap` per lo schermo dopo `DTM_PROCLAYOUT`, `SDTA_Sample`,
@@ -516,7 +521,20 @@ Workbench funzionano:
   `EndCLI`/`EndShell`, `Why`, `NewShell`/`NewCLI` integrati, e gli altri
   comandi vengono da C: del dischetto;
 * **MultiView** apre i suoi requester e mostra le immagini con i datatypes
-  (anche in schermi DBLPAL e simili);
+  (anche in schermi DBLPAL e simili) e i file di testo con `ascii.datatype`
+  (una sottoclasse di `text.datatype`, scorrimento a righe e colonne;
+  un file UTF-8 dell'host viene mostrato in Latin-1, il set dell'Amiga);
+* **doppio clic affidabile**: gli `IntuiMessage` portano l'ora in cui il
+  tasto è stato premuto davvero, non quella in cui il programma li legge,
+  quindi un doppio clic resta tale anche se il Workbench era occupato fra i
+  due clic; il tempo del doppio clic è quello del sistema host (almeno mezzo
+  secondo). Il Bob di un'icona appare solo quando l'icona si sposta, e la
+  sua finestra lascia passare i clic;
+* **finestra principale con gli slider**: se `ENVARC:Sys/wbconfig.prefs`
+  manca, ami68x ne scrive uno in cui la finestra del Workbench è una
+  finestra normale (500×220, con gli slider in basso e a destra) invece di
+  uno sfondo grande quanto il desktop. Workbench ▸ Backdrop e poi
+  Window ▸ Snapshot ▸ Window la rimettono come sfondo;
 * lo scorrimento e il ridimensionamento delle finestre: Intuition tiene la
   `DamageList` del layer (con `LAYERREFRESH`), `BeginRefresh`/`BeginUpdate`
   limitano il disegno alla zona da rinfrescare ed `EndUpdate(..., TRUE)` la

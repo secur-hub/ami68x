@@ -183,6 +183,7 @@ static void con_window_gone(console_t *c);
 static void con_resized(console_t *c);
 static void clamp_layered(iwin_t *iw);
 static int gel_shown(void);
+static int gel_disp(disp_t *d);
 static gscreen_t wb;
 static gscreen_t *cscreens[8];
 static uint32_t ibase;
@@ -206,8 +207,13 @@ static struct {
     iwin_t *iw;
     canvas_t *saved;
     int menu, item, sub;
-    int ov;                 /* a Workbench window: the menus are shown in overlays at the top of the screen */
+    int ov;                 /* a Workbench window: the menus are shown in overlays on the desktop */
+    uint64_t t0;            /* when they opened */
+    int sticky;             /* pop-up menus left open by a quick click: 1 open, 2 a button is down */
 } ms;
+
+/* the menus of a Workbench window: 0 pop-up menus at the pointer, 1 the bar on the title bar */
+int g_menu_bar;
 
 
 /* ------------------------------------------------------------------ */
@@ -619,6 +625,19 @@ static void amiga_time(uint32_t *secs, uint32_t *micros)
     *micros = (uint32_t)tv.tv_usec;
 }
 
+/* how long ago the input being handled happened: its messages carry that
+   time, so a double click is one even when the program was busy between
+   the two clicks */
+static unsigned ev_age_ms;
+
+static void event_time(uint32_t *secs, uint32_t *micros)
+{
+    amiga_time(secs, micros);
+    int64_t t = (int64_t)*secs * 1000000 + *micros - (int64_t)ev_age_ms * 1000;
+    *secs = (uint32_t)(t / 1000000);
+    *micros = (uint32_t)(t % 1000000);
+}
+
 static uint32_t post(iwin_t *iw, uint32_t cls, uint32_t code, uint32_t qual, uint32_t iaddr)
 {
     uint32_t win = iw->win, port = rd32(win + W_USERPORT);
@@ -638,7 +657,7 @@ static uint32_t post(iwin_t *iw, uint32_t cls, uint32_t code, uint32_t qual, uin
     wr32(m + IM_IADDRESS, iaddr ? iaddr : win);
     wr16(m + IM_MOUSEX, rd16(win + W_MOUSEX));
     wr16(m + IM_MOUSEY, rd16(win + W_MOUSEY));
-    amiga_time(&s, &us);
+    event_time(&s, &us);
     wr32(m + IM_SECONDS, s);
     wr32(m + IM_MICROS, us);
     wr32(m + IM_IDCMPWINDOW, win);
@@ -1397,10 +1416,26 @@ NATIVE(i_DisplayBeep) { disp_beep(); return 0; }
 
 NATIVE(i_CurrentTime) { uint32_t s, us; amiga_time(&s, &us); wr32(A(0), s); wr32(A(1), us); return 0; }
 
+#ifdef _WIN32
+int win_dclick_ms(void);
+#endif
+
+/* the double-click time: the host's (what the user's hand is used to), at least 0.5 s */
+static int64_t dclick_us(void)
+{
+    int ms = 500;
+#ifdef _WIN32
+    ms = win_dclick_ms();
+#endif
+    if (ms < 500) ms = 500;
+    if (ms > 2000) ms = 2000;
+    return (int64_t)ms * 1000;
+}
+
 NATIVE(i_DoubleClick)
 {
     int64_t a = (int64_t)D(0) * 1000000 + D(1), b = (int64_t)D(2) * 1000000 + D(3);
-    D(0) = (b - a >= 0 && b - a < 500000) ? DOSTRUE : 0;
+    D(0) = (b - a >= 0 && b - a < dclick_us()) ? DOSTRUE : 0;
     return 0;
 }
 
@@ -1634,10 +1669,14 @@ static uint32_t nth(uint32_t first, int n)
     return p;
 }
 
+static void menu_base(uint32_t menu, int *bx, int *by);
+
 static void item_pos(uint32_t menu, uint32_t item, int *x, int *y)
 {
-    *x = (int16_t)rd16(menu + MN_LEFT) + (int16_t)rd16(item + MI_LEFT);
-    *y = MENU_BAR + (int16_t)rd16(item + MI_TOP);
+    int bx, by;
+    menu_base(menu, &bx, &by);
+    *x = bx + (int16_t)rd16(item + MI_LEFT);
+    *y = by + (int16_t)rd16(item + MI_TOP);
 }
 
 /* bounding box of a list of items placed relative to (bx, by) */
@@ -1734,6 +1773,34 @@ static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by
 #define MENU_UNDRAWN 255                               /* canvas pen: not drawn (see-through) */
 static struct { canvas_t *cv; disp_t *bar, *list; int lx, ly, lw, lh, ox, oy, bw; } mo;
 
+/* Pop-up menus (the default for Workbench windows, as the pop-up menu
+ * utilities of the Workbench did): a right click shows the menu titles in a
+ * column under the pointer, the items of the title under the pointer open
+ * beside it. On the same canvas, whose origin is now the top left corner of
+ * the usable desktop; the column's corner is (px, py), tw wide */
+#define POP_ROW 10
+static struct { int on, px, py, tw, n; } pop;
+
+static int pop_h(void) { return pop.n * POP_ROW + 4; }
+
+/* where the items of a menu are placed: under its title in the bar, or
+ * beside its title in the pop-up column (kept on the desktop) */
+static void menu_base(uint32_t menu, int *bx, int *by)
+{
+    if (!pop.on) { *bx = (int16_t)rd16(menu + MN_LEFT); *by = MENU_BAR; return; }
+    int mi = 0;
+    for (uint32_t m = rd32(ms.iw->win + W_MENUSTRIP); m && m != menu; m = rd32(m + MN_NEXT)) mi++;
+    int x0, y0, x1, y1;
+    list_box(rd32(menu + MN_FIRSTITEM), 0, 0, &x0, &y0, &x1, &y1);
+    if (x1 < x0) { x0 = y0 = 0; x1 = y1 = 0; }
+    *bx = pop.px + pop.tw + 1 - x0;
+    *by = pop.py + 2 + mi * POP_ROW - y0;
+    int cw = mo.cv ? mo.cv->w : 32767, ch = mo.cv ? mo.cv->h : 32767;
+    if (*bx + x1 + 3 > cw) *bx = pop.px - 2 - x1;        /* no room on the right: on the left */
+    if (*by + y1 + 2 > ch) *by = ch - 2 - y1;
+    if (*by + y0 - 1 < 0) *by = 1 - y0;
+}
+
 /* menus are drawn on what is shown: the native window, the composed screen, or the overlays' canvas */
 static canvas_t *menu_cv(iwin_t *iw) { return ms.ov ? mo.cv : iw->layered ? iw->scr->cv : iw->cv; }
 
@@ -1758,17 +1825,26 @@ static uint32_t *menu_rgb(int x0, int y0, int w, int h)
 
 static void menu_overlays(void)
 {
-    int ox = mo.ox, oy = mo.oy;                         /* the window on the desktop */
-    if (!mo.bar) mo.bar = disp_overlay(ox, oy, mo.bw, MENU_BAR);
-    uint32_t *px = menu_rgb(0, 0, mo.bw, MENU_BAR);
-    disp_present_rgb(mo.bar, px, mo.bw, MENU_BAR);
+    int ox = mo.ox, oy = mo.oy;                         /* the canvas on the desktop */
+    uint32_t *px;
+    if (pop.on) {                                       /* the column of titles */
+        if (!mo.bar) mo.bar = disp_overlay(ox + pop.px, oy + pop.py, pop.tw, pop_h());
+        px = menu_rgb(pop.px, pop.py, pop.tw, pop_h());
+        disp_present_rgb(mo.bar, px, pop.tw, pop_h());
+    } else {
+        if (!mo.bar) mo.bar = disp_overlay(ox, oy, mo.bw, MENU_BAR);
+        px = menu_rgb(0, 0, mo.bw, MENU_BAR);
+        disp_present_rgb(mo.bar, px, mo.bw, MENU_BAR);
+    }
     free(px);
     /* the open menu and submenu */
     uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP), menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
     int x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
     if (menu) {
         int a, b, c2, d;
-        list_box(rd32(menu + MN_FIRSTITEM), (int16_t)rd16(menu + MN_LEFT), MENU_BAR, &a, &b, &c2, &d);
+        int bx, by;
+        menu_base(menu, &bx, &by);
+        list_box(rd32(menu + MN_FIRSTITEM), bx, by, &a, &b, &c2, &d);
         if (c2 >= a) { x0 = a - 2; y0 = b - 1; x1 = c2 + 2; y1 = d + 1; }
         uint32_t item = ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
         if (item && rd32(item + MI_SUBITEM)) {
@@ -1787,7 +1863,9 @@ static void menu_overlays(void)
         if (mo.list) { disp_close(mo.list); mo.list = NULL; }
         return;
     }
-    if (y0 < MENU_BAR) y0 = MENU_BAR;
+    if (!pop.on && y0 < MENU_BAR) y0 = MENU_BAR;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
     int w = x1 - x0 + 1, h = y1 - y0 + 1;
     if (mo.list && (w != mo.lw || h != mo.lh)) { disp_close(mo.list); mo.list = NULL; }
     if (!mo.list) { mo.list = disp_overlay(ox + x0, oy + y0, w, h); mo.lx = x0; mo.ly = y0; mo.lw = w; mo.lh = h; }
@@ -1805,9 +1883,25 @@ static void menu_render(void)
     cv_copy(cv, 0, 0, ms.saved, 0, 0, cv->w, cv->h);
     gfx_bind(scratch_rp, cv, 0, 0, 0, 0, cv->w - 1, cv->h - 1);
     uint32_t strip = rd32(iw->win + W_MENUSTRIP);
+    int i = 0;
+    if (pop.on) {                                      /* the titles in a column, each with its arrow */
+        int x0 = pop.px, y0 = pop.py, x1 = pop.px + pop.tw - 1, y1 = pop.py + pop_h() - 1;
+        cv_fill(cv, x0, y0, x1, y1, mpen(s, P_BARBLOCK));
+        cv_line(cv, x0, y0, x1, y0, mpen(s, P_BARDETAIL)); cv_line(cv, x0, y1, x1, y1, mpen(s, P_BARDETAIL));
+        cv_line(cv, x0, y0, x0, y1, mpen(s, P_BARDETAIL)); cv_line(cv, x1, y0, x1, y1, mpen(s, P_BARDETAIL));
+        for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), i++) {
+            int y = y0 + 2 + i * POP_ROW;
+            char *name = guest_title(rd32(m + MN_NAME));
+            cv_text(cv, x0 + 4, y + 1, name, (int)strlen(name), mpen(s, P_BARDETAIL), 0, 0);
+            free(name);
+            for (int k = 0; k < 4; k++)                /* the arrow: a small triangle */
+                cv_line(cv, x1 - 9 + k, y + 2 + k, x1 - 9 + k, y + 8 - k, mpen(s, P_BARDETAIL));
+            if (!(rd16(m + MN_FLAGS) & MENUENABLED)) ghost(cv, x0 + 2, y, x1 - 2, y + POP_ROW - 1, mpen(s, P_BARBLOCK));
+            if (i == ms.menu) cv_xor_rect(cv, x0 + 2, y, x1 - 2, y + POP_ROW - 1, menu_xor(s));
+        }
+    } else {
     cv_fill(cv, 0, 0, cv->w - 1, MENU_BAR - 2, mpen(s, P_BARBLOCK));
     cv_line(cv, 0, MENU_BAR - 1, cv->w - 1, MENU_BAR - 1, mpen(s, P_BARTRIM));
-    int i = 0;
     for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), i++) {
         int x = (int16_t)rd16(m + MN_LEFT), w = (int16_t)rd16(m + MN_WIDTH);
         char *name = guest_title(rd32(m + MN_NAME));
@@ -1816,10 +1910,12 @@ static void menu_render(void)
         if (!(rd16(m + MN_FLAGS) & MENUENABLED)) ghost(cv, x, 0, x + w - 1, MENU_BAR - 2, mpen(s, P_BARBLOCK));
         if (i == ms.menu) cv_xor_rect(cv, x, 0, x + w - 1, MENU_BAR - 2, menu_xor(s));
     }
+    }
     uint32_t menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
     if (menu) {
-        int menu_en = rd16(menu + MN_FLAGS) & MENUENABLED;
-        draw_list(cv, s, rd32(menu + MN_FIRSTITEM), (int16_t)rd16(menu + MN_LEFT), MENU_BAR, ms.sub < 0 ? ms.item : -1, menu_en);
+        int menu_en = rd16(menu + MN_FLAGS) & MENUENABLED, bx, by;
+        menu_base(menu, &bx, &by);
+        draw_list(cv, s, rd32(menu + MN_FIRSTITEM), bx, by, ms.sub < 0 ? ms.item : -1, menu_en);
         uint32_t item = ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
         if (item && rd32(item + MI_SUBITEM)) {
             int ix, iy;
@@ -1850,7 +1946,10 @@ static void menu_track(int x, int y)
 {
     uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP);
     int m = ms.menu, it = -1, sb = -1;
-    if (y < MENU_BAR) {
+    if (pop.on && x >= pop.px && x < pop.px + pop.tw && y >= pop.py && y < pop.py + pop_h()) {
+        int r = (y - pop.py - 2) / POP_ROW;
+        if (y >= pop.py + 2 && r < pop.n) m = r;
+    } else if (!pop.on && y < MENU_BAR) {
         int i = 0;
         for (uint32_t mn = strip; mn; mn = rd32(mn + MN_NEXT), i++) {
             int mx = (int16_t)rd16(mn + MN_LEFT);
@@ -1867,7 +1966,9 @@ static void menu_track(int x, int y)
                 if (sb >= 0) it = ms.item;
             }
         }
-        if (sb < 0) it = hit_list(rd32(menu + MN_FIRSTITEM), (int16_t)rd16(menu + MN_LEFT), MENU_BAR, x, y);
+        int bx, by;
+        menu_base(menu, &bx, &by);
+        if (sb < 0) it = hit_list(rd32(menu + MN_FIRSTITEM), bx, by, x, y);
         if (it < 0 && sb < 0 && ms.item >= 0) {
             /* between the item and its submenu: keep the submenu open */
             uint32_t cur = nth(rd32(menu + MN_FIRSTITEM), ms.item);
@@ -1890,7 +1991,39 @@ static void menu_begin(iwin_t *iw, int x, int y)
     ms.iw = iw;
     menu_oldlook = !(rd32(iw->win + W_FLAGS) & WFLG_NEWLOOKMENUS);
     ms.ov = iw->own && !iw->layered;
-    if (ms.ov) {                                       /* x, y: on the desktop */
+    ms.t0 = now_ms();
+    ms.sticky = 0;
+    const char *mv = getenv("AMI68X_MENUS");
+    pop.on = ms.ov && !g_menu_bar && !(mv && !strcasecmp(mv, "bar"));
+    if (pop.on) {                                      /* x, y: on the desktop */
+        int ux, uy, uw, uh;
+        if (!disp_usable(iw->cv->disp, &ux, &uy, &uw, &uh)) {   /* no desktop to ask: around the window */
+            int wx, wy;
+            disp_position(iw->cv->disp, &wx, &wy);
+            ux = uy = 0;
+            uw = wx + iw->w + iw->scr->w;
+            uh = wy + iw->h + iw->scr->h;
+        }
+        mo.ox = ux; mo.oy = uy;
+        pop.n = 0;
+        pop.tw = 40;
+        for (uint32_t m = rd32(iw->win + W_MENUSTRIP); m && mem_valid(m, 30) && pop.n < 31; m = rd32(m + MN_NEXT), pop.n++) {
+            char *name = guest_title(rd32(m + MN_NAME));
+            int w = (int)strlen(name) * 8 + 22;
+            free(name);
+            if (w > pop.tw) pop.tw = w;
+        }
+        /* the pointer on the first title */
+        pop.px = x - ux - 8;
+        pop.py = y - uy - 6;
+        if (pop.px + pop.tw > uw) pop.px = uw - pop.tw;
+        if (pop.py + pop_h() > uh) pop.py = uh - pop_h();
+        if (pop.px < 0) pop.px = 0;
+        if (pop.py < 0) pop.py = 0;
+        x -= mo.ox; y -= mo.oy;
+        mo.cv = canvas_new(uw, uh, iw->scr);
+        memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);
+    } else if (ms.ov) {                                /* x, y: on the desktop */
         disp_position(iw->cv->disp, &mo.ox, &mo.oy);
         /* the bar is as wide as the window, or as its titles if they need more */
         mo.bw = iw->w;
@@ -1931,6 +2064,7 @@ static void menu_cancel(void)
         canvas_free(mo.cv);
         memset(&mo, 0, sizeof mo);
         ms.ov = 0;
+        pop.on = 0;
     } else {
         cv_copy(mc, 0, 0, ms.saved, 0, 0, mc->w, mc->h);
         mc->dirty = 1;
@@ -2403,9 +2537,52 @@ static void string_key(iwin_t *iw, int ch, int raw)
     render_gadget(iw, g);
 }
 
+static void handle_event(const disp_event_t *ev);
+
 static void handle(const disp_event_t *ev)
 {
+    ev_age_ms = ev->age_ms;
+    handle_event(ev);
+    ev_age_ms = 0;
+}
+
+/* input that landed on a Bob's overlay goes to the window under it: the
+   one holding the mouse, else the active one, else the newest one there */
+static void handle_through_overlay(const disp_event_t *ev)
+{
+    if (ev->type != DE_MOTION && ev->type != DE_BUTTON && ev->type != DE_KEY && ev->type != DE_TEXT) return;
+    int gx, gy;
+    disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
+    iwin_t *t = NULL;
+    for (int i = 0; i < MAXWIN && !t; i++) if (wins[i] && wins[i]->own && wins[i]->pressed) t = wins[i];
+    for (int pass = 0; pass < 2 && !t; pass++)
+        for (int i = 0; i < MAXWIN; i++) {
+            iwin_t *w = wins[i];
+            if (!w || !w->own || (pass == 0 && !w->active)) continue;
+            int px, py;
+            disp_position(w->cv->disp, &px, &py);
+            if (gx < px || gy < py || gx >= px + w->w || gy >= py + w->h) continue;
+            if (!t || (is_backdrop(t) && !is_backdrop(w)) || (is_backdrop(t) == is_backdrop(w) && w->serial > t->serial)) t = w;
+        }
+    if (!t) return;
+    disp_event_t e = *ev;
+    int px, py;
+    e.d = t->cv->disp;
+    disp_position(e.d, &px, &py);
+    e.x = gx - px; e.y = gy - py;
+    handle_event(&e);
+}
+
+static void handle_event(const disp_event_t *ev)
+{
     int wx = ev->x, wy = ev->y;
+    if (gel_disp(ev->d)) { handle_through_overlay(ev); return; }
+    if (ms.iw && ev->type == DE_EXPOSE) {            /* uncovered by a menu: drawn again even now */
+        for (int i = 0; i < MAXWIN; i++)
+            if (wins[i] && wins[i]->own && wins[i]->cv->disp == ev->d) wins[i]->cv->dirty = 1;
+        for (int i = 0; i < 8; i++) if (cscreens[i] && cscreens[i]->cv && cscreens[i]->cv->disp == ev->d) cscreens[i]->cv->dirty = 1;
+        return;
+    }
     if (ms.iw) {                                     /* menus are showing */
         int mx = ev->x, my = ev->y;
         if (ms.ov) {                                   /* where the pointer is, from the window's corner */
@@ -2414,7 +2591,15 @@ static void handle(const disp_event_t *ev)
             mx = gx - mo.ox; my = gy - mo.oy;
         }
         if (ev->type == DE_MOTION) menu_track(mx, my);
-        else if (ev->type == DE_BUTTON && ev->button == 3 && !ev->down) menu_finish();
+        else if (ev->type == DE_BUTTON && ms.sticky) {   /* left open: the next click chooses (or closes) */
+            menu_track(mx, my);
+            if (ev->down) ms.sticky = 2;
+            else if (ms.sticky == 2) menu_finish();
+        } else if (ev->type == DE_BUTTON && ev->button == 3 && !ev->down) {
+            /* a quick click that chose nothing leaves pop-up menus open */
+            if (pop.on && ms.item < 0 && now_ms() - ms.t0 < 350) ms.sticky = 1;
+            else menu_finish();
+        }
         else if ((ev->type == DE_FOCUS && !ev->gained && !ms.ov) || ev->type == DE_CLOSE) { iwin_t *mw = ms.iw; menu_cancel(); post(mw, IDCMP_MENUPICK, MENUNULL, 0, 0); }
         return;
     }

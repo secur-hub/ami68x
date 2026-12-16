@@ -11,6 +11,8 @@
 #include "win/sys/statvfs.h"
 #include "win/sys/select.h"
 
+int win_dclick_ms(void) { return (int)GetDoubleClickTime(); }
+
 static void slashes(char *p) { for (; *p; p++) if (*p == '\\') *p = '/'; }
 
 /* --- memory --- */

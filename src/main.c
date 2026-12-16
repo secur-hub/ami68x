@@ -109,7 +109,9 @@ static void usage(void)
         "  -M NAME=file  mount a device served by an AmigaDOS handler: file is a\n"
         "                DOSDrivers entry, a MountList, the handler itself or a\n"
         "                disk image (ADF/HDF), e.g. -M DF0=disk.adf\n"
-        "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n");
+        "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n"
+        "  -b            menus in the bar on the window's title bar, as on the Amiga\n"
+        "                (default: pop-up menus at the pointer)\n");
     exit(10);
 }
 
@@ -131,6 +133,33 @@ static char *join_args(int argc, char **argv)
     *p++ = '\n';
     *p = 0;
     return s;
+}
+
+static void mkdirs(const char *p);
+
+/* ENV:Sys, as on every Amiga, and the Workbench's settings when there are
+ * none yet: its main window as an ordinary window (scrollers at the bottom
+ * and on the right) instead of a backdrop as big as the desktop. Backdrop
+ * (Workbench menu) then Window > Snapshot > Window gives the backdrop back. */
+static void default_prefs(const char *env)
+{
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/sys", env);
+    mkdirs(p);
+    snprintf(p, sizeof p, "%s/sys/wbconfig.prefs", env);
+    struct stat st;
+    if (stat(p, &st) == 0) return;
+    static const unsigned char wbcf[54] = {
+        'F', 'O', 'R', 'M', 0, 0, 0, 46, 'P', 'R', 'E', 'F',
+        'P', 'R', 'H', 'D', 0, 0, 0, 6, 0, 0, 0, 0, 0, 0,
+        'W', 'B', 'C', 'F', 0, 0, 0, 20,
+        0, 0, 0, 1, 0, 0, 0, 0,                          /* 1: the box below is used */
+        0, 0, 0, 11, 500 >> 8, 500 & 255, 0, 220,         /* left, top, width, height */
+        0, 0, 0, 0 };
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fwrite(wbcf, 1, sizeof wbcf, f);
+    fclose(f);
 }
 
 static void mkdirs(const char *p)
@@ -160,6 +189,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-v")) { g_verbose = 1; show_stats = 1; }
         else if (!strcmp(o, "-i")) g_use_jit = 0;
         else if (!strcmp(o, "-w")) wb = 1;
+        else if (!strcmp(o, "-b")) { extern int g_menu_bar; g_menu_bar = 1; }
         else if (!strcmp(o, "-m") && i + 1 < argc) fast_mb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-S") && i + 1 < argc) stack_kb = (uint32_t)atoi(argv[++i]);
         else if (!strcmp(o, "-A") && i + 1 < argc && nextra < 32) extra_assigns[nextra++] = argv[++i];
@@ -219,6 +249,7 @@ int main(int argc, char **argv)
     mkdirs(tmp);
     dos_add_assign("ENV", tmp);
     dos_add_assign("ENVARC", tmp);
+    default_prefs(tmp);
     dos_add_assign("HOST", "/");
     dos_add_assign("PROGDIR", progdir);
     for (int k = 0; k < nextra; k++) {
