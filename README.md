@@ -896,6 +896,29 @@ Scaricabile da: https://github.com/secur-hub/ami68x/releases/latest
 compilate con mingw (per le immagini PNG dei datatypes). Il risultato usa solo
 DLL di sistema di Windows.
 
+### Su macOS (Apple Silicon e Intel)
+
+Il JIT scrive codice x86-64, quindi anche su macOS `ami68x` è un binario
+x86-64: sui Mac Intel gira direttamente, sui Mac con Apple Silicon (M1, M2,
+M3, M4...) attraverso Rosetta 2, che traduce a sua volta il codice prodotto
+dal JIT. Anche così è molto più veloce dell'interprete puro sul lato ARM
+(qui l'interprete è circa 13 volte più lento del JIT). Un backend ARM64 nativo
+è il prossimo passo, anche perché Apple ha annunciato che Rosetta 2 resterà
+completo solo fino a macOS 27.
+
+```sh
+xattr -dr com.apple.quarantine ami68x-macos     # il binario non è firmato
+softwareupdate --install-rosetta --agree-to-license   # se Rosetta manca
+./ami68x -M DH0=wb31.hdf DH0:
+```
+
+`tools/build-macos.sh` (su un Mac, con gli strumenti a riga di comando di
+Xcode e cmake) scarica SDL2 e libpng controllandone lo SHA-256, le compila
+statiche per x86-64 e prepara `ami68x-macos.zip`; serve macOS 10.15 o
+successivo. Il workflow `.github/workflows/macos.yml` lo esegue su un runner
+Apple Silicon di GitHub, compila con vbcc i programmi di prova e fa girare la
+suite grafica sotto Rosetta, e allega lo zip alle Release.
+
 Provato sotto wine: i test della CPU (JIT e interprete), i benchmark con gli
 stessi risultati di Linux, la suite di `tests/run_gui.sh` (con
 `AMI68X=ami68x.exe`, vbcc compreso) e il Workbench 3.1 da ADF.
@@ -1026,7 +1049,8 @@ tradotta inline.
 
 ## Prossimi passi
 
-1. Backend ARM64, per macOS Apple Silicon e Raspberry Pi.
+1. Backend ARM64 nativo, per macOS Apple Silicon (oggi via Rosetta 2) e
+   Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
 
 ## Struttura
