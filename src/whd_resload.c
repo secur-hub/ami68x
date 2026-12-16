@@ -1,0 +1,678 @@
+/* WHDLoad mode: ami68x --whdload Game.slave [options]  (WHDLOAD.md, M2)
+ *
+ * The Slave is started the way WHDLoad starts it (autodoc, "CONVENTIONS for
+ * ws_GameLoader"), with the operating system off:
+ *  - BaseMem from $0: $4 = $f0000001, $1000 = $FFFFFFFE (copper end),
+ *    the rest $CCCCCCCC (0 with WHDLF_ClearMem);
+ *  - the Slave, the resload tower and ExpMem ($DDDDDDDD) in fast RAM, apart
+ *    from each other, so that a reference that leaves one of them is caught;
+ *  - SR = $2000, SSP = BaseMem, USP = SSP - $400, A0 = resload base;
+ *  - dmacon = intena = 0, cop1lc = cop2lc = $1000.
+ * The tower has 4 bytes per function, as WHDLoad's JMP tower: a line-A
+ * opcode that calls the C function here, and RTS. The functions follow the
+ * autodoc's entries one by one; one not written yet stops the program with
+ * a message that names it, it never pretends to work.
+ *
+ * The CPU runs on the interpreter in this mode (the JIT is not needed at
+ * the speed of an A500), with separate supervisor and user stacks. */
+#define _GNU_SOURCE
+#include "whd.h"
+#include "cpu.h"
+#include "chip.h"
+#include "util.h"
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <unistd.h>
+#include <limits.h>
+#include <sys/stat.h>
+
+whd_t g_whd;
+extern int g_sv_stacks;                      /* cpu.c: SR's S bit switches A7 */
+extern int (*g_hle_hook)(cpu_t *c, uint32_t id);
+void chip_whd_reset(void);
+
+#define T_FIRST 0x800                         /* line-A numbers of the tower */
+#define T_COUNT 36                            /* resload_Install .. resload_ReadJoyPort */
+
+static const char *const fnames[T_COUNT] = {
+    "Install", "Abort", "LoadFile", "SaveFile", "SetCACR", "ListFiles", "Decrunch", "LoadFileDecrunch",
+    "FlushCache", "GetFileSize", "DiskLoad", "DiskLoadDev", "CRC16", "Control", "SaveFileOffset",
+    "ProtectRead", "ProtectReadWrite", "ProtectWrite", "ProtectRemove", "LoadFileOffset", "Relocate",
+    "Delay", "DeleteFile", "ProtectSMC", "SetCPU", "Patch", "LoadKick", "Delta", "GetFileSizeDec",
+    "PatchSeg", "Examine", "ExNext", "GetCustom", "VSNPrintF", "Log", "ReadJoyPort",
+};
+
+static const char *const reasons[] = {
+    [1] = "DOSREAD", "DOSWRITE", "EXCEPTION", "RESET", "DEBUG", "DOSLIST", "DISKLOAD", "DISKLOADDEV",
+    "WRONGVER", "OSEMUFAIL", "REQ68020", "REQAGA", "MUSTNTSC", "MUSTPAL", "MUSTREG", "BADEXE", "BADSR",
+    "BADRETREGS", "MMUTABLE", "BADSP", "ILLEGALARGS", "BADVERSION", "FALSEMODE", "ACCESSFAULT", "BLITWAIT",
+    "BLITSIZE", "DELETEFILE", "INTERNAL", "SMC", "DECRUNCH", "RESLOADTWICE", "SNOOPSSPMODI", "LOADKICKLOAD",
+    "LOADKICKCRC", NULL, "LOADKICKREL", "WDLTWD", "WDLTIN", "WDLTAPPLY", "WDLTOUT", "BADCACR", "BADCOP",
+    "FAILMSG", "XPKPACKED", "RESTART", "EXTINT", "BADVBR", "PROTECTSMC", "PRELOAD", "PATCHCMD", "PATCHDEST",
+    "PATCHSEGOFF", "PATCHDATA", "PATCHBADSEG", "SMCISTMISS", "BLITLINE", "FULLCHIP", "PATCHMAX",
+    "LOADKICKEXT", "ILLEGALNAME", "RESINTBLT", "BADSPINT", "PATCHALIGN", "PATCHIF", "PATCHIFBITS",
+    "AFTWICE", "FCFLUSH", "NOEXAMINE", "RELOCATEOVERLAP", "PRELOADSMART", "BADQUITKEY", "COPJMPBLT",
+    "PATCHSLAVE",
+};
+
+static const char *reason_name(uint32_t r)
+{
+    if (r == (uint32_t)TDREASON_OK) return "OK";
+    return r < sizeof reasons / sizeof *reasons && reasons[r] ? reasons[r] : "?";
+}
+
+char *whd_gstr(uint32_t a)
+{
+    size_t n = 0;
+    while (n < 4096 && mem_valid(a + (uint32_t)n, 1) && rd8(a + (uint32_t)n)) n++;
+    char *s = malloc(n + 1);
+    if (!s) fatal("out of memory");
+    for (size_t i = 0; i < n; i++) s[i] = (char)rd8(a + (uint32_t)i);
+    s[n] = 0;
+    return s;
+}
+
+static __attribute__((noreturn)) void finish(int code)
+{
+    fflush(stdout);
+    fflush(stderr);
+    exit(code);
+}
+
+/* ---- the end: resload_Abort and the errors WHDLoad stops with ---- */
+
+void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary)
+{
+    int it = g_whd.it;
+    char *s = NULL;
+    if (g_whd.trace) fprintf(stderr, "[whd] abort TDREASON_%s (%d) $%X $%X\n", reason_name(reason), (int)reason, primary, secondary);
+    switch ((int)reason) {
+    case TDREASON_OK:
+        finish(0);
+    case TDREASON_DOSREAD: case TDREASON_DOSWRITE: case TDREASON_DELETEFILE: case TDREASON_DOSLIST:
+        s = whd_gstr(secondary);
+        fprintf(stderr, it ? "WHDLoad: TDREASON_%s: errore DOS #%u su \"%s\"\n" : "WHDLoad: TDREASON_%s: DOS error #%u on \"%s\"\n",
+                reason_name(reason), primary, s);
+        break;
+    case TDREASON_DISKLOAD:
+        fprintf(stderr, it ? "WHDLoad: TDREASON_DISKLOAD: errore DOS #%u leggendo il disco %u\n"
+                           : "WHDLoad: TDREASON_DISKLOAD: DOS error #%u reading disk %u\n", primary, secondary);
+        break;
+    case TDREASON_DISKLOADDEV:
+        fprintf(stderr, it ? "WHDLoad: TDREASON_DISKLOADDEV: errore trackdisk #%u\n" : "WHDLoad: TDREASON_DISKLOADDEV: trackdisk error #%u\n",
+                primary);
+        break;
+    case TDREASON_FAILMSG:
+        s = whd_gstr(primary);
+        fprintf(stderr, "WHDLoad: TDREASON_FAILMSG: %s\n", s);
+        break;
+    case TDREASON_DEBUG:
+        fprintf(stderr, it ? "WHDLoad: uscita con debug, PC=$%08X SR=$%04X (ami68x non scrive file di dump)\n"
+                           : "WHDLoad: quit with debug, PC=$%08X SR=$%04X (ami68x writes no dump files)\n", primary, secondary & 0xFFFF);
+        break;
+    default:
+        fprintf(stderr, "WHDLoad: TDREASON_%s (%d) $%X $%X\n", reason_name(reason), (int)reason, primary, secondary);
+    }
+    free(s);
+    finish(reason <= 155 ? 100 + (int)reason : 20);
+}
+
+void whd_fail(uint32_t reason, const char *fmt, ...)
+{
+    va_list ap;
+    fprintf(stderr, "WHDLoad: TDREASON_%s: resload_%s: ", reason_name(reason), g_whd.fn ? g_whd.fn : "?");
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "\n");
+    if (g_whd.trace) fprintf(stderr, "[whd] abort TDREASON_%s (%d)\n", reason_name(reason), (int)reason);
+    finish(100 + (int)reason);
+}
+
+static __attribute__((noreturn)) void not_yet(const char *what, const char *milestone)
+{
+    fprintf(stderr, g_whd.it ? "ami68x: WHDLoad: %s non è ancora scritta in ami68x (%s): il programma si ferma qui\n"
+                             : "ami68x: WHDLoad: %s is not written in ami68x yet (%s): the program stops here\n", what, milestone);
+    finish(20);
+}
+
+/* ---- memory arguments ---- */
+
+int whd_area(uint32_t a, uint32_t *start, uint32_t *end)
+{
+    if (a < g_whd.basemem) { *start = 0; *end = g_whd.basemem; return 1; }
+    if (g_whd.expsize && a >= g_whd.exp && a - g_whd.exp < g_whd.expsize) { *start = g_whd.exp; *end = g_whd.exp + g_whd.expsize; return 2; }
+    if (a >= g_whd.slave && a < g_whd.slave_end) { *start = g_whd.slave; *end = g_whd.slave_end; return 3; }
+    return 0;
+}
+
+static int overlap(uint32_t a, uint32_t n, uint64_t lo, uint64_t hi) { return (uint64_t)a < hi && (uint64_t)a + n > lo; }
+
+void whd_chk(cpu_t *c, uint32_t a, uint32_t n, const char *areg, const char *nreg, int write)
+{
+    uint32_t s, e;
+    int it = g_whd.it;
+    if (!n) return;
+    if (!whd_area(a, &s, &e))
+        whd_fail(TDREASON_ILLEGALARGS, it ? "%s = $%X non è in BaseMem, ExpMem o nello Slave" : "%s = $%X is not in BaseMem, ExpMem or the Slave", areg, a);
+    if ((uint64_t)a + n > e)
+        whd_fail(TDREASON_ILLEGALARGS, it ? "%s = $%X: l'area $%X-$%X va oltre la fine della memoria ($%X)"
+                                          : "%s = $%X: the area $%X-$%X goes past the end of its memory ($%X)",
+                 nreg, n, a, (uint32_t)((uint64_t)a + n - 1), e);
+    if (!write) return;
+    /* WHDLoad keeps the stacks for itself: 64 bytes below the active one
+     * (and the return address on it), 64 below the other one */
+    int super = c->sr_hi & 0x2000;
+    uint32_t sp = c->a[7], osp = c->other_sp;
+    if (overlap(a, n, (uint64_t)sp - 64, (uint64_t)sp + 4))
+        whd_fail(TDREASON_ILLEGALARGS, it ? "%s = $%08X: l'area $%X-$%X tocca lo stack" : "%s = $%08X: the area $%X-$%X meets the stack",
+                 super ? "SSP" : "USP", sp, a, a + n - 1);
+    if (overlap(a, n, (uint64_t)osp - 64, osp))
+        whd_fail(TDREASON_ILLEGALARGS, it ? "%s = $%08X: l'area $%X-$%X tocca lo stack" : "%s = $%08X: the area $%X-$%X meets the stack",
+                 super ? "USP" : "SSP", osp, a, a + n - 1);
+}
+
+void whd_wrote(uint32_t a, uint32_t n)
+{
+    if (n) blocks_flush_range(a, n);
+}
+
+/* ---- resload_Control ---- */
+
+#define WHDLTAG 0x88000000u
+enum {
+    T_ATTNFLAGS, T_ECLOCKFREQ, T_MONITOR, T_P1, T_P2, T_P3, T_BUTTONWAIT, T_CUSTOM1, T_CUSTOM2, T_CUSTOM3,
+    T_CUSTOM4, T_CUSTOM5, T_CBSWITCH, T_CHIPREVBITS, T_IOERR, T_P4, T_CBAF, T_VERSION, T_REVISION, T_BUILD,
+    T_TIME, T_BPLCON0, T_KEYTRANS, T_CHKBLTWAIT, T_CHKBLTSIZE, T_CHKBLTHOG, T_CHKCOLBST, T_LANG, T_DBGADR,
+    T_DBGSEG, T_CHKCOPCON, T_P5, T_CUST_DISABLE, T_CUST_READ, T_CUST_WRITE, T_CUST_STROBE, T_P6, T_P7, T_P8,
+    T_P9, T_EXPMEMSIZE,
+};
+
+#define PRIV_TIME    0                        /* whdload_time, 18 bytes */
+#define PRIV_KEYS    32                       /* 512 bytes: rawkey -> ASCII */
+#define PRIV_SIZE    (PRIV_KEYS + 512)
+
+static void fill_time(uint32_t p)
+{
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    long long local = (long long)t + host_gmtoff((long long)t);
+    long long days = local / 86400 - 2922;            /* 1978-01-01 */
+    long secs = (long)(local % 86400);
+    wr32(p + 0, (uint32_t)days);
+    wr32(p + 4, (uint32_t)(secs / 60));
+    wr32(p + 8, (uint32_t)(secs % 60) * 50);
+    wr8(p + 12, (uint32_t)(tm.tm_year % 100));
+    wr8(p + 13, (uint32_t)tm.tm_mon + 1);
+    wr8(p + 14, (uint32_t)tm.tm_mday);
+    wr8(p + 15, (uint32_t)tm.tm_hour);
+    wr8(p + 16, (uint32_t)tm.tm_min);
+    wr8(p + 17, (uint32_t)tm.tm_sec);
+}
+
+/* the US keymap, for WHDLTAG_KEYTRANS_GET: no modifier, Shift, Alt, Shift+Alt */
+static void fill_keys(uint32_t p)
+{
+    static const char *const rows[2] = {
+        "`1234567890-=\\\0" "0qwertyuiop[]\0" "123asdfghjkl;'\0\0" "456\0zxcvbnm,./\0.789 ",
+        "~!@#$%^&*()_+|\0" "0QWERTYUIOP{}\0" "123ASDFGHJKL:\"\0\0" "456\0ZXCVBNM<>?\0.789 ",
+    };
+    for (int sh = 0; sh < 2; sh++) {
+        uint8_t t[128] = { 0 };
+        memcpy(t, rows[sh], 0x41);
+        t[0x41] = 8; t[0x42] = 9; t[0x43] = 13; t[0x44] = 13; t[0x46] = 0x7F; t[0x4A] = '-';
+        t[0x5A] = '('; t[0x5B] = ')'; t[0x5C] = '/'; t[0x5D] = '*'; t[0x5E] = '+';
+        for (int k = 0; k < 128; k++) {
+            wr8(p + (uint32_t)(sh * 128 + k), t[k]);
+            wr8(p + (uint32_t)(256 + sh * 128 + k), t[k]);   /* Alt: as without it */
+        }
+    }
+}
+
+static int r_Control(cpu_t *c)
+{
+    uint32_t p = c->a[0];
+    int ok = 1, n = 0;
+    while (p && n++ < 1000) {
+        if (!mem_valid(p, 8)) whd_fail(TDREASON_ILLEGALARGS, "A0 = $%X", p);
+        uint32_t tag = rd32(p), data = rd32(p + 4);
+        if (tag == 0) break;                          /* TAG_DONE */
+        if (tag == 1) { p += 8; continue; }           /* TAG_IGNORE */
+        if (tag == 2) { p = data; continue; }         /* TAG_MORE */
+        if (tag == 3) { p += 8 * (data + 1); continue; }   /* TAG_SKIP */
+        uint32_t v = 0;
+        int get = 1;
+        switch (tag - WHDLTAG) {
+        case T_ATTNFLAGS:    v = 0x0033; break;      /* 68010 68020 68881 68882: ami68x's CPU */
+        case T_ECLOCKFREQ:   v = 709379; break;      /* PAL */
+        case T_MONITOR:      v = 0x00021000; break;  /* PAL_MONITOR_ID */
+        case T_BUTTONWAIT:   v = g_whd.buttonwait ? 0xFFFFFFFFu : 0; break;
+        case T_CUSTOM1: case T_CUSTOM2: case T_CUSTOM3: case T_CUSTOM4: case T_CUSTOM5:
+            v = (uint32_t)g_whd.custom[tag - WHDLTAG - T_CUSTOM1]; break;
+        case T_CHIPREVBITS:  v = 0x0F; break;        /* AGA, as the chips here say (Alice, Lisa) */
+        case T_IOERR:        v = g_whd.ioerr; break;
+        case T_VERSION:      v = WHD_MAX_VERSION; break;
+        case T_REVISION:     v = 0; break;
+        case T_BUILD:        v = 0; break;
+        case T_TIME:         fill_time(g_whd.priv + PRIV_TIME); v = g_whd.priv + PRIV_TIME; break;
+        case T_BPLCON0:      v = 0x0200; break;
+        case T_KEYTRANS:     v = g_whd.priv + PRIV_KEYS; break;
+        case T_LANG:         v = g_whd.it ? 6 : 2; break;   /* lowlevel.library: LANG_ITALIAN, LANG_ENGLISH */
+        case T_EXPMEMSIZE:   v = g_whd.expsize; break;
+        case T_CBSWITCH:     g_whd.cbswitch = data; get = 0; break;   /* never called: no switch to the OS here */
+        case T_CBAF:         g_whd.cbaf = data; get = 0; break;
+        case T_DBGADR:       g_whd.dbgadr = data; get = 0; break;
+        case T_DBGSEG:       g_whd.dbgadr = data * 4 + 4; get = 0; break;
+        /* the Snoop checks need the MMU of a real Amiga: no Snoop here */
+        case T_CHKBLTWAIT: case T_CHKBLTSIZE: case T_CHKBLTHOG: case T_CHKCOLBST: case T_CHKCOPCON:
+        case T_CUST_DISABLE: case T_CUST_READ: case T_CUST_WRITE: case T_CUST_STROBE:
+            get = 0; break;
+        default:
+            /* autodoc, BUGS: an unknown tag stops the processing */
+            if (g_whd.trace) fprintf(stderr, "[whd]   Control: tag $%08X unknown, stop\n", tag);
+            ok = 0;
+            p = 0;
+            continue;
+        }
+        if (get) wr32(p + 4, v);
+        if (g_whd.trace) fprintf(stderr, "[whd]   Control: tag $%08X %s $%X\n", tag, get ? "=" : "<-", get ? v : data);
+        p += 8;
+    }
+    c->d[0] = ok ? 0xFFFFFFFFu : 0;
+    return 0;
+}
+
+/* ---- the simple ones ---- */
+
+static int r_Abort(cpu_t *c)
+{
+    uint32_t sp = c->a[7];   /* reached by JMP: the arguments are at (a7) */
+    whd_abort(rd32(sp), rd32(sp + 4), rd32(sp + 8));
+}
+
+static int r_CRC16(cpu_t *c)
+{
+    uint32_t n = c->d[0], a = c->a[0];
+    whd_chk(c, a, n, "A0", "D0", 0);
+    uint16_t crc = 0;                             /* CRC-16/ARC: polynomial $8005, reflected */
+    for (uint32_t i = 0; i < n; i++) {
+        crc ^= (uint16_t)rd8(a + i);
+        for (int b = 0; b < 8; b++) crc = (crc & 1) ? (uint16_t)((crc >> 1) ^ 0xA001) : (uint16_t)(crc >> 1);
+    }
+    c->d[0] = crc;
+    return 0;
+}
+
+static int r_FlushCache(cpu_t *c) { return 0; }   /* translated code follows every write already */
+
+static int r_SetCACR(cpu_t *c)
+{
+    uint32_t old = g_whd.cacr;
+    g_whd.cacr = (old & ~c->d[1]) | (c->d[0] & c->d[1] & 0x0101);
+    c->d[0] = old;
+    return 0;
+}
+
+static int r_SetCPU(cpu_t *c)
+{
+    uint32_t old = g_whd.cpu;
+    g_whd.cpu = (old & ~c->d[1]) | (c->d[0] & c->d[1]);
+    c->d[0] = old;
+    return 0;
+}
+
+static int r_Delay(cpu_t *c)
+{
+    uint32_t t = c->d[0];                        /* 1/10 s; no buttons or keys to end it yet (M5) */
+    if (t > 600) t = 600;
+    struct timespec ts = { (time_t)(t / 10), (long)(t % 10) * 100000000L };
+    nanosleep(&ts, NULL);
+    return 0;
+}
+
+static int r_GetCustom(cpu_t *c)
+{
+    uint32_t n = c->d[0], a = c->a[0];
+    const char *s = g_whd.custom_str ? g_whd.custom_str : "";
+    size_t len = strlen(s);
+    whd_chk(c, a, n, "A0", "D0", 1);
+    if (n) {
+        size_t k = len < n - 1 ? len : n - 1;
+        for (size_t i = 0; i < k; i++) wr8(a + (uint32_t)i, (uint8_t)s[i]);
+        wr8(a + (uint32_t)k, 0);
+        whd_wrote(a, (uint32_t)k + 1);
+    }
+    c->d[0] = n && len < n ? 0xFFFFFFFFu : 0;
+    return 0;
+}
+
+/* resload_VSNPrintF's formatting (autodoc): %[flags][width][.limit][length]type,
+ * flags 0 - ', length l or ll, types b B c d s u x. Into a host buffer. */
+static size_t vsn(char *out, size_t cap, uint32_t fmt, uint32_t *args)
+{
+    size_t n = 0;
+#define PUT(ch) do { if (n + 1 < cap) out[n] = (char)(ch); n++; } while (0)
+    for (uint32_t f = fmt; ; f++) {
+        int ch = (int)rd8(f);
+        if (!ch) break;
+        if (ch != '%') { PUT(ch); continue; }
+        f++;
+        int zero = 0, left = 0, sep = 0, width = 0, limit = -1, lng = 0;
+        for (;; f++) {
+            ch = (int)rd8(f);
+            if (ch == '0') zero = 1; else if (ch == '-') left = 1; else if (ch == '\'') sep = 1; else break;
+        }
+        while ((ch = (int)rd8(f)) >= '0' && ch <= '9') { width = width * 10 + ch - '0'; f++; }
+        if (rd8(f) == '.') { f++; limit = 0; while ((ch = (int)rd8(f)) >= '0' && ch <= '9') { limit = limit * 10 + ch - '0'; f++; } }
+        while (rd8(f) == 'l') { lng++; f++; }
+        ch = (int)rd8(f);
+        if (!ch) break;
+        char tmp[64], *s = tmp;
+        uint64_t v = 0;
+        if (ch == 'd' || ch == 'u' || ch == 'x' || ch == 'X' || ch == 'c') {
+            if (lng >= 2) { v = (uint64_t)rd32(*args) << 32 | rd32(*args + 4); *args += 8; }
+            else if (lng == 1) { v = rd32(*args); *args += 4; if (ch == 'd') v = (uint64_t)(int64_t)(int32_t)v; }
+            else { v = rd16(*args); *args += 2; if (ch == 'd') v = (uint64_t)(int64_t)(int16_t)v; }
+        }
+        switch (ch) {
+        case 'd': case 'u': {
+            char d[32];
+            int neg = ch == 'd' && (int64_t)v < 0, k = 0, cnt = 0;
+            uint64_t u = neg ? (uint64_t)-(int64_t)v : v;
+            do { if (sep && cnt && cnt % 3 == 0) d[k++] = ','; d[k++] = (char)('0' + u % 10); u /= 10; cnt++; } while (u);
+            if (neg) d[k++] = '-';
+            for (int i = 0; i < k; i++) tmp[i] = d[k - 1 - i];
+            tmp[k] = 0;
+            break;
+        }
+        case 'x': case 'X': snprintf(tmp, sizeof tmp, ch == 'x' ? "%llx" : "%llX", (unsigned long long)v); break;
+        case 'c': tmp[0] = (char)v; tmp[1] = 0; break;
+        case 'B': { uint32_t b = rd32(*args); *args += 4; snprintf(tmp, sizeof tmp, "%x", b * 4); break; }
+        case 's': case 'b': {
+            uint32_t p = rd32(*args);
+            *args += 4;
+            s = NULL;
+            if (ch == 'b' && p) {                 /* BPTR to a count and the bytes */
+                uint32_t a = p * 4, len = mem_valid(a, 1) ? rd8(a) : 0;
+                for (uint32_t i = 0; i < len; i++) {
+                    if (limit >= 0 && (int)i >= limit) break;
+                    PUT(rd8(a + 1 + i));
+                }
+                continue;
+            }
+            int len = 0;
+            while (p && mem_valid(p + (uint32_t)len, 1) && rd8(p + (uint32_t)len) && (limit < 0 || len < limit)) len++;
+            int pad = width > len ? width - len : 0;
+            if (!left) while (pad-- > 0) PUT(' ');
+            for (int i = 0; i < len; i++) PUT(rd8(p + (uint32_t)i));
+            if (left) while (pad-- > 0) PUT(' ');
+            continue;
+        }
+        case '%': PUT('%'); continue;
+        default: PUT('%'); PUT(ch); continue;
+        }
+        int len = (int)strlen(s), pad = width > len ? width - len : 0;
+        if (left) { for (int i = 0; i < len; i++) PUT(s[i]); while (pad-- > 0) PUT(' '); }
+        else if (zero && pad) {
+            int i = 0;
+            if (s[0] == '-') { PUT('-'); i = 1; }
+            while (pad-- > 0) PUT('0');
+            for (; i < len; i++) PUT(s[i]);
+        } else { while (pad-- > 0) PUT(' '); for (int i = 0; i < len; i++) PUT(s[i]); }
+    }
+    if (cap) out[n < cap ? n : cap - 1] = 0;
+#undef PUT
+    return n;
+}
+
+static int r_VSNPrintF(cpu_t *c)
+{
+    uint32_t cap = c->d[0], buf = c->a[0], args = c->a[2];
+    char *tmp = malloc((size_t)(cap ? cap : 1));
+    if (!tmp) fatal("out of memory");
+    size_t n = vsn(tmp, cap, c->a[1], &args);
+    if (cap) {
+        size_t k = n < cap ? n : cap - 1;
+        whd_chk(c, buf, (uint32_t)k + 1, "A0", "D0", 1);
+        for (size_t i = 0; i <= k; i++) wr8(buf + (uint32_t)i, (uint8_t)tmp[i]);
+        whd_wrote(buf, (uint32_t)k + 1);
+        c->a[0] = buf + (uint32_t)k;
+    }
+    free(tmp);
+    c->d[0] = (uint32_t)n;
+    return 0;
+}
+
+static int r_Log(cpu_t *c)
+{
+    uint32_t args = c->a[7] + 4;                  /* after the return address of the JSR */
+    char line[1024];
+    vsn(line, sizeof line, c->a[0], &args);
+    if (g_whd.trace) fprintf(stderr, "[whd]   Log: %s\n", line);
+    if (g_whd.filelog) {                          /* option FileLog: .whdl_log next to the Slave */
+        char path[4200];
+        snprintf(path, sizeof path, "%s/.whdl_log", g_whd.slavedir);
+        FILE *f = fopen(path, "a");
+        if (f) { fprintf(f, "%s\n", line); fclose(f); }
+    }
+    return 0;
+}
+
+static int r_Install(cpu_t *c)
+{
+    fprintf(stderr, g_whd.it ? "WHDLoad: resload_Install è privata di WHDLoad\n" : "WHDLoad: resload_Install is private to WHDLoad\n");
+    finish(20);
+}
+
+static int r_later(cpu_t *c)
+{
+    static const struct { const char *fn, *ms; } m[] = {
+        { "Decrunch", "M3" }, { "LoadFileDecrunch", "M3" }, { "GetFileSizeDec", "M3" },
+        { "ReadJoyPort", "M5" }, { "ProtectRead", "MMU" }, { "ProtectReadWrite", "MMU" }, { "ProtectWrite", "MMU" },
+        { "ProtectRemove", "MMU" }, { "ProtectSMC", "MMU" }, { "LoadKick", "Kickstart" }, { "Delta", "WDelta" },
+    };
+    char what[64];
+    snprintf(what, sizeof what, "resload_%s", g_whd.fn);
+    for (size_t i = 0; i < sizeof m / sizeof *m; i++)
+        if (!strcmp(m[i].fn, g_whd.fn)) not_yet(what, m[i].ms);
+    not_yet(what, "?");
+}
+
+typedef int (*rfn)(cpu_t *);
+static const rfn fns[T_COUNT] = {
+    r_Install, r_Abort, whd_LoadFile, whd_SaveFile, r_SetCACR, whd_ListFiles, r_later, r_later,
+    r_FlushCache, whd_GetFileSize, whd_DiskLoad, whd_DiskLoadDev, r_CRC16, r_Control, whd_SaveFileOffset,
+    r_later, r_later, r_later, r_later, whd_LoadFileOffset, whd_Relocate,
+    r_Delay, whd_DeleteFile, r_later, r_SetCPU, whd_Patch, r_later, r_later, r_later,
+    whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_later,
+};
+/* functions that keep every register (autodoc NOTEs) */
+static const uint8_t keep_all[T_COUNT] = { [8] = 1, [21] = 1, [34] = 1 };
+
+static int dispatch(cpu_t *c, uint32_t id)
+{
+    uint32_t pc = c->cur ? c->cur->pc : 0;
+    if (id < T_FIRST || id >= T_FIRST + T_COUNT || pc != g_whd.tower + (id - T_FIRST) * 4) {
+        fprintf(stderr, g_whd.it ? "ami68x: WHDLoad: istruzione line-A $%04X a $%08X (eccezioni: M4)\n"
+                                 : "ami68x: WHDLoad: line-A instruction $%04X at $%08X (exceptions: M4)\n", LINEA_BASE | id, pc);
+        cpu_dump(c);
+        finish(20);
+    }
+    int i = (int)(id - T_FIRST);
+    uint32_t save[4] = { c->d[0], c->d[1], c->a[0], c->a[1] };
+    g_whd.fn = fnames[i];
+    if (g_whd.trace)
+        fprintf(stderr, "[whd] resload_%s(d0=$%X d1=$%X d2=$%X a0=$%X a1=$%X a2=$%X) from $%08X\n", fnames[i],
+                c->d[0], c->d[1], c->d[2], c->a[0], c->a[1], c->a[2], rd32(c->a[7]));
+    int r = fns[i](c);
+    if (keep_all[i]) { c->d[0] = save[0]; c->d[1] = save[1]; c->a[0] = save[2]; c->a[1] = save[3]; }
+    else { c->n = (int32_t)c->d[0] < 0; c->z = c->d[0] == 0; c->v = c->c = 0; }   /* condition codes from D0.L */
+    if (g_whd.trace) fprintf(stderr, "[whd]   = d0=$%X d1=$%X\n", c->d[0], c->d[1]);
+    g_whd.fn = NULL;
+    return r;
+}
+
+/* ---- starting the Slave ---- */
+
+static int parse_num(const char *s, int32_t *v)
+{
+    char *e;
+    long long x;
+    if (*s == '$') x = strtoll(s + 1, &e, 16);
+    else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) x = strtoll(s + 2, &e, 16);
+    else x = strtoll(s, &e, 10);
+    if (e == s || *e) return -1;
+    *v = (int32_t)x;
+    return 0;
+}
+
+static void usage_whd(void)
+{
+    fprintf(stderr,
+        "usage: ami68x --whdload <file.slave> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
+        "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
+        "                       [SavePath=<dir>] [SaveDir=<name>]\n"
+        "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
+    exit(20);
+}
+
+static void join(char *out, size_t n, const char *dir, const char *rel)
+{
+    int k = rel[0] == '/' ? snprintf(out, n, "%s", rel) : snprintf(out, n, "%.3000s/%.1000s", dir, rel);
+    if (k < 0 || (size_t)k >= n) out[0] = 0;
+}
+
+int whd_run(int argc, char **argv)
+{
+    whd_t *w = &g_whd;
+    const char *path = NULL, *data = NULL, *savepath = NULL, *savedir = NULL;
+    w->it = host_italian();
+    const char *tr = getenv("AMI68X_WHDTRACE");
+    w->trace = tr && *tr == '1';
+    for (int i = 0; i < argc; i++) {
+        const char *a = argv[i], *eq = strchr(a, '=');
+        size_t kl = eq ? (size_t)(eq - a) : strlen(a);
+        const char *v = eq ? eq + 1 : NULL;
+#define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
+        if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
+            && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork")) path = a;
+        else if (v && KEY("Slave")) path = v;
+        else if (v && KEY("Data")) data = v;
+        else if (v && KEY("Custom")) w->custom_str = strdup(v);
+        else if (v && kl == 7 && !strncasecmp(a, "Custom", 6) && a[6] >= '1' && a[6] <= '5') {
+            if (parse_num(v, &w->custom[a[6] - '1'])) usage_whd();
+        }
+        else if (KEY("ButtonWait")) w->buttonwait = 1;
+        else if (KEY("PreLoad")) w->preload = 1;
+        else if (KEY("NoFileCache")) w->nofilecache = 1;
+        else if (KEY("NoWriteCache")) w->nowritecache = 1;
+        else if (KEY("FileLog")) w->filelog = 1;
+        else if (v && KEY("SavePath")) savepath = v;
+        else if (v && KEY("SaveDir")) savedir = v;
+        else if (KEY("NoReq") || KEY("NoNetwork") || KEY("SplashDelay")) ;   /* nothing to show or to reach here */
+        else fprintf(stderr, w->it ? "ami68x: WHDLoad: opzione %s ignorata\n" : "ami68x: WHDLoad: option %s ignored\n", a);
+#undef KEY
+    }
+    if (!path) usage_whd();
+
+    /* the Slave */
+    char full[PATH_MAX];
+    if (!realpath(path, full)) { fprintf(stderr, w->it ? "ami68x: %s: non trovato\n" : "ami68x: %s: not found\n", path); return 20; }
+    FILE *f = fopen(full, "rb");
+    if (!f) { fprintf(stderr, w->it ? "ami68x: non riesco ad aprire %s\n" : "ami68x: cannot open %s\n", path); return 20; }
+    uint8_t *buf = malloc(1u << 20);
+    size_t len = buf ? fread(buf, 1, 1u << 20, f) : 0;
+    fclose(f);
+    char err[256];
+    if (!buf || whd_slave_parse(buf, len, &w->s, err, sizeof err)) {
+        fprintf(stderr, w->it ? "%s: Slave non valido: %s\n" : "%s: not a valid Slave: %s\n", path, buf ? err : "out of memory");
+        return 10;
+    }
+    free(buf);
+    whd_slave_t *s = &w->s;
+    if (s->newer) {
+        fprintf(stderr, w->it ? "%s: lo Slave chiede WHDLoad %u, ami68x conosce fino alla %u\n"
+                              : "%s: the Slave asks for WHDLoad %u, ami68x knows up to %u\n", path, s->version, WHD_MAX_VERSION);
+        return 10;
+    }
+    if (s->nkick || s->kicksize) not_yet(w->it ? "l'emulazione del Kickstart (kickemu)" : "Kickstart emulation (kickemu)", "kickemu");
+    snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
+    *strrchr(w->slavedir, '/') = 0;
+    if (!*w->slavedir) snprintf(w->slavedir, sizeof w->slavedir, "/");
+    if (data) join(w->data, sizeof w->data, w->slavedir, data);
+    else if (s->currentdir) join(w->data, sizeof w->data, w->slavedir, s->currentdir);
+    else memcpy(w->data, w->slavedir, sizeof w->data);
+    if (savepath) {
+        char sp[4096];
+        if (!strcasecmp(savepath, "T:") || !strncasecmp(savepath, "T:", 2)) {   /* the Amiga's T: is a host temp dir */
+            const char *td = getenv("TMPDIR");
+            snprintf(sp, sizeof sp, "%s/ami68x-whd-T-%u%s%s", td && *td ? td : "/tmp", (unsigned)getuid(),
+                     savepath[2] ? "/" : "", savepath + 2);
+            mkdir(sp, 0700);
+        } else join(sp, sizeof sp, w->slavedir, savepath);
+        char base[256];
+        const char *sl = strrchr(full, '/') + 1;
+        snprintf(base, sizeof base, "%s", sl);
+        char *dot = strrchr(base, '.');
+        if (dot && dot != base) *dot = 0;
+        snprintf(w->save, sizeof w->save, "%.3000s/%.255s", sp, savedir ? savedir : base);
+    }
+
+    /* memory: BaseMem in chip RAM; tower, private data, Slave and ExpMem in fast RAM */
+    w->basemem = s->basemem;
+    uint32_t expsize = s->has_expmem ? (uint32_t)(s->expmem < 0 ? -s->expmem : s->expmem) : 0;
+    uint32_t slave_pages = (s->alloc_len + 0xFFF) & ~0xFFFu;
+    uint64_t need = 0x2000 + slave_pages + 0x10000 + expsize + 0x10000;
+    uint32_t fast_mb = (uint32_t)((need >> 20) + 2);
+    if (fast_mb < 16) fast_mb = 16;
+    mem_init(fast_mb);
+    mem_map(0x00BFD000u, 0x2000);                /* the CIAs as plain bytes until M5 gives them timers */
+    translate_init();
+    jit_init();
+    g_use_jit = 0;
+
+    uint32_t m = s->flags & WHDLF_ClearMem ? 0 : 0xCCCCCCCCu;
+    for (uint32_t a = 0; a < w->basemem; a += 4) wr32_raw(a, m);
+    wr32_raw(0, 0);
+    wr32_raw(4, 0xF0000001u);
+    wr32_raw(0x1000, 0xFFFFFFFEu);
+    w->tower = FAST_BASE;
+    for (int i = 0; i < T_COUNT; i++) {
+        wr16_raw(w->tower + (uint32_t)i * 4, LINEA_BASE | (T_FIRST + (uint32_t)i));
+        wr16_raw(w->tower + (uint32_t)i * 4 + 2, 0x4E75);
+    }
+    w->priv = FAST_BASE + 0x400;
+    fill_keys(w->priv + PRIV_KEYS);
+    w->slave = FAST_BASE + 0x2000;
+    w->slave_end = w->slave + s->alloc_len;
+    memcpy(H(w->slave), s->code, s->alloc_len);
+    if (expsize) {
+        w->exp = w->slave + slave_pages + 0x10000;     /* a gap: nothing runs from the Slave into it */
+        w->expsize = expsize;
+        uint32_t e = s->flags & WHDLF_ClearMem ? 0 : 0xDDDDDDDDu;
+        for (uint32_t a = 0; a < expsize; a += 4) wr32_raw(w->exp + a, e);
+        wr32_raw(w->slave + 32, w->exp);           /* ws_ExpMem: WHDLoad writes the address there */
+    }
+    chip_whd_reset();
+
+    cpu_t *c = &g_cpu;
+    cpu_reset(c);
+    for (int i = 0; i < 8; i++) { c->d[i] = 0xD0D0D0D0u + 0x01010101u * (uint32_t)i; c->a[i] = 0xA0A0A0A0u + 0x01010101u * (uint32_t)i; }
+    g_sv_stacks = 1;
+    c->sr_hi = 0x2000;
+    c->a[7] = w->basemem;
+    c->other_sp = w->basemem - 0x400;
+    c->a[0] = w->tower;
+    c->pc = w->slave + s->gameloader;
+    g_hle_hook = dispatch;
+    if (w->trace)
+        fprintf(stderr, "[whd] Slave %s: $%08X-$%08X, BaseMem $%X, ExpMem $%08X+$%X, resload $%08X, data %s%s%s\n",
+                full, w->slave, w->slave_end, w->basemem, w->exp, w->expsize, w->tower, w->data, *w->save ? ", save " : "", w->save);
+    cpu_run(c);
+    fprintf(stderr, "ami68x: WHDLoad: the CPU stopped\n");
+    return 20;
+}

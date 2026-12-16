@@ -23,6 +23,8 @@ void     chip_write16(uint32_t reg, uint16_t v);
  * it; 0 = not an instruction handled here. */
 int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga);
 
+void chip_whd_reset(void);   /* WHDLoad mode: dmacon = intena = 0, cop1lc = cop2lc = $1000 */
+
 /* AMI68X_CHIPLOG=1: every register access on stderr */
 extern int g_chip_log;
 

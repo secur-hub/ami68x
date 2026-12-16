@@ -1,0 +1,474 @@
+/* WHDLoad mode: the resload file functions (autodoc entries of each one).
+ *
+ * The files are those of the game's data directory on the host, and only
+ * those: a name must be relative and plain (autodoc, --Overview--: no '/'
+ * at the start or at the end, no "//", no ':'), and ami68x also refuses
+ * "." and ".." parts and backslashes, so that nothing outside the directory
+ * can be read or written. Amiga names are case-insensitive: each part is
+ * looked up ignoring case. With SavePath, files written go to the save
+ * directory, and files are read from there first.
+ *
+ * Protection bits: a file the host does not let its owner write is an Amiga
+ * file without 'w' (ERROR_WRITE_PROTECTED), one the owner cannot read has
+ * no 'r'; there is nothing on the host like the 'd' bit. */
+#define _GNU_SOURCE
+#include "whd.h"
+#include "cpu.h"
+#include "util.h"
+#include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define FIB_SIZE 260
+
+static void name_check(const char *n)
+{
+    size_t l = strlen(n);
+    int bad = n[0] == '/' || (l && n[l - 1] == '/') || strstr(n, "//") || strchr(n, ':') || strchr(n, '\\');
+    for (const char *p = n; !bad && *p; ) {      /* "." and ".." parts: not Amiga names, and a way out on the host */
+        const char *e = strchr(p, '/');
+        size_t k = e ? (size_t)(e - p) : strlen(p);
+        if ((k == 1 && p[0] == '.') || (k == 2 && p[0] == '.' && p[1] == '.')) bad = 1;
+        p += k + (e ? 1 : 0);
+    }
+    if (bad) whd_fail(TDREASON_ILLEGALNAME, g_whd.it ? "nome di file non valido \"%s\"" : "illegal file name \"%s\"", n);
+}
+
+/* name inside dir, each part matched ignoring case. 1 = found (out is the
+ * host path), 0 = not found (out: the path to create, the missing parts as
+ * given), -1 = a part that should be a directory is not one. */
+static int resolve(const char *dir, const char *name, char *out, size_t n)
+{
+    snprintf(out, n, "%s", dir);
+    const char *p = name;
+    int found = 1;
+    while (*p) {
+        const char *e = strchr(p, '/');
+        size_t k = e ? (size_t)(e - p) : strlen(p);
+        char part[256];
+        if (k >= sizeof part) return 0;
+        memcpy(part, p, k);
+        part[k] = 0;
+        size_t ol = strlen(out);
+        if (found) {
+            struct stat st;
+            snprintf(out + ol, n - ol, "/%s", part);
+            if (stat(out, &st) != 0) {
+                out[ol] = 0;
+                DIR *d = opendir(out);
+                found = 0;
+                if (d) {
+                    struct dirent *de;
+                    while ((de = readdir(d)))
+                        if (!strcasecmp(de->d_name, part)) { snprintf(out + ol, n - ol, "/%s", de->d_name); found = 1; break; }
+                    closedir(d);
+                }
+                if (!found) snprintf(out + ol, n - ol, "/%s", part);
+            }
+            if (found && e && (stat(out, &st) != 0 || !S_ISDIR(st.st_mode))) return -1;
+        } else snprintf(out + ol, n - ol, "/%s", part);
+        p += k + (e ? 1 : 0);
+    }
+    return found;
+}
+
+/* where a file is read from: the save directory first, then the data directory */
+static int find_read(const char *name, char *out, size_t n)
+{
+    if (*g_whd.save) {
+        int r = resolve(g_whd.save, name, out, n);
+        if (r == 1) return 1;
+    }
+    return resolve(g_whd.data, name, out, n);
+}
+
+static uint32_t dos_err(int e, int writing)
+{
+    switch (e) {
+    case ENOENT: case ENOTDIR: return WERR_OBJECT_NOT_FOUND;
+    case EISDIR: return WERR_OBJECT_WRONG_TYPE;
+    case EACCES: case EPERM: return writing ? WERR_WRITE_PROTECTED : WERR_READ_PROTECTED;
+    case ENOSPC: return WERR_DISK_FULL;
+    case EROFS: return WERR_DISK_WRITE_PROT;
+    case ENOTEMPTY: return WERR_DIR_NOT_EMPTY;
+    case ENOMEM: return WERR_NO_FREE_STORE;
+    }
+    return WERR_SEEK;
+}
+
+/* the end of a function: d0/d1 and the IoErr, or the abort that
+ * WHDLF_NoError asks for */
+static int done(cpu_t *c, uint32_t d0, uint32_t err, uint32_t reason, uint32_t name)
+{
+    g_whd.ioerr = err;
+    if (err && (g_whd.s.flags & WHDLF_NoError)) whd_abort(reason, err, name);
+    c->d[0] = err ? 0 : d0;
+    c->d[1] = err;
+    return 0;
+}
+
+static void to_guest(uint32_t a, const uint8_t *p, uint32_t n)
+{
+    memcpy(H(a), p, n);
+    whd_wrote(a, n);
+}
+
+/* a file's bytes [off, off+len) into guest memory at dest; 0 or a DOS error */
+static uint32_t read_part(const char *host, uint32_t off, uint32_t len, uint32_t dest)
+{
+    struct stat st;
+    if (stat(host, &st) != 0) return dos_err(errno, 0);
+    if (S_ISDIR(st.st_mode)) return WERR_OBJECT_WRONG_TYPE;
+    if (!(st.st_mode & S_IRUSR)) return WERR_READ_PROTECTED;
+    if ((uint64_t)off + len > (uint64_t)st.st_size) return WERR_SEEK;
+    FILE *f = fopen(host, "rb");
+    if (!f) return dos_err(errno, 0);
+    uint8_t *b = malloc(len ? len : 1);
+    if (!b) { fclose(f); return WERR_NO_FREE_STORE; }
+    uint32_t err = 0;
+    if (fseek(f, (long)off, SEEK_SET) != 0 || fread(b, 1, len, f) != len) err = WERR_SEEK;
+    else to_guest(dest, b, len);
+    free(b);
+    fclose(f);
+    return err;
+}
+
+int whd_LoadFile(cpu_t *c)
+{
+    uint32_t na = c->a[0], dest = c->a[1];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    uint32_t err = WERR_OBJECT_NOT_FOUND, size = 0;
+    struct stat st;
+    if (find_read(name, host, sizeof host) == 1 && stat(host, &st) == 0) {
+        if (S_ISDIR(st.st_mode)) err = WERR_OBJECT_WRONG_TYPE;
+        else {
+            size = (uint32_t)st.st_size;
+            whd_chk(c, dest, size, "A1", g_whd.it ? "lunghezza del file" : "file size", 1);
+            err = read_part(host, 0, size, dest);
+        }
+    }
+    free(name);
+    return done(c, size, err, TDREASON_DOSREAD, na);
+}
+
+int whd_LoadFileOffset(cpu_t *c)
+{
+    uint32_t size = c->d[0], off = c->d[1], na = c->a[0], dest = c->a[1];
+    if ((int32_t)size < 0) whd_fail(TDREASON_ILLEGALARGS, "D0 = $%X", size);
+    if ((int32_t)off < 0) whd_fail(TDREASON_ILLEGALARGS, "D1 = $%X", off);
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    whd_chk(c, dest, size, "A1", "D0", 1);
+    uint32_t err = find_read(name, host, sizeof host) == 1 ? read_part(host, off, size, dest) : WERR_OBJECT_NOT_FOUND;
+    free(name);
+    return done(c, 0xFFFFFFFFu, err, TDREASON_DOSREAD, na);
+}
+
+int whd_GetFileSize(cpu_t *c)
+{
+    uint32_t na = c->a[0];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    struct stat st;
+    uint32_t size = 0, err = WERR_OBJECT_NOT_FOUND;
+    if (find_read(name, host, sizeof host) == 1 && stat(host, &st) == 0) {
+        if (!S_ISDIR(st.st_mode)) { size = (uint32_t)st.st_size; err = 0; }
+        else if (!g_whd.preload) {
+            /* a directory: WHDLoad without its file cache opens it and fails
+             * (ERROR_OBJECT_WRONG_TYPE, an error for WHDLF_NoError); with the
+             * cache of PreLoad it is a name not found (QA _filecache4) */
+            free(name);
+            return done(c, 0, WERR_OBJECT_WRONG_TYPE, TDREASON_DOSREAD, na);
+        }
+    }
+    free(name);
+    g_whd.ioerr = err;          /* a missing file is not an error here: size 0 and the IoErr */
+    c->d[0] = size;
+    c->d[1] = err;
+    return 0;
+}
+
+/* where a file is written: the save directory (made if missing) or the data directory */
+static uint32_t write_path(const char *name, char *out, size_t n, int *exists)
+{
+    const char *dir = *g_whd.save ? g_whd.save : g_whd.data;
+    if (*g_whd.save) {
+        char tmp[8192];
+        snprintf(tmp, sizeof tmp, "%s", g_whd.save);
+        for (char *p = tmp + 1; *p; p++) if (*p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
+        mkdir(tmp, 0755);
+    }
+    int r = resolve(dir, name, out, n);
+    if (r < 0) return WERR_OBJECT_WRONG_TYPE;
+    *exists = r == 1;
+    if (!*exists && *g_whd.save) {                /* SavePath: the missing directories are made */
+        char tmp[8192];
+        snprintf(tmp, sizeof tmp, "%s", out);
+        char *last = strrchr(tmp, '/');
+        for (char *p = tmp + strlen(dir) + 1; p < last; p++) if (*p == '/') { *p = 0; mkdir(tmp, 0755); *p = '/'; }
+        if (last > tmp + strlen(dir)) { *last = 0; mkdir(tmp, 0755); }
+    }
+    return 0;
+}
+
+static uint32_t write_part(const char *host, int exists, uint32_t off, uint32_t len, uint32_t src, int trunc)
+{
+    struct stat st;
+    if (exists && stat(host, &st) == 0) {
+        if (S_ISDIR(st.st_mode)) return WERR_OBJECT_WRONG_TYPE;
+        if (!(st.st_mode & S_IWUSR)) return WERR_WRITE_PROTECTED;
+    }
+    FILE *f = fopen(host, trunc || !exists ? "wb" : "r+b");
+    if (!f) return dos_err(errno, 1);
+    uint32_t err = 0;
+    if (fseek(f, 0, SEEK_END) != 0) err = WERR_SEEK;
+    long end = err ? 0 : ftell(f);
+    for (long p = end; !err && p < (long)off; p++) if (fputc(0xDD, f) == EOF) err = WERR_DISK_FULL;   /* the gap: $DD */
+    if (!err && fseek(f, (long)off, SEEK_SET) != 0) err = WERR_SEEK;
+    if (!err && len && fwrite(H(src), 1, len, f) != len) err = WERR_DISK_FULL;
+    if (fclose(f) != 0 && !err) err = WERR_DISK_FULL;
+    return err;
+}
+
+int whd_SaveFile(cpu_t *c)
+{
+    uint32_t size = c->d[0], na = c->a[0], src = c->a[1];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    whd_chk(c, src, size, "A1", "D0", 0);
+    int exists = 0;
+    uint32_t err = write_path(name, host, sizeof host, &exists);
+    if (!err) err = write_part(host, exists, 0, size, src, 1);
+    free(name);
+    return done(c, 0xFFFFFFFFu, err, TDREASON_DOSWRITE, na);
+}
+
+static uint32_t copy_file(const char *from, const char *to)
+{
+    FILE *a = fopen(from, "rb"), *b = a ? fopen(to, "wb") : NULL;
+    uint32_t err = 0;
+    if (!a || !b) err = dos_err(errno, !!a);
+    char buf[65536];
+    size_t k;
+    while (!err && (k = fread(buf, 1, sizeof buf, a)) > 0) if (fwrite(buf, 1, k, b) != k) err = WERR_DISK_FULL;
+    if (a) fclose(a);
+    if (b) fclose(b);
+    return err;
+}
+
+int whd_SaveFileOffset(cpu_t *c)
+{
+    uint32_t size = c->d[0], off = c->d[1], na = c->a[0], src = c->a[1];
+    if ((int32_t)off < 0) whd_fail(TDREASON_ILLEGALARGS, "D1 = $%X", off);
+    char *name = whd_gstr(na), host[8192], orig[8192];
+    name_check(name);
+    whd_chk(c, src, size, "A1", "D0", 0);
+    int exists = 0;
+    uint32_t err = write_path(name, host, sizeof host, &exists);
+    /* SavePath: a file still only in the data directory is copied first */
+    if (!err && !exists && *g_whd.save && resolve(g_whd.data, name, orig, sizeof orig) == 1) {
+        err = copy_file(orig, host);
+        exists = !err;
+    }
+    if (!err) err = write_part(host, exists, off, size, src, 0);
+    free(name);
+    return done(c, 0xFFFFFFFFu, err, TDREASON_DOSWRITE, na);
+}
+
+int whd_DeleteFile(cpu_t *c)
+{
+    uint32_t na = c->a[0];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    uint32_t err;
+    struct stat st;
+    int r = resolve(*g_whd.save ? g_whd.save : g_whd.data, name, host, sizeof host);
+    if (r != 1 || stat(host, &st) != 0) err = *g_whd.save ? 0 : WERR_OBJECT_NOT_FOUND;   /* SavePath: nothing to delete is fine */
+    else if (S_ISDIR(st.st_mode))
+        /* directories are not deleted; the error is the one WHDLoad's QA
+         * suite expects, with the directory cache of WHDLF_Examine or without */
+        err = g_whd.s.flags & WHDLF_Examine ? WERR_DIR_NOT_EMPTY : WERR_OBJECT_WRONG_TYPE;
+    else err = unlink(host) == 0 ? 0 : dos_err(errno, 1);
+    free(name);
+    return done(c, 0xFFFFFFFFu, err, TDREASON_DELETEFILE, na);
+}
+
+/* ---- Examine / ExNext ---- */
+
+static struct scan { char dir[8192]; char **names; int n, next; } scans[64];
+static int nscans;
+
+static int cmp_names(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+
+static void fib_fill(uint32_t fib, const char *host, const char *name, const struct stat *st, uint32_t key)
+{
+    for (uint32_t i = 0; i < FIB_SIZE; i++) wr8(fib + i, 0);
+    int dir = S_ISDIR(st->st_mode);
+    wr32(fib + 0, key);
+    wr32(fib + 4, dir ? 2 : (uint32_t)-3);           /* ST_USERDIR / ST_FILE */
+    size_t l = strlen(name);
+    if (l > 107) l = 107;
+    for (size_t i = 0; i < l; i++) wr8(fib + 8 + (uint32_t)i, (uint8_t)name[i]);
+    uint32_t prot = 0;                               /* RWED, a set bit forbids */
+    if (!(st->st_mode & S_IRUSR)) prot |= 8;
+    if (!(st->st_mode & S_IWUSR)) prot |= 4;
+    wr32(fib + 116, prot);
+    wr32(fib + 120, dir ? 2 : (uint32_t)-3);
+    wr32(fib + 124, dir ? 0 : (uint32_t)st->st_size);
+    wr32(fib + 128, dir ? 0 : (uint32_t)((st->st_size + 487) / 488));
+    long long t = (long long)st->st_mtime + host_gmtoff((long long)st->st_mtime) - 252460800LL;   /* since 1978 */
+    if (t < 0) t = 0;
+    wr32(fib + 132, (uint32_t)(t / 86400));
+    wr32(fib + 136, (uint32_t)(t % 86400 / 60));
+    wr32(fib + 140, (uint32_t)(t % 60 * 50));
+    whd_wrote(fib, FIB_SIZE);
+    (void)host;
+}
+
+static void need_examine(void)
+{
+    /* autodoc: without WHDLF_Examine WHDLoad 18.6+ stops the program */
+    if (!(g_whd.s.flags & WHDLF_Examine))
+        whd_fail(TDREASON_NOEXAMINE, g_whd.it ? "lo Slave non ha il flag WHDLF_Examine" : "the Slave has no WHDLF_Examine flag");
+}
+
+int whd_Examine(cpu_t *c)
+{
+    uint32_t na = c->a[0], fib = c->a[1];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    need_examine();
+    whd_chk(c, fib, FIB_SIZE, "A1", "fib_SIZEOF", 1);
+    struct stat st;
+    uint32_t err = 0;
+    if (find_read(name, host, sizeof host) != 1 || stat(host, &st) != 0) err = WERR_OBJECT_NOT_FOUND;
+    else {
+        const char *base = *name ? (strrchr(host, '/') ? strrchr(host, '/') + 1 : host) : "";
+        uint32_t key = 0;
+        if (S_ISDIR(st.st_mode)) {                   /* a scan for ExNext: its index is the key */
+            int k = nscans < 64 ? nscans++ : (int)(c->a[1] % 64);
+            struct scan *s = &scans[k];
+            for (int i = 0; i < s->n; i++) free(s->names[i]);
+            free(s->names);
+            memset(s, 0, sizeof *s);
+            snprintf(s->dir, sizeof s->dir, "%s", host);
+            DIR *d = opendir(host);
+            struct dirent *de;
+            while (d && (de = readdir(d))) {
+                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                s->names = realloc(s->names, sizeof *s->names * (size_t)(s->n + 1));
+                s->names[s->n++] = strdup(de->d_name);
+            }
+            if (d) closedir(d);
+            if (s->n) qsort(s->names, (size_t)s->n, sizeof *s->names, cmp_names);
+            key = 0xA3000000u | (uint32_t)k;
+        }
+        fib_fill(fib, host, base, &st, key);
+    }
+    free(name);
+    g_whd.ioerr = err;
+    c->d[0] = err ? 0 : 0xFFFFFFFFu;
+    c->d[1] = err;
+    return 0;
+}
+
+int whd_ExNext(cpu_t *c)
+{
+    uint32_t fib = c->a[0];
+    need_examine();
+    whd_chk(c, fib, FIB_SIZE, "A0", "fib_SIZEOF", 1);
+    uint32_t key = rd32(fib), err = WERR_NO_MORE_ENTRIES;
+    if ((key & 0xFFFFFF00u) == 0xA3000000u && (int)(key & 0xFF) < nscans) {
+        struct scan *s = &scans[key & 0xFF];
+        while (s->next < s->n) {
+            char host[16384];
+            struct stat st;
+            const char *nm = s->names[s->next++];
+            snprintf(host, sizeof host, "%s/%s", s->dir, nm);
+            if (stat(host, &st) != 0) continue;
+            fib_fill(fib, host, nm, &st, key);
+            err = 0;
+            break;
+        }
+    } else err = WERR_OBJECT_WRONG_TYPE;
+    g_whd.ioerr = err;
+    c->d[0] = err ? 0 : 0xFFFFFFFFu;
+    c->d[1] = err;
+    return 0;
+}
+
+int whd_ListFiles(cpu_t *c)
+{
+    uint32_t cap = c->d[0], na = c->a[0], buf = c->a[1];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    whd_chk(c, buf, cap, "A1", "D0", 1);
+    struct stat st;
+    if (resolve(g_whd.data, name, host, sizeof host) != 1 || stat(host, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        uint32_t e = stat(host, &st) == 0 ? WERR_OBJECT_WRONG_TYPE : WERR_OBJECT_NOT_FOUND;
+        free(name);
+        return done(c, 0, e, TDREASON_DOSLIST, na);
+    }
+    DIR *d = opendir(host);
+    char **names = NULL;
+    int n = 0;
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        char p[16384];
+        snprintf(p, sizeof p, "%s/%s", host, de->d_name);
+        if (de->d_name[0] == '.' && (!de->d_name[1] || (de->d_name[1] == '.' && !de->d_name[2]))) continue;
+        if (stat(p, &st) != 0 || S_ISDIR(st.st_mode)) continue;       /* only files */
+        names = realloc(names, sizeof *names * (size_t)(n + 1));
+        names[n++] = strdup(de->d_name);
+    }
+    if (d) closedir(d);
+    if (n) qsort(names, (size_t)n, sizeof *names, cmp_names);
+    uint32_t pos = 0, count = 0, err = 0;
+    for (int i = 0; i < n; i++) {
+        uint32_t l = (uint32_t)strlen(names[i]) + 1;
+        if (pos + l > cap) { err = WERR_NO_FREE_STORE; break; }   /* filled as far as it goes */
+        to_guest(buf + pos, (const uint8_t *)names[i], l);
+        pos += l;
+        count++;
+    }
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(names);
+    free(name);
+    g_whd.ioerr = err;
+    c->d[0] = count;
+    c->d[1] = err;
+    return 0;
+}
+
+/* ---- disk images ---- */
+
+int whd_DiskLoad(cpu_t *c)
+{
+    uint32_t off = c->d[0], size = c->d[1], disk = c->d[2] & 0xFF, dest = c->a[0];
+    whd_chk(c, dest, size, "A0", "D1", 1);
+    char name[16], host[8192];
+    snprintf(name, sizeof name, "disk.%u", disk);
+    uint32_t err = find_read(name, host, sizeof host) == 1 ? read_part(host, off, size, dest) : WERR_OBJECT_NOT_FOUND;
+    g_whd.ioerr = err;
+    if (err && (g_whd.s.flags & WHDLF_NoError)) whd_abort(TDREASON_DISKLOAD, err, disk);
+    c->d[0] = err ? 0 : 0xFFFFFFFFu;
+    c->d[1] = err;
+    return 0;
+}
+
+int whd_DiskLoadDev(cpu_t *c)
+{
+    /* a real floppy drive: there is none here. TDERR_DiskChanged (29): no disk in the drive */
+    uint32_t err = 29;
+    g_whd.ioerr = err;
+    if (g_whd.s.flags & WHDLF_NoError) whd_abort(TDREASON_DISKLOADDEV, err, 0);
+    c->d[0] = 0;
+    c->d[1] = err;
+    return 0;
+}

@@ -75,4 +75,88 @@ int  whd_info(const char *path);
 
 const char *whd_rawkey_name(int code, char *buf, size_t n);
 
+/* ---- the WHDLoad mode: ami68x --whdload (whd_resload.c, whd_files.c, whd_patch.c) ----
+ *
+ * The Slave runs as WHDLoad would run it, with the operating system off:
+ * BaseMem from $0, ExpMem and the Slave in fast RAM, the resload tower
+ * (line-A opcode + RTS for each function) given in A0. The process ends
+ * with resload_Abort: exit code 0 for TDREASON_OK, else 100 + the reason,
+ * as WHDLoad's own QA suite (qa.pl) reads them; 20 when ami68x itself
+ * cannot go on (a function not written yet, a crash of the program). */
+int whd_run(int argc, char **argv);
+
+#define TDREASON_OK             (-1)
+#define TDREASON_DOSREAD        1
+#define TDREASON_DOSWRITE       2
+#define TDREASON_DEBUG          5
+#define TDREASON_DOSLIST        6
+#define TDREASON_DISKLOAD       7
+#define TDREASON_DISKLOADDEV    8
+#define TDREASON_BADEXE         16
+#define TDREASON_ILLEGALARGS    21
+#define TDREASON_DELETEFILE     27
+#define TDREASON_FAILMSG        43
+#define TDREASON_PATCHCMD       50
+#define TDREASON_PATCHDEST      51
+#define TDREASON_PATCHSEGOFF    52
+#define TDREASON_PATCHDATA      53
+#define TDREASON_PATCHBADSEG    54
+#define TDREASON_ILLEGALNAME    60
+#define TDREASON_PATCHALIGN     63
+#define TDREASON_PATCHIF        64
+#define TDREASON_PATCHIFBITS    65
+#define TDREASON_NOEXAMINE      68
+#define TDREASON_RELOCATEOVERLAP 69
+#define TDREASON_PATCHSLAVE     73
+
+/* AmigaDOS error codes the resload functions give */
+#define WERR_NO_FREE_STORE      103
+#define WERR_OBJECT_NOT_FOUND   205
+#define WERR_OBJECT_WRONG_TYPE  212
+#define WERR_DISK_WRITE_PROT    214
+#define WERR_DIR_NOT_EMPTY      216
+#define WERR_SEEK               219
+#define WERR_DISK_FULL          221
+#define WERR_DELETE_PROTECTED   222
+#define WERR_WRITE_PROTECTED    223
+#define WERR_READ_PROTECTED     224
+#define WERR_NO_MORE_ENTRIES    232
+
+struct cpu;
+typedef struct {
+    whd_slave_t s;
+    uint32_t basemem;                /* BaseMem: $0 .. basemem */
+    uint32_t exp, expsize;           /* ExpMem (expsize 0: none) */
+    uint32_t slave, slave_end;       /* the Slave's hunk in guest memory */
+    uint32_t tower, priv;            /* resload base; WHDLoad's own data (time, keymap) */
+    int32_t  custom[5];
+    int      buttonwait, preload, nofilecache, nowritecache, filelog;
+    char    *custom_str;             /* Custom/K */
+    char     slavedir[4096];         /* host directory of the Slave file */
+    char     data[4096];             /* host data directory */
+    char     save[4096];             /* SavePath + SaveDir, "" = none */
+    uint32_t ioerr;                  /* WHDLTAG_IOERR_GET */
+    uint32_t cacr, cpu;              /* resload_SetCACR / SetCPU settings */
+    uint32_t cbswitch, cbaf, dbgadr; /* kept: the switch never happens; faults come with M4 */
+    int      trace;                  /* AMI68X_WHDTRACE=1 */
+    int      it;                     /* messages in Italian */
+    const char *fn;                  /* the resload function running (for messages) */
+} whd_t;
+extern whd_t g_whd;
+
+__attribute__((noreturn)) void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary);
+__attribute__((noreturn, format(printf, 2, 3))) void whd_fail(uint32_t reason, const char *fmt, ...);
+/* a memory argument: [a, a+n) must be in BaseMem, ExpMem or the Slave (and,
+ * if written, off the stacks), else TDREASON_ILLEGALARGS naming the register */
+void whd_chk(struct cpu *c, uint32_t a, uint32_t n, const char *areg, const char *nreg, int write);
+int  whd_area(uint32_t a, uint32_t *start, uint32_t *end);   /* 0: none, 1 base, 2 exp, 3 Slave */
+void whd_wrote(uint32_t a, uint32_t n);                       /* written by native code: code there is stale */
+char *whd_gstr(uint32_t a);                                  /* a guest C string (malloc'd, bounded) */
+
+int whd_LoadFile(struct cpu *c), whd_LoadFileOffset(struct cpu *c), whd_GetFileSize(struct cpu *c),
+    whd_SaveFile(struct cpu *c), whd_SaveFileOffset(struct cpu *c), whd_DeleteFile(struct cpu *c),
+    whd_Examine(struct cpu *c), whd_ExNext(struct cpu *c), whd_ListFiles(struct cpu *c),
+    whd_DiskLoad(struct cpu *c), whd_DiskLoadDev(struct cpu *c);
+int whd_Patch(struct cpu *c), whd_PatchSeg(struct cpu *c), whd_Relocate(struct cpu *c);
+
 #endif

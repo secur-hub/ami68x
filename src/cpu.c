@@ -56,8 +56,17 @@ static inline void set_ccr(cpu_t *c, uint32_t v)
     c->v = (v >> 1) & 1; c->c = v & 1;
 }
 
+/* WHDLoad mode: separate supervisor and user stacks (other_sp holds the
+ * one not in use). Under AmigaOS ami68x keeps one stack, as before. */
+int g_sv_stacks;
+
 void set_sr(cpu_t *c, uint32_t v)
 {
+    if (g_sv_stacks && ((c->sr_hi ^ v) & 0x2000)) {
+        uint32_t t = c->a[7];
+        c->a[7] = c->other_sp;
+        c->other_sp = t;
+    }
     c->sr_hi = v & 0xF700;
     set_ccr(c, v);
 }
@@ -510,7 +519,7 @@ OP(op_movec)
 
 OP(op_move_usp)
 {
-    if (in->cc) c->a[in->r1] = c->other_sp ? c->other_sp : c->a[7];
+    if (in->cc) c->a[in->r1] = g_sv_stacks || c->other_sp ? c->other_sp : c->a[7];
     else c->other_sp = c->a[in->r1];
 }
 

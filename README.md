@@ -1239,9 +1239,12 @@ tradotta inline.
    Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
 3. WHDLoad, per i giochi installati su hard disk: progetto, audit e stato in
-   [WHDLOAD.md](WHDLOAD.md). Per ora c'è la prima parte:
+   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime due parti:
    `ami68x --whdinfo Gioco.slave` legge e controlla uno Slave e stampa
-   quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione).
+   quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione), e
+   `ami68x --whdload Gioco.slave` lo esegue con le funzioni resload (file,
+   patch, Relocate, CRC16...), ancora senza chip: 112 prove della suite QA
+   di WHDLoad passate.
 
 ## Struttura
 
@@ -1271,6 +1274,9 @@ src/colorwheel.inc   colorwheel.gadget e gradientslider.gadget
 src/dtformats.c      decodifica di ILBM, PNG, GIF, BMP, 8SVX, WAV
 src/lha.c            lettura degli archivi LhA (i set di icone di Aminet)
 src/whd_slave.c      WHDLoad: lettura e controllo degli Slave (--whdinfo)
+src/whd_resload.c    WHDLoad: modo --whdload, memoria, torre resload, Control
+src/whd_files.c      WHDLoad: funzioni resload sui file
+src/whd_patch.c      WHDLoad: Patch, PatchSeg e Relocate
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)

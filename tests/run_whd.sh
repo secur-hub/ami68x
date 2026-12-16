@@ -4,7 +4,11 @@
 #     version, and malformed ones that must be refused with the right reason;
 #  2. the Slaves of WHDLoad's official DEV package (whdload.de), when it can
 #     be downloaded and its SHA-256 is the one checked here (the package keeps
-#     its name across versions: a newer one is skipped, not failed).
+#     its name across versions: a newer one is skipped, not failed);
+#  3. ami68x --whdload (M2): WHDLoad's own QA suite from that package
+#     (tests/whdqa.py compares every check with the result qa.asm expects),
+#     and tests/whd/prova.s, a Slave of ours for what the suite leaves out,
+#     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
 [ -x ./ami68x ] || { echo "FAIL: ami68x not built"; exit 1; }
@@ -33,5 +37,29 @@ else
         IFS='|'; for want in $rest; do case "$out" in *"$want"*) ;; *) ok=0 ;; esac; done; unset IFS
         if [ $ok = 1 ]; then echo "ok   whd DEV $f"; else echo "FAIL whd DEV $f (exit $rc)"; echo "$out"; status=1; fi
     done
+    python3 -I tests/whdqa.py "$PWD/ami68x" "$S/qa" || status=1
+fi
+
+V=$PWD/tests/aminet/vbcc_bin_amigaos68k/vbcc_bin_amigaos68k
+if [ ! -f "$V/bin/vasmm68k_mot" ]; then
+    echo "skip: whd prova.s (vasm from vbcc_bin_amigaos68k missing, see tests/run_gui.sh)"
+else
+    W=$(mktemp -d)
+    cp tests/whd/prova.s "$W"/
+    mkdir -p "$W/data/sub/dir"
+    printf 'ciao\n' > "$W/data/sub/a.txt"; printf 'x' > "$W/data/sub/B.txt"
+    python3 -I -c "import sys; sys.stdout.buffer.write(bytes(i & 255 for i in range(1024)))" > "$W/data/disk.1"
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o prova.slave prova.s >/dev/null); then
+        echo "FAIL whd prova.s: vasm"; status=1
+    else
+        out=$(cd "$W" && AMI68X_LANG=en "$OLDPWD/ami68x" --whdload prova.slave Data=data Custom2=77 FileLog 2>&1); rc=$?
+        if [ $rc = 0 ] && grep -q "^Log ok 7$" "$W/.whdl_log" 2>/dev/null; then echo "ok   whd prova.s (resload under --whdload)"
+        else echo "FAIL whd prova.s (exit $rc)"; echo "$out"; status=1; fi
+        # without Custom2=77 the Slave must notice it and stop with TDREASON_FAILMSG
+        out=$(cd "$W" && AMI68X_LANG=en "$OLDPWD/ami68x" --whdload prova.slave Data=data 2>&1); rc=$?
+        case "$rc:$out" in 143:*"FAILMSG: resload_Control"*) echo "ok   whd prova.s (a failed check is reported)" ;;
+            *) echo "FAIL whd prova.s without Custom2 (exit $rc)"; echo "$out"; status=1 ;; esac
+    fi
+    rm -rf "$W"
 fi
 exit $status

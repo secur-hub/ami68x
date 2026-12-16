@@ -264,6 +264,18 @@ void chip_write16(uint32_t reg, uint16_t v)
     }
 }
 
+/* WHDLoad mode: the chips as WHDLoad leaves them for the Slave (autodoc,
+ * "CONVENTIONS for ws_GameLoader"): all DMA and interrupts off, both copper
+ * lists at $1000, where BaseMem holds the end of a copper list. */
+void chip_whd_reset(void)
+{
+    dmacon = 0;
+    intena = 0;
+    intreq = 0;
+    latch[0x080 / 2] = 0; latch[0x082 / 2] = 0x1000;   /* COP1LC */
+    latch[0x084 / 2] = 0; latch[0x086 / 2] = 0x1000;   /* COP2LC */
+}
+
 /* ---- the faulting host instruction ---- */
 
 /* the custom registers as bytes, the way guest memory holds them */

@@ -476,8 +476,12 @@ static void trace_args(cpu_t *c, const hle_entry_t *e)
     tracef(")");
 }
 
+/* WHDLoad mode: the resload tower's line-A opcodes, not the OS's */
+int (*g_hle_hook)(cpu_t *c, uint32_t id);
+
 int hle_dispatch(cpu_t *c, uint32_t id)
 {
+    if (g_hle_hook) return g_hle_hook(c, id);
     if (id == HLE_RET) { c->stop_run = 1; return 1; }
     if (id == HLE_EXIT) os_exit((int)c->d[0]);
     if (id >= nhle) guru(c, "unknown line-A opcode $%04x at $%08x", LINEA_BASE | id, c->cur ? c->cur->pc : 0);

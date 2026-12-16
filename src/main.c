@@ -128,6 +128,20 @@ static void on_segv(int sig, siginfo_t *si, void *ucv)
 }
 #endif
 
+static void install_fault_handlers(void)
+{
+#ifdef _WIN32
+    win_fault_handler(on_win_fault);
+    win_mmio_handler(on_mmio);
+#else
+    struct sigaction sa = { 0 };
+    sa.sa_sigaction = on_segv;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+#endif
+}
+
 static void usage(void)
 {
     fprintf(stderr,
@@ -169,6 +183,7 @@ static void usage(void)
         "  host directory, with ami68x's own LhA reader, and exits\n"
         "\n"
         "       ami68x --whdinfo <file.slave>\n"
+        "       ami68x --whdload <file.slave> [Data=<dir>] [Custom1=<n>...] [WHDLoad options]\n"
         "  checks a WHDLoad Slave and prints what it asks for (memory, keys,\n"
         "  Kickstart, configuration); nothing of it is run\n");
     exit(10);
@@ -310,6 +325,7 @@ int main(int argc, char **argv)
     int i;
     if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "--whdload")) { install_fault_handlers(); return whd_run(argc - 2, argv + 2); }
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
         if (!strcmp(o, "--")) { i++; break; }
@@ -350,16 +366,7 @@ int main(int argc, char **argv)
         if (!*progdir) snprintf(progdir, sizeof progdir, "/");
     }
 
-#ifdef _WIN32
-    win_fault_handler(on_win_fault);
-    win_mmio_handler(on_mmio);
-#else
-    struct sigaction sa = { 0 };
-    sa.sa_sigaction = on_segv;
-    sa.sa_flags = SA_SIGINFO;
-    sigaction(SIGSEGV, &sa, NULL);
-    sigaction(SIGBUS, &sa, NULL);
-#endif
+    install_fault_handlers();
 
     mem_init(fast_mb);
     { const char *cl = getenv("AMI68X_CHIPLOG"); g_chip_log = cl && *cl == '1'; }

@@ -2,8 +2,9 @@
 
 # WHDLoad in ami68x: audit e progetto
 
-Stato: **M1 fatta** (lettura e controllo dello Slave, `ami68x --whdinfo`,
-vedi il paragrafo 8); il resto è progetto. Questo documento confronta
+Stato: **M1 e M2 fatte**: lettura e controllo dello Slave
+(`ami68x --whdinfo`, paragrafo 8) e modo `--whdload` senza chip, con le
+funzioni resload (paragrafo 10); il resto è progetto. Questo documento confronta
 l'architettura di ami68x con quello che WHDLoad fa e chiede, e propone come
 arrivarci a piccoli passi, ognuno con i suoi test.
 
@@ -259,7 +260,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | | Contenuto | Test |
 |---|---|---|
 | **M1** ✅ | `whd_slave.c`: parser e convalida; `ami68x --whdinfo Gioco.slave` stampa versione, flag, BaseMem, ExpMem, entry point, nomi, tasti | `QA.Slave` e `readjoyport.slave` dal pacchetto DEV; file troncati, ID sbagliato, offset fuori dal file, BaseMem assurda, più hunk, rilocazioni |
-| **M2** | modo `--whdload` senza chip: memoria, torre resload, dispatcher con traccia (`AMI68X_WHDTRACE`), funzioni della tabella sopra | prove QA di file, patch, CRC16, Relocate, Examine; risultati confrontati con quelli attesi in `qa.asm` |
+| **M2** ✅ | modo `--whdload` senza chip: memoria, torre resload, dispatcher con traccia (`AMI68X_WHDTRACE`), funzioni della tabella sopra | prove QA di file, patch, CRC16, Relocate, Examine; risultati confrontati con quelli attesi in `qa.asm` |
 | **M3** | decompressori | file `good.*`, `bad.*`, `100.*`, `alien.*` della suite QA |
 | **M4** | CPU: SSP/USP, interrupt e autovettori, STOP, eccezioni alla tabella, flag `WHDLF_Emul*`, 24 bit | test CPU nuovi in `tests/cputest.c` |
 | **M5** | `custom.c` + `cia.c`: interrupt VBL a 50 Hz, timer CIA, tastiera, QuitKey, `ReadJoyPort` | Slave di prova scritti da noi (vasm gira già sotto ami68x) |
@@ -337,3 +338,78 @@ Test: `tests/amiga/chiptest.c` (20 controlli, con il JIT e con
 l'interprete, dentro `make check`). Per WHDLoad mancano ancora gli
 interrupt alla CPU, i CIA, il copper, Denise e Paula, e un blitter che
 duri il tempo giusto (`BBUSY`) quando i giochi lo aspettano.
+
+## 10. M2: il modo `--whdload` e le funzioni resload
+
+```
+ami68x --whdload Giochi/Gioco/Gioco.Slave [Data=dir] [Custom1=n] [ButtonWait] ...
+```
+
+carica lo Slave come farebbe WHDLoad ed esegue il suo codice, con le
+funzioni resload fatte in C. Non ci sono ancora i chip (niente schermo,
+suono, interrupt): basta per gli Slave che caricano, controllano e
+modificano file e codice, ed è la base per le milestone che seguono.
+
+**Memoria.** La BaseMem è la chip RAM a 0 (le prime 2 MB della mappa di
+ami68x), riempita come fa WHDLoad: `$CCCCCCCC`, con `$0` = 0,
+`$4` = `$F0000001` e `$1000` = `$FFFFFFFE`; con `WHDLF_ClearMem` è tutta a
+0. Lo Slave sta in fast RAM a `$40002000`, la torre resload a `$40000000`
+(4 byte per funzione: un opcode line-A e un `RTS`), i dati privati (ora di
+avvio, tabella dei tasti) a `$40000400`. La ExpMem segue lo Slave dopo
+`$10000` byte vuoti, è riempita di `$DDDDDDDD` e il suo indirizzo è scritto
+in `ws_ExpMem`. I CIA a `$BFD000` sono memoria semplice. La CPU parte in
+supervisore (SR `$2000`), con SSP in cima alla BaseMem, USP `$400` più in
+basso, A0 = torre resload e gli altri registri a valori riconoscibili
+(`$D0D0D0D0`..., `$A0A0A0A0`...). Gira solo l'interprete: il JIT non serve
+finché non ci sono i giochi veri.
+
+**Funzioni fatte:** Abort, LoadFile, SaveFile, SetCACR, ListFiles,
+FlushCache, GetFileSize, DiskLoad (`disk.N` nella cartella dei dati),
+DiskLoadDev (nessun drive: errore 29), CRC16, Control (tutti i tag,
+con `TAG_IGNORE`/`MORE`/`SKIP`), SaveFileOffset, LoadFileOffset, Relocate
+(hunk CODE/DATA/BSS, RELOC32, RELOC32SHORT, DREL32, NAME, DEBUG, SYMBOL e i
+tag CHIPPTR, FASTPTR, ALIGN, LOADSEG), Delay, DeleteFile, SetCPU, Patch e
+PatchSeg (tutti i comandi PLCMD da 0 a 62, con IF/ELSE/ENDIF annidati),
+Examine, ExNext, GetCustom, VSNPrintF, Log. Ogni argomento in memoria è
+controllato come fa WHDLoad (aree fuori dalla memoria, aree scritte sopra
+lo stack, nomi di file non validi), con gli stessi motivi d'uscita e gli
+stessi messaggi. I file sono cercati senza distinguere maiuscole e
+minuscole; la protezione Amiga è emulata coi permessi dell'host.
+Non ancora: Decrunch, LoadFileDecrunch, GetFileSizeDec (M3), ReadJoyPort
+(M5), le funzioni Protect* (servono l'MMU), LoadKick e Delta. Uno Slave che
+le chiama si ferma con un messaggio che dice in quale milestone arriveranno.
+
+**Opzioni** (come quelle di WHDLoad, maiuscole e minuscole indifferenti):
+`Slave=` (o il primo argomento), `Data=` (relativa alla cartella dello
+Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
+`Custom1=`...`Custom5=` (decimale, `$hex` o `0x`), `ButtonWait`, `PreLoad`,
+`NoFileCache`, `NoWriteCache`, `FileLog`, `SavePath=` (i file scritti vanno
+lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
+`NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate.
+
+**Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
+`TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
+143 = `TDREASON_FAILMSG`, 121 = `TDREASON_ILLEGALARGS`), 20 se si ferma
+ami68x (funzione non ancora fatta, istruzione non valida, Slave rifiutato).
+Con `AMI68X_WHDTRACE=1` ogni chiamata resload è stampata su stderr con i
+suoi argomenti e il risultato.
+
+Test (`tests/run_whd.sh`, dentro `make check`):
+
+- la suite QA ufficiale del pacchetto DEV (`QA.Slave` e `qa.asm`, scaricati
+  da whdload.de con lo SHA-256 controllato e mai inclusi nel repository):
+  `tests/whdqa.py` legge le prove di `qa.asm` come fa `qa.pl` e controlla
+  il motivo d'uscita e il messaggio atteso di ognuna. Risultato: 112 prove
+  passate, 0 fallite; 212 saltate, ognuna con la milestone o il motivo
+  (decompressori M3, FullChip ed eccezioni M4, interrupt M5, archivi come
+  cartella dei dati, la memoria ombra di WHDLoad e il bit `d`, che sull'host
+  non hanno equivalenti);
+- `tests/whd/prova.s`, uno Slave nostro (assemblato con vasm se vbcc è
+  stato scaricato per i test) che controlla registri e memoria all'avvio,
+  Control, CRC16, VSNPrintF, i file (salva, leggi, offset, elenco,
+  Examine/ExNext, cancella, IoErr), DiskLoad, Relocate con LOADSEG e
+  ALIGN nella ExpMem, PatchSeg e Log; e che un controllo fallito diventi
+  `TDREASON_FAILMSG`.
+
+Per fare la prova, una mutazione voluta (il polinomio del CRC16 cambiato)
+fa fallire la prova QA corrispondente.
