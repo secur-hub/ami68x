@@ -41,6 +41,8 @@ EV2="1800:click:141:222;1900:key:bs;2000:key:O;2100:key:K;2200:key:return;2400:c
 check schermo "animazione finita" "$EV2"
 check schermo "testo inserito: \"OKscrivi qui\"" "$EV2"
 check schermo "fine" "$EV2"
+# the menu bar on the window's title bar (-b)
+export AMI68X_MENUS=bar
 EV3="300:rdown:20:5;350:move:20:15;400:rup:20:15;600:amiga:o;800:rdown:100:5;850:move:100:40;900:move:170:50;1000:rup:170:50;1200:rdown:100:5;1250:move:100:52;1300:rup:100:52;1500:rdown:100:5;1550:move:100:25;1600:rup:100:25;1800:amiga:q"
 check menu "menu 0 voce 0 sub 31: Nuovo" "$EV3"
 check menu "menu 0 voce 1 sub 31: Apri" "$EV3"
@@ -48,6 +50,12 @@ check menu "menu 1 voce 3 sub 1: Lento [spuntato]" "$EV3"
 check menu "menu 1 voce 4 sub 31: Griglia [spuntato]" "$EV3"
 check menu "nessuna voce" "$EV3"
 check menu "menu 0 voce 3 sub 31: Esci" "$EV3"
+unset AMI68X_MENUS
+# pop-up menus (the default): the titles in a column at the pointer, the items beside them;
+# a quick right click leaves them open and a click chooses
+EV3P="300:rdown:40:40;350:move:41:41;400:move:150:50;500:rup:150:50;700:rclick:40:40;800:move:41:51;900:move:150:50;1000:click:150:50;1300:amiga:q"
+check menu "menu 0 voce 1 sub 31: Apri" "$EV3P"
+check menu "menu 1 voce 0 sub 31: Taglia" "$EV3P"
 # GadTools: button, checkbox (disables the button), cycle, mx, string, integer,
 # slider drag, scroller arrow, listview, palette
 EV4="300:click:65:25;400:click:212:25;450:click:65:25;500:click:212:25;600:click:355:25;700:click:77:66"
@@ -312,6 +320,7 @@ g.save(d + "prova.gif")
 w = wave.open(d + "prova.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
 w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 550 * i / 22050))) for i in range(11025)))
 w.close()
+open(d + "prova.txt", "wb").write("Caff\u00e8\tok\r\nseconda riga\n\nquarta".encode("utf-8"))
 PY
     out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO_WAV="$W/dt.wav" AMI68X_EVENTS="1300:close" timeout 30 "$A" datatipi 2>/dev/null)
     for e in "ParseIFF 0, BMHD 64x32 profondita' 3, CMAP 24 byte" "fermo su BODY, 768 byte; prima riga: 24 byte letti, ff ff ff" \
@@ -319,7 +328,8 @@ PY
              "prova.png: PNG, 48x32, 24 bit, 256 colori, pixel (5,5) 1928c8" "prova.gif: GIF, 48x32, 2 bit, 4 colori, pixel (5,5) ff8000" \
              "prova.bmp: BMP, 48x32, 24 bit, 256 colori, pixel (5,5) 1928c8" "png come suono: rifiutato (IoErr 212)" \
              "finestra: barre in (35,25) ffff00, png in (95,25) 1928c8, gif in (155,25) ff8000" \
-             "8svx: 8000 campioni, periodo 443" "wav: 11025 campioni, periodo 160, 16 bit" "suono finito: si" "fine"; do
+             "8svx: 8000 campioni, periodo 443" "wav: 11025 campioni, periodo 160, 16 bit" "suono finito: si" \
+             "testo: ascii, gruppo text, 30 byte, 4 righe, 12 colonne, quinto carattere e8" "fine"; do
         outcheck datatipi "$out" "$e"
     done
     wavcheck datatipi "$W/dt.wav" 400,400 550,550

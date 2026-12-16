@@ -21,6 +21,7 @@ typedef struct {
     char text[16];       /* DE_TEXT: ISO-8859-1 characters */
     int w, h;            /* DE_RESIZE: new logical size */
     int gained;          /* DE_FOCUS */
+    unsigned age_ms;     /* how long ago it happened on the host (0: just now) */
 } disp_event_t;
 
 extern int g_disp_scale;   /* host pixels per Amiga pixel */

@@ -44,11 +44,19 @@ static struct {
     int w, h;              /* overlay size, Amiga pixels */
     uint32_t sum;          /* of the image shown */
     int x, y;              /* desktop position */
+    int waiting;           /* a Workbench Bob not moved yet: no overlay so far */
 } gels[MAXGEL];
 
 static int gel_shown(void)
 {
     for (int i = 0; i < MAXGEL; i++) if (gels[i].vs) return 1;
+    return 0;
+}
+
+/* is d the overlay of a Bob? (it takes no input: what lands on it is for the window below) */
+static int gel_disp(disp_t *d)
+{
+    for (int i = 0; d && i < MAXGEL; i++) if (gels[i].vs && gels[i].d == d) return 1;
     return 0;
 }
 
@@ -138,10 +146,19 @@ static void gel_show(uint32_t rp, uint32_t vs, uint32_t bob)
         for (int i = 0; i < MAXGEL; i++) if (!gels[i].vs) { slot = i; break; }
         if (slot < 0) { free(px); return; }
         gels[slot].vs = vs;
-        gels[slot].d = disp_overlay(x, y, w, h);
         gels[slot].w = w; gels[slot].h = h;
         gels[slot].x = x; gels[slot].y = y;
         gels[slot].sum = sum + 1;                       /* draw it */
+        /* the Workbench adds the Bob of an icon on every click, right over
+           the icon: its overlay waits until the icon is really dragged */
+        gels[slot].waiting = s == &wb;
+        if (!gels[slot].waiting) gels[slot].d = disp_overlay(x, y, w, h);
+    }
+    if (gels[slot].waiting) {
+        if (gels[slot].x == x && gels[slot].y == y) { free(px); return; }
+        gels[slot].waiting = 0;
+        gels[slot].d = disp_overlay(x, y, w, h);
+        gels[slot].x = x; gels[slot].y = y;
     }
     if (gels[slot].x != x || gels[slot].y != y) { disp_move(gels[slot].d, x, y); gels[slot].x = x; gels[slot].y = y; }
     if (gels[slot].sum != sum) { disp_present_rgb(gels[slot].d, px, w, h); gels[slot].sum = sum; }

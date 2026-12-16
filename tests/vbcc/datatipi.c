@@ -1,7 +1,8 @@
 /* iffparse.library and datatypes.library: an ILBM and an 8SVX written
  * with iffparse and read back (PropChunk/StopChunk and step by step), then
  * pictures (ILBM, PNG, GIF, BMP) and sounds (8SVX, WAV) loaded through the
- * datatypes, drawn in a window on a 24-bit screen and played. */
+ * datatypes, drawn in a window on a 24-bit screen and played; a UTF-8 text
+ * file read through ascii.datatype as Latin-1 lines. */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <intuition/intuition.h>
@@ -10,6 +11,7 @@
 #include <datatypes/datatypesclass.h>
 #include <datatypes/pictureclass.h>
 #include <datatypes/soundclass.h>
+#include <datatypes/textclass.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -218,6 +220,23 @@ int main(void)
     sig = Wait(1L << segnale);
     printf("suono finito: %s\n", sig & (1L << segnale) ? "si" : "no");
     DoDTMethod(wav, NULL, NULL, DTM_TRIGGER, NULL, STM_PLAY, NULL);
+
+    /* text: no group asked for, the file says what it is */
+    {
+        Object *t = NewDTObject((APTR)"media/prova.txt", TAG_DONE);
+        STRPTR buf = NULL;
+        ULONG len = 0, righe = 0, col = 0;
+        struct DataType *dt = NULL;
+        if (!t) printf("testo: non caricato (IoErr %ld)\n", IoErr());
+        else {
+            GetDTAttrs(t, TDTA_Buffer, (ULONG)&buf, TDTA_BufferLen, (ULONG)&len, DTA_TotalVert, (ULONG)&righe,
+                       DTA_TotalHoriz, (ULONG)&col, DTA_DataType, (ULONG)&dt, TAG_DONE);
+            printf("testo: %s, gruppo %s, %lu byte, %lu righe, %lu colonne, quinto carattere %02x\n",
+                   dt->dtn_Header->dth_Name, dt->dtn_Header->dth_GroupID == GID_TEXT ? "text" : "altro",
+                   len, righe, col, buf ? (unsigned char)buf[4] : 0);
+            DisposeDTObject(t);
+        }
+    }
 
     while (!fine) {
         Wait(1L << w->UserPort->mp_SigBit);
