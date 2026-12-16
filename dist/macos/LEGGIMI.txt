@@ -57,7 +57,7 @@ quello di Homebrew), poi
   .adf e .hdf di quella cartella compaiono sul Workbench come dischi
   inseriti (DF1:, DF2:..., gli .hdf in DH0:...). Con -n non vengono montati.
   Le icone a colori (GlowIcon e NewIcons) si vedono nei loro colori veri;
-  con -I NewIcons46.lha (da Aminet) tutte le icone prendono quelle del set.
+  con -I NewIcons46.lha (incluso) tutte le icone prendono quelle del set.
 
 I comandi di AmigaOS 3.1 dal dischetto:
 
@@ -81,6 +81,14 @@ Dove stanno le cose:
 libs/workbench.library è la 40.5 di Cloanto, che la offre in download
 gratuito su https://www.amigaforever.com/classic/download/ ; i diritti
 restano di Cloanto. Il dischetto Workbench non è incluso.
+
+NewIcons46.lha è NewIcons 4.6 del Team NewIcons (Eric Sauvageau, Phil
+Vedovatti), come si scarica da Aminet (util/wb/NewIcons46.lha): freeware,
+liberamente distribuibile ad archivio intatto: è incluso così com'è. Con
+  ./ami68x -M DH0=wb31.hdf -I NewIcons46.lha DH0:
+tutte le icone del Workbench prendono quelle del set. Il set GlowIcons
+(StandardGlowIcons) non è incluso: si scarica da Aminet (pix/gicon), o lo
+mette nell'HDF tools/crea-hdf-wb31.py.
 
 libs/icon.library è la 46.4 di IconLib (freeware di Peter Keunecke, Aminet
 util/libs/IconLib_46.4.lha). Si prova aggiungendo -L icon.library; è

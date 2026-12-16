@@ -664,8 +664,11 @@ C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf -I NewIcons
 
 Si possono dare più set: si cerca prima nel primo, poi negli altri. La
 variabile `AMI68X_ICONS` fa lo stesso (i set separati da `;`), così il tema
-vale per ogni avvio. I set non sono inclusi in ami68x: si scaricano da
-Aminet, ognuno con la sua licenza.
+vale per ogni avvio. Gli zip per Windows e macOS hanno accanto ad ami68x
+`NewIcons46.lha`, l'archivio di Aminet così com'è (la sua licenza ne
+permette la distribuzione ad archivio intatto; `tools/fetch-newicons.sh` lo
+scarica e ne controlla lo SHA-256 durante la build). Gli altri set non sono
+inclusi: si scaricano da Aminet, ognuno con la sua licenza.
 
 L'archivio può stare anche dentro un disco montato con `-M`: `-I
 DH0:Icone/NewIcons46.lha`, oppure solo il nome, che se non c'è sul PC si

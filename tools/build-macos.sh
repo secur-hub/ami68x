@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds ami68x-macos.zip (ami68x, libs/workbench.library, libs/icon.library, LEGGIMI.txt)
+# Builds ami68x-macos.zip (ami68x, libs/workbench.library, libs/icon.library, NewIcons46.lha, LEGGIMI.txt)
 # on a Mac with the Xcode command line tools and cmake. SDL2 and libpng are
 # downloaded (checked by SHA-256) into build-mac-deps/ and built as static
 # libraries, so the ami68x binary needs nothing else installed.
@@ -57,6 +57,7 @@ mkdir -p "$OUT/libs" "$OUT/tools"
 cp ami68x "$OUT/"
 cp libs/workbench.library libs/icon.library libs/LEGGIMI.txt "$OUT/libs/"
 cp tools/crea-hdf-wb31.py tools/mkadf.py "$OUT/tools/"
+tools/fetch-newicons.sh "$OUT"                  # the icon set for -I, intact
 cp dist/macos/LEGGIMI.txt "$OUT/LEGGIMI.txt"
 rm -f ami68x-macos.zip
 (cd "$DEPS/zip" && zip -qry ../../ami68x-macos.zip ami68x-macos)

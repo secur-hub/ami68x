@@ -378,7 +378,7 @@ int main(int argc, char **argv)
          * directory is the volume Work: */
         static const char *const boot[][2] = { { "SYS", "" }, { "C", "C" }, { "S", "S" }, { "L", "L" },
                                                { "DEVS", "Devs" }, { "FONTS", "Fonts" }, { "LIBS", "Libs" },
-                                               { "ENVARC", "Prefs/Env-Archive" } };
+                                               { "ENVARC", "Prefs/Env-Archive" }, { "LOCALE", "Locale" } };
         char dev[64], t[96];
         snprintf(dev, sizeof dev, "%.*s", (int)(strchr(prog, ':') - prog + 1), prog);
         for (unsigned b = 0; b < sizeof boot / sizeof *boot; b++) {
