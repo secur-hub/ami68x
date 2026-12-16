@@ -5,6 +5,7 @@
  * utility and the math libraries instead of an emulated Amiga. */
 #define _GNU_SOURCE
 #include "os.h"
+#include "lha.h"
 #include <signal.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -128,7 +129,11 @@ static void usage(void)
         "                from Aminet; repeat it to fall back to further sets\n"
         "                (also AMI68X_ICONS, the sets separated by ';')\n"
         "  -b            menus in the bar on the window's title bar, as on the Amiga\n"
-        "                (default: pop-up menus at the pointer)\n");
+        "                (default: pop-up menus at the pointer)\n"
+        "\n"
+        "       ami68x -X <archive.lha> <dir>\n"
+        "  extracts an LhA archive (also one inside a self-extracting .run) into a\n"
+        "  host directory, with ami68x's own LhA reader, and exits\n");
     exit(10);
 }
 
@@ -206,6 +211,55 @@ static void empty_dir(const char *p)
     closedir(d);
 }
 
+/* ami68x -X archive dir: every member of an LhA archive into dir. An
+   Aminet .run (an executable that extracts itself) holds the archive after
+   its code: the first header found that reads as one is taken. */
+static int extract_lha(const char *arcpath, const char *dir)
+{
+    FILE *f = fopen(arcpath, "rb");
+    if (!f) { fprintf(stderr, "ami68x: %s: cannot open\n", arcpath); return 20; }
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *b = len > 0 ? malloc((size_t)len) : NULL;
+    if (!b || fread(b, 1, (size_t)len, f) != (size_t)len) { fclose(f); free(b); fprintf(stderr, "ami68x: %s: cannot read\n", arcpath); return 20; }
+    fclose(f);
+    int total = 0, bad = 0, narc = 0;
+    for (size_t p = 0; p + 22 <= (size_t)len; p++) {
+        if (b[p + 2] != '-' || b[p + 3] != 'l' || b[p + 6] != '-' || b[p + 20] > 2) continue;
+        lha_entry_t *e = NULL;
+        int n = lha_index(b + p, (size_t)len - p, &e);
+        if (n <= 0) { lha_free_index(e, 0); continue; }
+        narc++;
+        size_t end = p;
+        for (int k = 0; k < n; k++) {
+            if (e[k].off + e[k].packed > end - p) end = p + e[k].off + e[k].packed;
+            const char *nm = e[k].name ? e[k].name : "";
+            int up = 0;                                 /* a ".." component would leave dir */
+            for (const char *c = nm; *c; c = strchr(c, '/') ? strchr(c, '/') + 1 : c + strlen(c))
+                if (c[0] == '.' && c[1] == '.' && (c[2] == '/' || !c[2])) up = 1;
+            if (!*nm || nm[0] == '/' || up) { bad++; continue; }
+            uint8_t *data = lha_extract(b + p, &e[k]);
+            if (!data && e[k].orig) { fprintf(stderr, "ami68x: %s: %s: damaged\n", arcpath, nm); bad++; continue; }
+            char path[PATH_MAX];
+            snprintf(path, sizeof path, "%s/%s", dir, nm);
+            char *sl = strrchr(path, '/');
+            if (sl) { *sl = 0; mkdirs(path); *sl = '/'; }
+            FILE *o = fopen(path, "wb");
+            if (!o || (e[k].orig && fwrite(data, 1, e[k].orig, o) != e[k].orig)) { fprintf(stderr, "ami68x: %s: cannot write\n", path); bad++; }
+            else total++;
+            if (o) fclose(o);
+            free(data);
+        }
+        lha_free_index(e, n);
+        p = end - 1;                                    /* a .run may hold several archives */
+    }
+    free(b);
+    if (!narc) { fprintf(stderr, "ami68x: %s: not an LhA archive\n", arcpath); return 20; }
+    printf("%s: %d files%s\n", arcpath, total, bad ? ", some not extracted" : "");
+    return bad ? 10 : 0;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -215,6 +269,7 @@ int main(int argc, char **argv)
     const char *extra_assigns[32], *mounts[16];
     int nextra = 0, nmount = 0, wb = 0, automount = 1, defer_assign[32] = { 0 };
     int i;
+    if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
         if (!strcmp(o, "--")) { i++; break; }

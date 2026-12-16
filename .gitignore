@@ -13,3 +13,4 @@ tests/lhatest
 tests/*.d
 build-mac-deps/
 ami68x-macos.zip
+crea-hdf-lavoro/

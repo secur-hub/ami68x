@@ -42,6 +42,20 @@ Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
   Save le finestre cambiano sfondo subito. Le preferenze stanno in
   %USERPROFILE%\.ami68x\env\sys.
 
+Un hard disk con AmigaOS 3.1 installato dai TUOI dischetti (gli ADF di
+Install, Workbench, Locale, Extras, Fonts e Storage 3.1, per esempio da
+Amiga Forever), con programmi freeware da Aminet e il Workbench in
+italiano: serve Python 3 (python.org), poi
+
+  py tools\crea-hdf-wb31.py --adf C:\cartella\con\gli\adf --out wb31.hdf
+  ami68x.exe -M DH0=wb31.hdf DH0:
+
+  Lo script fa partire l'Installer originale (premendone i bottoni da
+  solo; con --interattivo li premi tu), scarica da Aminet Directory Opus 5,
+  NoWinED, MUI 3.8, SnoopDos, ToolManager e altri, e prepara sfondi, icone
+  e la barra di ToolManager (--sfondo immagine.png per uno sfondo tuo).
+  L'HDF contiene AmigaOS, che è di Cloanto: è per uso personale.
+
 I comandi di AmigaOS 3.1 dal dischetto:
 
   ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL

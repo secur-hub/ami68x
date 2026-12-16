@@ -715,6 +715,31 @@ ci sono `workbench.library` e `locale.library` si usano quelle (con la
 `locale.library` del disco e `ENVARC:Sys/locale.prefs` il Workbench parla
 italiano, con date e numeri locali).
 
+Tutto questo, e il resto, lo fa da solo `tools/crea-hdf-wb31.py` (Python 3
+e ami68x, nient'altro): dai propri ADF di Workbench 3.1 (Install, Workbench,
+Locale, Extras, Fonts, Storage; riconosciuti dal nome del volume) fa un HDF
+pronto da usare:
+
+```sh
+tools/crea-hdf-wb31.py --adf cartella-con-gli-adf --out wb31.hdf
+ami68x -M DH0=wb31.hdf DH0:                             # o con -I NewIcons46.lha
+```
+
+1. un HDF vuoto da 128 MB con `tools/mkadf.py`;
+2. l'Installer originale in italiano, i cui bottoni ami68x preme da solo
+   (`--interattivo`: li premi tu; `--lento 3` su un computer lento);
+3. da Aminet: Directory Opus 5, NoWinED, MUI 3.8, SnoopDos, ToolManager 2.1,
+   MagicMenu, MultiCX, iTidy, Annotate e LhA, estratti da ami68x stesso
+   (`ami68x -X archivio.lha cartella`, anche un `.run` autoestraente come
+   `lha.run`) e copiati sull'HDF col `Copy` del Workbench;
+4. Workbench in italiano (`locale.prefs`), sfondi generati (`--sfondo` per
+   un'immagine propria), icone disposte nei cassetti, `S:User-Startup` per
+   MUI e DOpus, e ToolManager con una barra delle icone dei programmi
+   (a colori con un tema `-I`) e le stesse voci nel menu Strumenti.
+
+AmigaOS resta di Cloanto: lo script non contiene nulla di suo e l'HDF che
+ne esce è per uso personale.
+
 Gli script girano con un interprete nativo: `If`/`Else`/`EndIf` (`EXISTS`,
 `WARN`, `ERROR`, `FAIL`, `NOT`, `EQ`/`GT`/`GE`, `VAL`), `Skip`/`Lab`,
 `Quit`, `FailAt`, variabili locali e globali (`Set`, `SetEnv`, `Get`,
