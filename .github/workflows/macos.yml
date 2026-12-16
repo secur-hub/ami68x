@@ -44,7 +44,8 @@ jobs:
 
       - name: tests (vbcc and the NDK from Aminet, run under ami68x)
         run: |
-          brew install lhasa
+          brew install lhasa coreutils
+          export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"   # timeout, as on Linux
           mkdir -p tests/aminet && cd tests/aminet
           for f in dev/c/vbcc_bin_amigaos68k dev/c/vbcc_target_m68k-amiga dev/misc/NDK3.2; do
               b=$(basename $f)
