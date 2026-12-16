@@ -42,6 +42,10 @@ quello di Homebrew), poi
   solo; con --interattivo li premi tu), scarica da Aminet Directory Opus 5,
   NoWinED, MUI 3.8, SnoopDos, ToolManager e altri, e prepara sfondi, icone
   e la barra di ToolManager (--sfondo immagine.png per uno sfondo tuo).
+  Mette anche in DH0:Icone i set di icone NewIcons e GlowIcons, che -I
+  trova da solo:
+
+  ./ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:
   L'HDF contiene AmigaOS, che è di Cloanto: è per uso personale.
 
   Doppio clic sulle icone per aprire i cassetti e lanciare i programmi;

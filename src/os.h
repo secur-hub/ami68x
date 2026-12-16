@@ -233,6 +233,8 @@ uint32_t load_seg(const char *hostpath, int *err);    /* hunk.c: returns seglist
 uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err);
 /* files by Amiga name, on the host or on a handler's device (os_dos.c) */
 uint8_t *dos_read_file(const char *aname, size_t *len, int *err);   /* malloc'd */
+const char *dos_mount_name(int k);                                  /* DH0, DF1...: disk images mounted */
+uint8_t *dos_image_slurp(const char *aname, size_t *len);           /* DH0:path, straight from the image */
 void dos_cur_dir_name(char *out, size_t max);
 void dos_boot_nodes(uint32_t list);              /* expansion.library's eb_MountList */   /* "Workbench3.1:Utilities" */
 int icon_theme_add(const char *path);           /* -I: an icon set, directory or LhA archive */

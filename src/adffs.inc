@@ -1819,3 +1819,54 @@ uint32_t dos_lock_amiga(const char *aname)
     free(h);
     return l;
 }
+
+/* the name of the k-th mounted disk image device (DH0, DF1...), NULL after
+ * the last: for -I, which looks for icon sets on them */
+const char *dos_mount_name(int k)
+{
+    static char name[64];
+    for (int i = 0; i < nmounts; i++) {
+        if (!mounts[i].image || (int32_t)rd32(mounts[i].dn + 4) != DLT_DEVICE || k--) continue;
+        char *n = dn_name(mounts[i].dn);
+        snprintf(name, sizeof name, "%s", n);
+        free(n);
+        return name;
+    }
+    return NULL;
+}
+
+/* a whole file of a mounted disk image read straight from the image, before
+ * any task runs (for -I DH0:Icone/NewIcons46.lha): "DEV:path", DEV the
+ * device of the -M; NULL if it is not there */
+uint8_t *dos_image_slurp(const char *aname, size_t *len)
+{
+    const char *colon = strchr(aname, ':');
+    if (!colon) return NULL;
+    for (int i = 0; i < nmounts; i++) {
+        if (!mounts[i].image || (int32_t)rd32(mounts[i].dn + 4) != DLT_DEVICE) continue;
+        char *n = dn_name(mounts[i].dn);
+        int same = strlen(n) == (size_t)(colon - aname) && !strncasecmp(n, aname, (size_t)(colon - aname));
+        char err[256];
+        afs_t *fs = same ? afs_open(mounts[i].image, n, err, sizeof err) : NULL;
+        free(n);
+        if (!fs) continue;
+        int e = 0;
+        uint8_t b[AFS_MAXBS], *out = NULL;
+        uint32_t key = afs_walk(fs, 0, colon + 1, NULL, &e);
+        if (key && !afs_rd(fs, key, b) && (int32_t)ab32(b, O_SECTYPE) == ST_FILE) {
+            afile_t f;
+            memset(&f, 0, sizeof f);
+            f.key = key;
+            f.lockidx = -1;
+            afs_file_load(fs, &f);
+            out = malloc(f.size ? f.size : 1);
+            int32_t got = afs_read(fs, &f, out, f.size);
+            if (got != (int32_t)f.size) { free(out); out = NULL; }
+            else *len = f.size;
+            free(f.blk); free(f.ext);
+        }
+        afs_close(fs);
+        return out;
+    }
+    return NULL;
+}

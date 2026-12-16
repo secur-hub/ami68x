@@ -196,8 +196,8 @@ static void deadlock(void)
     dos_flush_all();
     fprintf(stderr, "\n*** Guru Meditation: every task waits for signals that can never arrive\n");
     for (int i = 0; i < ntasks; i++) {
-        char *n = rd32(tasks[i]->task + LN_NAME) ? host_str(rd32(tasks[i]->task + LN_NAME)) : strdup("?");
-        fprintf(stderr, "  task \"%s\" waits for $%08x\n", n, tasks[i]->waitmask);
+        char *n = rd32(tasks[i]->task + LN_NAME) ? host_str(rd32(tasks[i]->task + LN_NAME)) : NULL;
+        fprintf(stderr, "  task \"%s\" waits for $%08x\n", n ? n : "?", tasks[i]->waitmask);
         free(n);
     }
     os_exit(20);

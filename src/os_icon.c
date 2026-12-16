@@ -314,16 +314,54 @@ static void theme_walk(int src, const char *dir, const char *rel, int depth)
     closedir(d);
 }
 
-/* -I path: a directory of icons or an LhA archive; the first given wins */
+/* an LhA archive on a mounted disk: DH0:Icone/NewIcons46.lha, or for a
+ * bare name not on the host, that name in the Icone (or Icons) drawer of
+ * a mounted disk */
+static uint8_t *theme_from_disk(const char *path, size_t *len, char *where, size_t wmax)
+{
+    const char *colon = strchr(path, ':');
+    if (colon && colon - path >= 2) {                  /* not a Windows drive letter */
+        snprintf(where, wmax, "%s", path);
+        return dos_image_slurp(path, len);
+    }
+    if (colon || strchr(path, '/') || strchr(path, '\\')) return NULL;
+    static const char *const dirs[] = { "Icone", "Icons" };
+    for (int k = 0; k < 16; k++) {
+        const char *dev = dos_mount_name(k);
+        if (!dev) break;
+        for (int d = 0; d < 2; d++) {
+            snprintf(where, wmax, "%s:%s/%s", dev, dirs[d], path);
+            uint8_t *b = dos_image_slurp(where, len);
+            if (b) return b;
+        }
+    }
+    return NULL;
+}
+
+/* -I path: a directory of icons or an LhA archive, on the host or on a
+ * mounted disk; the first given wins */
 int icon_theme_add(const char *path)
 {
     if (ntsrcs == MAXTSRC) { warn("icons: at most %d icon sets", MAXTSRC); return 0; }
     struct stat st;
-    if (stat(path, &st)) { warn("icons: %s not found", path); return 0; }
+    uint8_t *onDisk = NULL;
+    size_t dlen = 0;
+    char where[512];
+    if (stat(path, &st)) {
+        onDisk = theme_from_disk(path, &dlen, where, sizeof where);
+        if (!onDisk) { warn("icons: %s not found", path); return 0; }
+        path = where;
+    }
     tsrc_t *s = &tsrcs[ntsrcs];
     memset(s, 0, sizeof *s);
     int before = ntents;
-    if (S_ISDIR(st.st_mode)) {
+    if (onDisk) {
+        s->arc = onDisk;
+        s->len = dlen;
+        s->nents = lha_index(s->arc, s->len, &s->ents);
+        if (s->nents <= 0) { warn("icons: %s is not an LhA archive", path); free(s->arc); return 0; }
+        for (int i = 0; i < s->nents; i++) theme_add_entry(ntsrcs, i, s->ents[i].name);
+    } else if (S_ISDIR(st.st_mode)) {
         s->root = strdup(path);
         theme_walk(ntsrcs, path, "", 0);
     } else {

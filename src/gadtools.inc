@@ -60,6 +60,7 @@
 #define GTSL_MaxLevelLen   0x80080029u
 #define GTSL_LevelFormat   0x8008002Au
 #define GTSL_LevelPlace    0x8008002Bu
+#define GTSL_DispFunc      0x8008002Cu
 #define GTST_String        0x8008002Du
 #define GTST_MaxChars      0x8008002Eu
 #define GTIN_Number        0x8008002Fu
@@ -79,7 +80,7 @@ struct gtgad {
     uint32_t labels;                      /* cycle/mx: STRPTR array, listview: struct List */
     int top, total, visible, selected, showsel, readonly;
     int min, max, level, maxlevlen, levplace, freedom, arrows;
-    uint32_t levfmt;
+    uint32_t levfmt, dispfunc;
     int32_t number;
     uint32_t text;
     char textcopy[128];
@@ -158,6 +159,8 @@ static int clean_label(gtgad_t *gt, uint32_t lab, char *out, int max, int *ul)
     return n;
 }
 
+static int gt_level_len(gtgad_t *gt);
+
 static void gt_label(iwin_t *iw, gtgad_t *gt, uint32_t place)
 {
     if (!gt->label) return;
@@ -173,7 +176,7 @@ static void gt_label(iwin_t *iw, gtgad_t *gt, uint32_t place)
     default:              x = gt->x - tw - 8; y = gt->y + (gt->h - 8) / 2; break;
     }
     if (gt->kind == SLIDER_KIND && gt->levfmt && (place & 0x1F) == PLACETEXT_LEFT && gt->levplace == PLACETEXT_LEFT)
-        x -= gt->maxlevlen * 8 + 8;          /* make room for the level */
+        x -= gt_level_len(gt) * 8 + 8;       /* make room for the level */
     if (gt->kind == BUTTON_KIND && gt->pressed && gt->inside) fg = pen(iw->scr, P_FILLTEXT);
     gt_textn(iw, x, y, t, n, fg);
     if (ul >= 0) gfx_rp_line(gad_rp(iw), x + ul * 8, y + 8, x + ul * 8 + 6, y + 8, fg, JAM1);
@@ -248,17 +251,47 @@ static void arrow(iwin_t *iw, int x, int y, int w, int h, int dir)   /* dir: 0 u
     }
 }
 
-static void gt_format_level(gtgad_t *gt, char *out, size_t max)
+/* the text of a slider level: GTSL_LevelFormat applied to the level, or to
+ * what GTSL_DispFunc, LONG f(struct Gadget *, WORD level), makes of it
+ * (C convention: the arguments on the stack, the result in D0) */
+static void gt_level_text(gtgad_t *gt, int level, char *out, size_t max)
 {
     out[0] = 0;
     if (!gt->levfmt) return;
     static uint32_t scratch;
     if (!scratch) scratch = mem_alloc(8, MEMF_PUBLIC | MEMF_CLEAR);
-    wr32(scratch, (uint32_t)gt->level);
+    int32_t v = level;
+    if (gt->dispfunc) {
+        cpu_t *c = &g_cpu;
+        uint32_t sd[8], sa[8];
+        memcpy(sd, c->d, sizeof sd);
+        memcpy(sa, c->a, sizeof sa);
+        push32(c, (uint32_t)(int32_t)(int16_t)level);
+        push32(c, gt->g);
+        cpu_call(c, gt->dispfunc);
+        v = (int32_t)c->d[0];
+        memcpy(c->d, sd, sizeof sd);
+        memcpy(c->a, sa, sizeof sa);
+    }
+    wr32(scratch, (uint32_t)v);
     sbuf_t b = { 0 };
     raw_do_fmt(gt->levfmt, scratch, sb_put, &b);
     snprintf(out, max, "%s", b.buf ? b.buf : "");
     free(b.buf);
+}
+
+static void gt_format_level(gtgad_t *gt, char *out, size_t max) { gt_level_text(gt, gt->level, out, max); }
+
+/* room for the level beside the slider: its longest text at the ends of the
+ * range, at most GTSL_MaxLevelLen characters */
+static int gt_level_len(gtgad_t *gt)
+{
+    char a[64], b[64];
+    gt_level_text(gt, gt->min, a, sizeof a);
+    gt_level_text(gt, gt->max, b, sizeof b);
+    int n = (int)strlen(a) > (int)strlen(b) ? (int)strlen(a) : (int)strlen(b);
+    if (n < 1) n = 1;
+    return n < gt->maxlevlen ? n : gt->maxlevlen;
 }
 
 static void gt_render(iwin_t *iw, gtgad_t *gt)
@@ -358,11 +391,12 @@ static void gt_render(iwin_t *iw, gtgad_t *gt)
         if (gt->levfmt) {
             char lv[64];
             gt_format_level(gt, lv, sizeof lv);
-            int n = (int)strlen(lv), lx;
+            int n = (int)strlen(lv), lx, ml = gt_level_len(gt);
+            if (n > ml) n = ml;
             if (gt->levplace == PLACETEXT_RIGHT) lx = x + w + 8;
-            else lx = x - 8 - gt->maxlevlen * 8 + (gt->maxlevlen - n) * 8;
-            int clr = gt->levplace == PLACETEXT_RIGHT ? x + w + 8 : x - 8 - gt->maxlevlen * 8;
-            gfx_rp_fill(rp, clr, y + (h - 8) / 2, clr + gt->maxlevlen * 8 - 1, y + (h - 8) / 2 + 7, pen(s, P_BACKGROUND), JAM2);
+            else lx = x - 8 - n * 8;
+            int clr = gt->levplace == PLACETEXT_RIGHT ? x + w + 8 : x - 8 - ml * 8;
+            gfx_rp_fill(rp, clr, y + (h - 8) / 2, clr + ml * 8 - 1, y + (h - 8) / 2 + 7, pen(s, P_BACKGROUND), JAM2);
             gt_textn(iw, lx, y + (h - 8) / 2, lv, n, pen(s, P_TEXT));
         }
         break;
@@ -439,6 +473,7 @@ static void gt_apply_tags(gtgad_t *gt, uint32_t tags)
         case GTSL_MaxLevelLen: gt->maxlevlen = (int)v; break;
         case GTSL_LevelFormat: gt->levfmt = v; break;
         case GTSL_LevelPlace: gt->levplace = (int)v; break;
+        case GTSL_DispFunc: gt->dispfunc = v; break;
         }
     }
     if (gt->kind == SLIDER_KIND) {
