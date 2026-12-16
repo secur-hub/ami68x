@@ -1,0 +1,254 @@
+**Italiano** | [English](WHDLOAD.en.md)
+
+# WHDLoad in ami68x: audit e progetto
+
+Stato: **analisi, nessun codice ancora scritto.** Questo documento confronta
+l'architettura di ami68x con quello che WHDLoad fa e chiede, e propone come
+arrivarci a piccoli passi, ognuno con i suoi test.
+
+## 1. Che cos'è ami68x oggi (risposta breve)
+
+ami68x è un **interprete/traduttore 68k con AmigaOS reimplementato in modo
+nativo** (HLE). Non è un emulatore hardware completo e non è un semplice
+launcher:
+
+- la CPU 68000/68020 (+FPU) gira in un interprete a istruzioni predecodificate
+  o nel JIT x86-64 (`src/cpu.c`, `src/translate.c`, `src/jit_x64.c`);
+- exec, dos, graphics, intuition, gadtools, asl, datatypes, MUI... sono
+  scritti in C sull'host: un programma che chiama le librerie le trova
+  sempre, e una chiamata entra nell'host con un opcode line-A
+  (`NATIVE(...)` in `src/os.c`);
+- l'hardware Amiga (Agnus, Denise, Paula, CIA, copper, blitter) **non
+  esiste**: la pagina di `$DFF000` contiene solo i due registri d'identità
+  in sola lettura, il resto delle zone hardware non è mappato, e un programma
+  che scrive sui chip si ferma con un Guru che lo dice (`src/mem.c`,
+  `src/main.c`).
+
+I giochi installati con WHDLoad sono quasi tutti programmi che **spengono
+il sistema operativo e usano direttamente l'hardware**. Per loro il punto
+forte di ami68x (il sistema operativo nativo) non serve, e quello che manca
+(i chip custom) serve tutto. È la conclusione principale di questo audit.
+
+## 2. Fonti verificate
+
+- Pacchetto **WHDLoad_dev.lha** (WHDLoad 20.1, 13.10.2026), scaricato da
+  `https://whdload.de/whdload/WHDLoad_dev.lha`, 3.187.158 byte, SHA-256
+  `f43ca6e5abc228f37d561d3772aa0fa791e900a90a39a0e87b3f78711448d1f4`.
+- Contenuto: `Include/whdload.i` (strutture e costanti), `whdmacros.i`,
+  `Autodoc/whdload.doc` (3258 righe, tutte le funzioni `resload_*`),
+  `Docs/en/*.html` (compreso `howto.html`), `Src/slave-examples/*.asm`
+  (Slave d'esempio), `Src/sources/whdload/kick13.s`, `kick31.s` (i
+  "kickemu"), `Src/qa/` (la suite di test di WHDLoad: `QA.Slave`, `qa.asm`,
+  `qa.pl`, dati per i decompressori), programmi in `C/`.
+- **Il sorgente del core di WHDLoad non c'è**: in `C/` c'è solo il binario
+  `WHDLoad`. Licenza (`Docs/en/copy.html`): *"WHDLoad is copyright 1995-2026
+  by Bert Jahn. All rights reserved. Commercial use is only allowed with an
+  explicit, written permission by the author."* Solo WHDLoadArchiveFS /
+  WHDLoad.VFS è BSD-2 (Teemu Suutari).
+- Gli Slave d'esempio dichiarano `:Copyright. Public Domain`.
+
+Quindi: ami68x **non esegue e non distribuisce il binario WHDLoad**. Si può
+scrivere un'implementazione indipendente del comportamento documentato
+(struttura dello Slave, funzioni `resload`), come fanno altri progetti.
+Gli include e la suite QA si scaricano al momento dei test, con lo SHA-256
+controllato, e non si mettono nel repository, come già si fa con vbcc e con
+l'NDK da Aminet.
+
+### La struttura dello Slave, controllata sui binari
+
+Da `whdload.i` (righe 224-278): un solo hunk di codice, che inizia con
+`ws_Security` (4: `moveq #-1,d0` + `rts`), `ws_ID` (8: `"WHDLOADS"`),
+`ws_Version` (UWORD, +12), `ws_Flags` (UWORD, +14), `ws_BaseMemSize` (ULONG,
++16), `ws_ExecInstall` (ULONG, +20, deve essere 0), `ws_GameLoader` (RPTR =
+offset a 16 bit dall'inizio, +24), `ws_CurrentDir` (+26), `ws_DontCache`
+(+28); dalla versione 4 `ws_keydebug`/`ws_keyexit` (+30/+31); dalla 8
+`ws_ExpMem` (LONG, +32, negativo = facoltativo); dalla 10 `ws_name`,
+`ws_copy`, `ws_info` (+36/+38/+40); dalla 16 `ws_kickname`, `ws_kicksize`,
+`ws_kickcrc` (+42/+44/+48); dalla 17 `ws_config` (+50); dalla 20
+`ws_MemConfig` (+52). Ho letto con queste posizioni `QA.Slave` e
+`readjoyport.slave` del pacchetto: nomi, BaseMem ($40000, $70000), ExpMem,
+tasto d'uscita ($59 = F10) tornano giusti. Il parser leggerà solo i campi
+che la `ws_Version` dello Slave prevede.
+
+### Le convenzioni di chiamata (autodoc, "WHDLoad/--Overview--")
+
+- la base `resload` arriva in **A0** quando WHDLoad chiama `ws_GameLoader`;
+- è una "torre di JMP", come la base di una libreria, ma con passo di 4
+  byte (`STRUCTURE ResidentLoader` in `whdload.i`: `resload_Abort` a +4,
+  `resload_LoadFile` a +8, ... fino a `resload_ReadJoyPort`);
+- parametri nei registri, risultato in D0 (a volte anche D1); **D0-D1/A0-A1
+  distrutti**, gli altri conservati; **i condition code all'uscita
+  corrispondono a D0.L**; alcune funzioni conservano tutti i registri (lo
+  dice la NOTE di ognuna);
+- `resload_Abort` prende i parametri **dallo stack** (`(a7)`, `4(a7)`,
+  `8(a7)`) e non ritorna;
+- i nomi dei file sono relativi: niente `/` all'inizio o alla fine, niente
+  `//`, niente `:` (obbligatorio da WHDLoad 16.9);
+- all'avvio `$4` (ExecBase) vale `$f0000001`, così un accesso al sistema
+  operativo dà subito un errore (`howto.html`).
+
+In ami68x una torre di 4 byte per funzione è naturale: ogni elemento diventa
+un opcode line-A (la chiamata nativa che ami68x usa già per le librerie) più
+`RTS`.
+
+## 3. Audit: supportato, parziale, mancante
+
+| Componente | Stato | Dove / note |
+|---|---|---|
+| CPU 68000/68020, interi | **supportato** | `cpu.c`, JIT `jit_x64.c`, provata contro Musashi |
+| FPU 68881/2 | parziale | `fpu.inc`, in double (non 80 bit) |
+| Modo supervisore, SR, MOVEC VBR/CACR | parziale | i bit ci sono; manca lo scambio vero USP/SSP |
+| Eccezioni ai vettori | parziale | solo verso `tc_TrapCode` del task; non dalla tabella VBR |
+| Interrupt hardware (livelli 1-6, autovettori) | **mancante** | c'è solo lo scheduler a coroutine dell'OS nativo |
+| STOP | mancante | oggi dà Guru (`op_stop`) |
+| Indirizzi a 24 bit (68000) | mancante | lo spazio è a 32 bit; i giochi che sporcano il byte alto falliscono |
+| Codice che si modifica da solo | **supportato** | `smc_write`, per pagine da 256 byte |
+| Mappa di memoria | parziale | chip RAM 2 MB da `$0` (= BaseMem va bene); fast RAM a `$40000000` (= ExpMem va bene); ma oggi la chip RAM ospita anche le strutture dell'OS nativo |
+| Registri custom `$DFF000` | mancante | solo VPOSR/DENISEID in lettura |
+| CIA A/B (timer, tastiera, joystick, TOD) | mancante | |
+| Copper, bitplane, sprite, Denise | mancante | la grafica oggi è graphics.library nativa |
+| Blitter | mancante | |
+| Paula audio DMA | mancante | c'è un mixer (`audio.c`) per audio.device/AHI, riusabile |
+| Floppy DMA/MFM | non serve | con WHDLoad i dati arrivano da `resload_DiskLoad` |
+| Caricatore hunk | **supportato** | `hunk.c`, con convalida dei limiti |
+| Parser dello Slave | mancante | |
+| Torre `resload` e dispatcher | mancante | il meccanismo line-A esiste già |
+| File del gioco dall'host | parziale | `os_dos.c` sa leggere/scrivere file; serve il confine "solo dentro la cartella del gioco" |
+| Immagini disco | parziale | ADF/HDF con filesystem (`adffs.inc`); `DiskLoad` vuole solo offset/lunghezza da `disk.N` |
+| Decompressori (RNC, Imploder, CrunchMania, TPWM) | mancante | la suite QA ha i file di prova |
+| Patch list (`resload_Patch`) | mancante | formato in `whdload.i` (righe 596-700) e nell'autodoc |
+| Finestra host, tastiera, mouse | **supportato** | `display_sdl.c`: `disp_present`/`disp_present_rgb` vanno bene per un fotogramma per volta |
+| Uscita (QuitKey) e ripristino | mancante | facile se il gioco gira in un processo suo |
+| Kickstart / kickemu | mancante | serve una ROM Kickstart originale dell'utente |
+| AGA | mancante | da dopo |
+
+## 4. Architettura proposta
+
+Il gioco WHDLoad **non** gira dentro il Workbench nativo: con WHDLoad il
+sistema operativo è spento comunque. Diventa un **secondo modo di ami68x**,
+in un processo suo:
+
+```
+ami68x --whdload Giochi/IK+/IK+.slave       (o un'icona con Default Tool WHDLoad)
+```
+
+```
+whdload/  (nuovi file)
+  slave.c      parser e convalida dello Slave, comando diagnostico --whdinfo
+  resload.c    torre resload (line-A + RTS) e dispatcher, traccia delle chiamate
+  wfiles.c     file e immagini disco, solo dentro la cartella del gioco
+  patch.c      motore delle patch list (PLCMD_*), con registro delle modifiche
+  decrunch.c   RNC1/2, Imploder, CrunchMania, TPWM
+chipset/  (nuovi file)
+  custom.c     registri $DFF000, DMACON, INTENA/INTREQ, interrupt alla CPU
+  cia.c        CIA A/B: timer, ICR, tastiera seriale, porte joystick, TOD
+  copper.c, denise.c (bitplane, sprite, colori -> fotogramma RGB per riga)
+  blitter.c, paula.c (audio DMA -> mixer di audio.c)
+  frame.c      orologio: righe PAL (313 x 227 color clock), budget di CPU per riga
+```
+
+Punti d'integrazione nel codice esistente:
+
+1. **`main.c`**: un'opzione `--whdload` che non avvia l'OS nativo: chip RAM
+   pulita da `$0` a BaseMem, ExpMem nella fast RAM, Slave e torre resload
+   fuori dalla BaseMem, `$4 = $f0000001`, CPU in supervisore, salto a
+   `ws_GameLoader` con A0 = base resload.
+2. **`os.c`**: il meccanismo line-A per le chiamate native si usa per la
+   torre resload, con una tabella sua.
+3. **`mem.c`/`mem.h`**: nel modo WHDLoad, le zone `$DFF000` e `$BFD000-$BFEFFF`
+   diventano I/O. Proposta: nel modo WHDLoad la CPU usa l'interprete (non il
+   JIT) con letture/scritture che controllano l'indirizzo. Un A500 fa circa
+   1 milione di istruzioni al secondo; l'interprete di ami68x ne fa
+   centinaia di milioni, quindi il JIT qui non serve, almeno all'inizio.
+4. **`cpu.c`**: SSP/USP veri, interrupt con maschera IPL e autovettori dalla
+   VBR, STOP che aspetta un interrupt, eccezioni ai vettori della tabella
+   (e i flag `WHDLF_Emul*` dello Slave), indirizzi a 24 bit come opzione.
+5. **`display_sdl.c`**: un fotogramma RGB per ogni quadro (50 Hz) con
+   `disp_present_rgb`; la tastiera SDL diventa codici raw sulla CIA-A.
+6. **Workbench nativo**: un'icona con Default Tool `WHDLoad` e il tooltype
+   `SLAVE=` lancia un nuovo processo `ami68x --whdload`, così il gioco non
+   tocca la sessione del Workbench.
+
+Uscita: il tasto `ws_keyexit` (o quello scelto dall'utente) e la chiusura
+della finestra fanno quello che fa `resload_Abort`: il processo finisce e
+chiude file, audio e finestra. Non resta niente da ripristinare, perché il
+Workbench non è mai stato toccato.
+
+## 5. Prima milestone: le API resload che servono
+
+Primo caso di prova: **la suite QA ufficiale** (`Src/qa/QA.Slave`). Ogni
+prova si sceglie con Custom1 (`resload_Control`, `WHDLTAG_CUSTOM1_GET`) e
+finisce con `resload_Abort` e un codice `TDREASON_*`; il risultato atteso è
+scritto in `qa.asm` accanto a ogni prova (tabella `TAB`). Molte prove
+riguardano MMU, cache e lo "snoop" dei chip, e all'inizio le segneremo come
+non applicabili; quelle su file, patch, CRC e decompressione si possono
+usare subito, senza chip custom.
+
+| Funzione | Uso in QA | Milestone |
+|---|---|---|
+| `resload_Abort` | fine di ogni prova | M2 |
+| `resload_Control` (CUSTOM1-5, versioni) | scelta della prova | M2 |
+| `resload_LoadFile`, `LoadFileOffset`, `GetFileSize` | 12 / 28 / 5 | M2 |
+| `resload_SaveFile`, `SaveFileOffset`, `DeleteFile` | 5 / 6 / 8 | M2 |
+| `resload_Examine`, `ExNext`, `ListFiles` | 3 | M2 |
+| `resload_CRC16` | 16 | M2 |
+| `resload_Patch`, `PatchSeg` | 27 / 2 | M2 |
+| `resload_Relocate` | 2 | M2 |
+| `resload_FlushCache`, `SetCACR`, `SetCPU`, `Delay` | 5 / - / - / 1 | M2 (senza effetto o quasi) |
+| `resload_DiskLoad`, `DiskLoadDev` | 1 | M2 |
+| `resload_Decrunch`, `LoadFileDecrunch`, `GetFileSizeDec` | 5 / 3 / 1 | M3 |
+| `resload_Protect*`, `ProtectSMC` | 30+ | dopo (servono controlli in ogni accesso) |
+| `resload_VSNPrintF`, `Log` | - | M2 |
+| `resload_ReadJoyPort` | 1 | M5 |
+| `resload_LoadKick`, `Delta`, `GetCustom` | - | dopo |
+
+Ogni funzione si scrive leggendo la sua voce dell'autodoc (registri in
+ingresso e in uscita, registri distrutti, errori, NOTE). **Una funzione non
+implementata non finge mai di riuscire**: ferma il gioco con un messaggio
+che dice quale funzione manca, come fa ami68x con le librerie.
+
+## 6. Rischi
+
+- **Temporizzazione.** Molti giochi aspettano una riga del raster, il
+  blitter libero o un timer CIA. ami68x non conta i cicli. Proposta: un
+  budget di istruzioni per riga, regolabile; per i giochi che dipendono dai
+  cicli esatti (effetti raster, contesa blitter/CPU) servirà di più. È il
+  rischio più grande.
+- **Dimensione del lavoro.** Le milestone M4-M7 sono, in pratica, un
+  emulatore dei chipset OCS/ECS (copper, bitplane, sprite, blitter, Paula,
+  CIA). È la parte che fa funzionare i giochi, ed è molto più grande della
+  parte WHDLoad vera e propria.
+- **Byte alto degli indirizzi** (68000 a 24 bit): servono alias della chip
+  RAM ogni 16 MB o la maschera nell'interprete.
+- **Telai delle eccezioni**: la scelta 68000 (senza formato) o 68020 (con
+  formato) cambia lo stack; WHDLoad gira su entrambi. Si comincia da 68020,
+  come ami68x oggi.
+- **Licenze.** Il binario WHDLoad non si esegue e non si distribuisce. Gli
+  Slave sono degli autori delle installazioni; i dati dei giochi e le ROM
+  Kickstart li mette l'utente. Nel repository vanno solo codice nostro e
+  test che scaricano il pacchetto DEV ufficiale controllandone lo SHA-256.
+- **Sicurezza.** Il codice del gioco gira nello spazio guest; sull'host si
+  leggono e scrivono solo file dentro la cartella del gioco, con i nomi
+  convalidati (niente `..`, `/` iniziale, `:`); un `SaveFile` non può uscire
+  di lì. Uno Slave malformato si rifiuta prima di eseguirne il codice.
+- **Funzioni MMU** (`resload_Protect*`): senza MMU vanno controllate in
+  ogni accesso; meglio rimandarle.
+- **Kickemu**: i giochi che chiedono `kick13`/`kick31` vogliono una ROM
+  originale; ami68x non può fornirla.
+
+## 7. Roadmap a piccoli commit
+
+| | Contenuto | Test |
+|---|---|---|
+| **M1** | `slave.c`: parser e convalida; `ami68x --whdinfo Gioco.slave` stampa versione, flag, BaseMem, ExpMem, entry point, nomi, tasti | `QA.Slave` e `readjoyport.slave` dal pacchetto DEV; file troncati, ID sbagliato, offset fuori dal file, BaseMem assurda, più hunk, rilocazioni |
+| **M2** | modo `--whdload` senza chip: memoria, torre resload, dispatcher con traccia (`AMI68X_WHDTRACE`), funzioni della tabella sopra | prove QA di file, patch, CRC16, Relocate, Examine; risultati confrontati con quelli attesi in `qa.asm` |
+| **M3** | decompressori | file `good.*`, `bad.*`, `100.*`, `alien.*` della suite QA |
+| **M4** | CPU: SSP/USP, interrupt e autovettori, STOP, eccezioni alla tabella, flag `WHDLF_Emul*`, 24 bit | test CPU nuovi in `tests/cputest.c` |
+| **M5** | `custom.c` + `cia.c`: interrupt VBL a 50 Hz, timer CIA, tastiera, QuitKey, `ReadJoyPort` | Slave di prova scritti da noi (vasm gira già sotto ami68x) |
+| **M6** | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM), sprite, fotogramma SDL | `readjoyport.slave` visibile; screenshot confrontati |
+| **M7** | blitter (minterm, linee, riempimento), Paula audio DMA, joystick e mouse | Slave di prova per blitter e audio |
+| **M8** | primo gioco o demo vero; matrice di compatibilità; icone `WHDLoad` dal Workbench | gioco scelto fra quelli con dati liberamente distribuibili |
+| poi | AGA, JIT nel modo WHDLoad, `resload_Protect*`, kickemu con la ROM dell'utente | |
+
+M1-M3 non hanno bisogno dei chip custom e danno già un sottosistema
+provato. M4-M7 sono il grosso. Propongo di cominciare da M1.
