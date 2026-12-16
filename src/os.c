@@ -2,6 +2,7 @@
  * library creation and the native-call dispatcher. */
 #include "os.h"
 #include "lvo.h"
+#include "gfx.h"
 #include <stdlib.h>
 #include <ctype.h>
 
@@ -458,6 +459,7 @@ int hle_dispatch(cpu_t *c, uint32_t id)
     if (id >= nhle) guru(c, "unknown line-A opcode $%04x at $%08x", LINEA_BASE | id, c->cur ? c->cur->pc : 0);
 
     exec_maybe_yield();                 /* time slice: another task may run first */
+    gfx_keepalive();                    /* the host's windows stay drawn and responsive */
     hle_entry_t *e = &hle[id];
     if (!e->fn) {
         if (g_strict) {

@@ -42,7 +42,7 @@ int main(void)
     GadToolsBase = OpenLibrary("gadtools.library", 37);
     if (!IntuitionBase || !GfxBase || !GadToolsBase) { printf("librerie mancanti\n"); return 20; }
 
-    w = OpenWindowTags(NULL, WA_Left, 0, WA_Top, 0, WA_Width, 300, WA_Height, 120,
+    w = OpenWindowTags(NULL, WA_Left, 20, WA_Top, 20, WA_Width, 300, WA_Height, 120,
                        WA_Title, (ULONG)"Menu con ami68x",
                        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_MENUPICK,
                        WA_Flags, WFLG_CLOSEGADGET | WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_ACTIVATE | WFLG_NEWLOOKMENUS,

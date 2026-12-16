@@ -22,7 +22,16 @@ struct disp {
     uint32_t id;
     int w, h;          /* logical size */
     int overlay;       /* 1: not shown yet, 2: shown */
+    int resizable;     /* the host's frame can size it (else only disp_resize does) */
+    int stale;         /* presents made while the surface still had the old size */
 };
+
+/* 1 = the window surface has the size of the canvas (or stopped catching up) */
+static int surface_fits(disp_t *d, SDL_Surface *s, int w, int h)
+{
+    if (s->w == w * g_disp_scale && s->h == h * g_disp_scale) { d->stale = 0; return 1; }
+    return ++d->stale > 50;          /* the host would not give it that size: show what fits */
+}
 
 static int inited, ok;
 
@@ -50,6 +59,40 @@ static void latin1_to_utf8(const char *in, char *out, size_t max)
     out[o] = 0;
 }
 
+static int SDLCALL drop_expose(void *flag, SDL_Event *e)
+{
+    if (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_EXPOSED) { *(int *)flag = 1; return 0; }
+    return 1;
+}
+
+void disp_warp(disp_t *d, int x, int y)
+{
+    const char *drv = SDL_GetCurrentVideoDriver();
+    if (d && drv && strcmp(drv, "dummy") && strcmp(drv, "offscreen"))
+        SDL_WarpMouseInWindow(d->win, x * g_disp_scale + g_disp_scale / 2, y * g_disp_scale + g_disp_scale / 2);
+}
+
+int disp_usable(disp_t *d, int *x, int *y, int *w, int *h)
+{
+    const char *drv = SDL_GetCurrentVideoDriver();
+    if (!d || !drv || !strcmp(drv, "dummy") || !strcmp(drv, "offscreen")) return 0;
+    int i = SDL_GetWindowDisplayIndex(d->win);
+    SDL_Rect r;
+    if (i < 0 || SDL_GetDisplayUsableBounds(i, &r) != 0 || r.w <= 0 || r.h <= 0) return 0;
+    int s = g_disp_scale;
+    *x = r.x / s; *y = r.y / s; *w = r.w / s; *h = r.h / s;
+    return 1;
+}
+
+int disp_keepalive(void)
+{
+    if (!inited || !ok) return 0;
+    int exposed = 0;
+    SDL_PumpEvents();
+    SDL_FilterEvents(drop_expose, &exposed);
+    return exposed;
+}
+
 disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
 {
     if (!disp_init()) return NULL;
@@ -66,6 +109,7 @@ disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
     d->id = SDL_GetWindowID(win);
     d->w = w;
     d->h = h;
+    d->resizable = (flags & DISP_RESIZABLE) != 0;
     SDL_SetWindowData(win, "ami68x", d);
     return d;
 }
@@ -168,11 +212,12 @@ void disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy)
     *gy = wy / s + ly;
 }
 
-void disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal)
+int disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal)
 {
-    if (!d) return;
+    if (!d) return 1;
     SDL_Surface *s = SDL_GetWindowSurface(d->win);
-    if (!s) return;
+    if (!s) return 1;
+    int fits = surface_fits(d, s, w, h);
     int sc = g_disp_scale;
     SDL_LockSurface(s);
     int sw = s->w, sh = s->h;
@@ -194,14 +239,16 @@ void disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *p
     }
     SDL_UnlockSurface(s);
     SDL_UpdateWindowSurface(d->win);
+    return fits;
 }
 
-void disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
+int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
-    if (!d) return;
+    if (!d) return 1;
     if (d->overlay == 1) { SDL_ShowWindow(d->win); d->overlay = 2; }
     SDL_Surface *s = SDL_GetWindowSurface(d->win);
-    if (!s) return;
+    if (!s) return 1;
+    int fits = surface_fits(d, s, w, h);
     int sc = g_disp_scale;
     SDL_LockSurface(s);
     int sw = s->w, sh = s->h;
@@ -228,6 +275,7 @@ void disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
     }
     SDL_UnlockSurface(s);
     SDL_UpdateWindowSurface(d->win);
+    return fits;
 }
 
 static disp_t *from_id(uint32_t id)
@@ -338,6 +386,10 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             case SDL_WINDOWEVENT_FOCUS_LOST: ev->type = DE_FOCUS; ev->gained = 0; return 1;
             case SDL_WINDOWEVENT_EXPOSED: ev->type = DE_EXPOSE; return 1;
             case SDL_WINDOWEVENT_SIZE_CHANGED:
+                /* a window only ami68x sizes: this is the echo of an earlier
+                   disp_resize, maybe already overtaken by a newer one; it only
+                   needs drawing at its new size */
+                if (ev->d && !ev->d->resizable) { ev->type = DE_EXPOSE; return 1; }
                 ev->type = DE_RESIZE;
                 ev->w = e.window.data1 / s; ev->h = e.window.data2 / s;
                 if (ev->d) { ev->d->w = ev->w; ev->d->h = ev->h; }

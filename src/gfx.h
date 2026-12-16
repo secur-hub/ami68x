@@ -74,7 +74,7 @@ void      cv_line(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
 void      cv_text(canvas_t *cv, int x, int ytop, const char *s, int n, int fg, int bg, int jam2);
 void      cv_xor_rect(canvas_t *cv, int x0, int y0, int x1, int y1, int mask);
 void      cv_copy(canvas_t *dst, int dx, int dy, const canvas_t *src, int sx, int sy, int w, int h);
-void      cv_present(canvas_t *cv);
+int       cv_present(canvas_t *cv);   /* 0: present again later */
 int       cv_save_bmp(canvas_t *cv, const char *path);
 
 /* RTG (cybergraphics.library): rtg.c */
@@ -118,6 +118,11 @@ extern void (*g_compose_hook)(void);              /* intuition: compose custom s
 /* intuition: pixels written into a locked truecolor screen go to the layer shown there */
 extern void (*g_screen_writeback)(gscreen_t *s, const uint32_t *before, const uint32_t *after, int w, int h);
 void      gfx_after_draw(void);                   /* rate-limited present + event poll */
+void      gfx_damage(uint32_t layer, int x0, int y0, int x1, int y1);   /* to DamageList, LAYERREFRESH */
+void      gfx_forget_layer(uint32_t layer);
+int       gfx_begin_update(uint32_t layer);       /* BeginUpdate/BeginRefresh */
+void      gfx_end_update(uint32_t layer, int complete);
+void      gfx_keepalive(void);                    /* every library call: host windows kept drawn */
 void      gfx_lib_init(uint32_t base);
 
 /* set by intuition when windows exist: process host events for up to ms */

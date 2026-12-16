@@ -42,9 +42,17 @@ void    disp_position(disp_t *d, int *x, int *y);   /* desktop position, in Amig
 disp_t *disp_overlay(int x, int y, int w, int h);
 int     disp_overlay_keyed(void);                       /* 1 = DISP_KEY is transparent */
 void    disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy);   /* desktop position of a point of d */
-void    disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
-void    disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x00RRGGBB */
+/* 0 = the window has not taken its new size yet: present again later */
+int     disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
+int     disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x00RRGGBB */
 int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
+/* lets the host's window system run without taking input (it stays queued for
+   disp_poll); 1 = some window must be drawn again (its exposures are consumed) */
+int     disp_keepalive(void);
+/* scripted events on a real display: the host pointer goes there too */
+void    disp_warp(disp_t *d, int x, int y);
+/* the part of the desktop windows may use (no taskbar) around d: 0 if unknown */
+int     disp_usable(disp_t *d, int *x, int *y, int *w, int *h);
 void    disp_desktop_size(int *w, int *h);              /* in Amiga pixels */
 /* modal message box; returns the index of the chosen button, -1 if impossible */
 int     disp_message_box(const char *title, const char *text, const char **buttons, int nbuttons);

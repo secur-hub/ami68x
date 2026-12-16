@@ -96,11 +96,11 @@ void cv_copy(canvas_t *dst, int dx, int dy, const canvas_t *src, int sx, int sy,
     dst->dirty = 1;
 }
 
-void cv_present(canvas_t *cv)
+int cv_present(canvas_t *cv)
 {
-    if (!cv->disp || !cv->scr) return;
-    if (cv->rgb) disp_present_rgb(cv->disp, cv->rgb, cv->w, cv->h);
-    else disp_present(cv->disp, cv->pix, cv->w, cv->h, cv->scr->pal);
+    if (!cv->disp || !cv->scr) return 1;
+    if (cv->rgb) return disp_present_rgb(cv->disp, cv->rgb, cv->w, cv->h);
+    return disp_present(cv->disp, cv->pix, cv->w, cv->h, cv->scr->pal);
 }
 
 int cv_save_bmp(canvas_t *cv, const char *path)
@@ -123,10 +123,8 @@ void gfx_present_all(void)
     if (g_compose_hook) g_compose_hook();
     for (int i = 0; i < MAXCV; i++) {
         canvas_t *cv = canvases[i];
-        if (cv && cv->dirty && cv->disp && cv->scr) {
-            cv_present(cv);
-            cv->dirty = 0;
-        }
+        if (cv && cv->dirty && cv->disp && cv->scr)
+            cv->dirty = !cv_present(cv);          /* not yet at its new size: again later */
     }
 }
 
@@ -139,6 +137,20 @@ void gfx_after_draw(void)
     last_present = t;
     if (g_gui_pump) g_gui_pump(0);
     else gfx_present_all();
+}
+
+/* from every library call: while a program works without waiting or drawing
+   (a Workbench window reading its drawer), the host still gets to show and
+   repaint the windows, as a new window must show its frame at once */
+void gfx_keepalive(void)
+{
+    static uint64_t last;
+    uint64_t t = now_ms();
+    if (t - last < 30) return;
+    last = t;
+    if (disp_keepalive())
+        for (int i = 0; i < MAXCV; i++) if (canvases[i]) canvases[i]->dirty = 1;
+    if (t - last_present >= 30) { last_present = t; gfx_present_all(); }
 }
 
 void cv_fill(canvas_t *cv, int x0, int y0, int x1, int y1, int pen)
@@ -490,21 +502,68 @@ static uint32_t layer_update(uint32_t layer)
     return 0;
 }
 
-NATIVE(ly_BeginUpdate)
+#define L_FLAGS 30
+#define LAYERREFRESH 0x80
+
+/* the DamageList Intuition keeps for a window's layer (see gfx_damage): it only
+ * clips while the layer has LAYERREFRESH; a region the program put there always does */
+static struct { uint32_t layer, region; } ownd[MAXCLIPL];
+
+static uint32_t own_damage(uint32_t layer)
 {
-    uint32_t layer = A(0), dl = layer && mem_valid(layer + L_DAMAGELIST, 4) ? rd32(layer + L_DAMAGELIST) : 0;
-    D(0) = DOSTRUE;
-    if (!dl || !mem_valid(dl, 12)) return 0;           /* no damage known: everything may be drawn */
-    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer || !updl[i].layer) { updl[i].layer = layer; updl[i].region = dl; break; }
+    for (int i = 0; i < MAXCLIPL; i++) if (ownd[i].layer == layer) return ownd[i].region;
     return 0;
 }
 
-NATIVE(ly_EndUpdate)
+void gfx_damage(uint32_t layer, int x0, int y0, int x1, int y1)
 {
-    uint32_t layer = A(0);
-    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer) updl[i].layer = 0;
-    return 0;
+    if (!layer || !mem_valid(layer, L_DAMAGELIST + 4)) return;
+    uint32_t r = rd32(layer + L_DAMAGELIST);            /* the Workbench may have put its own there */
+    if (!r || !mem_valid(r, 12)) {
+        r = own_damage(layer);
+        if (!r) {
+            int i = 0;
+            while (i < MAXCLIPL && ownd[i].layer) i++;
+            if (i == MAXCLIPL) return;
+            r = mem_alloc(12, MEMF_PUBLIC | MEMF_CLEAR);
+            ownd[i].layer = layer; ownd[i].region = r;
+        }
+        wr32(layer + L_DAMAGELIST, r);
+    }
+    if (!(rd16(layer + L_FLAGS) & LAYERREFRESH)) region_clear_list(r);   /* the old damage was repaired */
+    region_rect_op(r, (rect_t){ x0, y0, x1, y1 }, 0);
+    wr16(layer + L_FLAGS, rd16(layer + L_FLAGS) | LAYERREFRESH);
 }
+
+void gfx_forget_layer(uint32_t layer)
+{
+    for (int i = 0; i < MAXCLIPL; i++) {
+        if (ownd[i].layer == layer) { region_clear_list(ownd[i].region); mem_free(ownd[i].region, 12); ownd[i].layer = 0; }
+        if (updl[i].layer == layer) updl[i].layer = 0;
+    }
+}
+
+int gfx_begin_update(uint32_t layer)
+{
+    uint32_t dl = layer && mem_valid(layer + L_DAMAGELIST, 4) ? rd32(layer + L_DAMAGELIST) : 0;
+    if (!dl || !mem_valid(dl, 12)) return 1;              /* no damage known: everything may be drawn */
+    if (dl == own_damage(layer) && !(rd16(layer + L_FLAGS) & LAYERREFRESH)) return 1;
+    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer || !updl[i].layer) { updl[i].layer = layer; updl[i].region = dl; break; }
+    return 1;
+}
+
+void gfx_end_update(uint32_t layer, int complete)
+{
+    for (int i = 0; i < MAXCLIPL; i++) if (updl[i].layer == layer) updl[i].layer = 0;
+    if (complete && layer && mem_valid(layer + L_DAMAGELIST, 4)) {   /* EndUpdate(l, TRUE): repaired */
+        uint32_t dl = rd32(layer + L_DAMAGELIST);
+        if (dl && mem_valid(dl, 12)) region_clear_list(dl);
+        wr16(layer + L_FLAGS, rd16(layer + L_FLAGS) & ~LAYERREFRESH);
+    }
+}
+
+NATIVE(ly_BeginUpdate) { D(0) = (uint32_t)(gfx_begin_update(A(0)) ? DOSTRUE : 0); return 0; }
+NATIVE(ly_EndUpdate) { gfx_end_update(A(0), (int)D(0)); return 0; }
 
 static int clipbuf[MAXRR][4];
 

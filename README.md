@@ -61,9 +61,14 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
   barra del titolo, si ridimensiona col gadget in basso a destra
   (`IDCMP_NEWSIZE`) e va sopra o sotto le altre col gadget di profondità.
   Con `AMI68X_HOSTFRAME=1` le finestre riprendono la cornice dell'host.
-* **Menu in cima allo schermo**, come su Amiga: la barra e le tendine delle
-  finestre del Workbench si aprono in alto sul desktop dell'host (in finestre
-  trasparenti sempre in primo piano), non dentro la finestra.
+* **Menu di ogni finestra, non tagliati**: col pulsante destro la barra dei
+  menu copre la barra del titolo della finestra e le tendine scendono da lì,
+  in finestre dell'host sempre in primo piano: un menu più lungo o più largo
+  della finestra esce dai suoi bordi invece di essere tagliato, e resta
+  dentro la parte visibile del desktop. Le finestre aperte con
+  `WA_NewLookMenus` (il Workbench) hanno i menu bianchi di AmigaOS 3; le altre
+  (Ed, i programmi per 2.0) quelli scuri coi pennini `BlockPen`/`DetailPen`
+  dello schermo, come su un Amiga.
 * **Schermi custom** (`OpenScreen`/`OpenScreenTagList`, fino a 256 colori,
   palette con `SetRGB4`/`LoadRGB4`/`SetRGB32`/`LoadRGB32`): ogni schermo è una
   finestra nativa e le sue finestre (anche backdrop/borderless) ci vengono
@@ -512,9 +517,13 @@ Workbench funzionano:
   comandi vengono da C: del dischetto;
 * **MultiView** apre i suoi requester e mostra le immagini con i datatypes
   (anche in schermi DBLPAL e simili);
-* lo scorrimento e il ridimensionamento delle finestre: `BeginUpdate`/
-  `EndUpdate` limitano il disegno alla zona da rinfrescare, come fa il
-  Workbench.
+* lo scorrimento e il ridimensionamento delle finestre: Intuition tiene la
+  `DamageList` del layer (con `LAYERREFRESH`), `BeginRefresh`/`BeginUpdate`
+  limitano il disegno alla zona da rinfrescare ed `EndUpdate(..., TRUE)` la
+  svuota, così il Workbench ridisegna le icone che un ingrandimento scopre;
+* **Ed** dal dischetto: le letture con `PutMsg` alla console aspettano il
+  tasto senza fermare il programma, e `ACTION_DISK_INFO` dà a Ed la sua
+  finestra per i menu.
 
 In `libs/` c'è anche la `icon.library` 46.4 di IconLib (freeware di Peter
 Keunecke, Aminet `util/libs/IconLib_46.4.lha`, vedi `libs/LEGGIMI.txt`):
