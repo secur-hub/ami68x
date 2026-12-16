@@ -499,6 +499,35 @@ static int looks_like_text(const uint8_t *b, size_t n)
 
 /* ---- loading ---- */
 
+/* the picture the Workbench's main window shows: the root pattern (PTRN
+   with wbp_Which 0) of ENV:Sys/wbpattern.prefs. The names match without
+   regard to case, or by what follows the volume (SYS: or DH0:). */
+static int wb_root_picture(uint32_t gname)
+{
+    size_t n;
+    int err;
+    uint8_t *b = dos_read_file("ENV:Sys/wbpattern.prefs", &n, &err);
+    if (!b) return 0;
+    char *name = host_str(gname);
+    int hit = 0;
+    for (size_t i = 12; !hit && i + 8 <= n; ) {
+        uint32_t len = (uint32_t)b[i + 4] << 24 | (uint32_t)b[i + 5] << 16 | (uint32_t)b[i + 6] << 8 | b[i + 7];
+        if (len > n - i - 8) break;
+        const uint8_t *c = b + i + 8;
+        if (!memcmp(b + i, "PTRN", 4) && len > 24 && (c[16] << 8 | c[17]) == 0) {
+            char root[256];
+            size_t k = 0;
+            for (; k < len - 24 && k < sizeof root - 1 && c[24 + k]; k++) root[k] = (char)c[24 + k];
+            root[k] = 0;
+            const char *a = strchr(root, ':'), *z = strchr(name, ':');
+            hit = root[0] && (!strcasecmp(root, name) || (a && z && !strcasecmp(a, z)));
+        }
+        i += 8 + len + (len & 1);
+    }
+    free(name); free(b);
+    return hit;
+}
+
 static uint8_t *read_host_file(const char *apath, size_t *n, uint32_t *err)
 {
     int e = 0;
@@ -644,6 +673,7 @@ static int dt_get(dto_t *d, uint32_t tag, uint32_t store)
 
 static void dto_free(dto_t *d)
 {
+    wall_drop(d);
     snd_stop(d);
     if (d->srcbm) gfx_free_bitmap(d->srcbm);
     if (d->destbm) gfx_free_bitmap(d->destbm);
@@ -976,8 +1006,17 @@ NATIVE(dt_NewDTObjectA)
         d->objname = guest_strdup(b ? b + 1 : hname);
     }
     free(hname);
-    if (dtfmt[f].group == GID_PICTURE) { d->pic = pic; pic_structs(d); }
-    else { snd_from(d, &snd); snd_free(&snd); }
+    if (dtfmt[f].group == GID_PICTURE) {
+        d->pic = pic;
+        pic_structs(d);
+        if (pic.w >= 640 && d->name && wb_root_picture(d->name)) {   /* the Workbench's wallpaper */
+            uint32_t *rgb = pic.rgb;
+            if (!rgb && (rgb = malloc((size_t)pic.w * pic.h * 4)))
+                for (size_t i = 0; i < (size_t)pic.w * pic.h; i++) rgb[i] = pic.pal[pic.pens[i]];
+            if (rgb) wall_set(d, rgb, pic.w, pic.h);
+            if (rgb != pic.rgb) free(rgb);
+        }
+    } else { snd_from(d, &snd); snd_free(&snd); }
     dt_set(d, tags);
     D(0) = o;
     return 0;

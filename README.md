@@ -593,8 +593,12 @@ Workbench funzionano:
   con un hook di riempimento (`WA_BackFill`), che ami68x chiama all'apertura,
   al ridimensionamento e da `EraseRect`, dando all'hook una BitMap che punta
   alla finestra host; un'immagine a 24 bit resta in true color anche su uno
-  schermo a 8 colori, e le icone ci stanno sopra con lo sfondo giusto. Ci
-  sono anche `LockPubScreenList` e `UnlockPubScreenList`. Il file si scrive
+  schermo a 8 colori, e le icone ci stanno sopra con lo sfondo giusto.
+  Un'immagine per la finestra principale larga 640 pixel o più è una carta
+  da parati, non una piastrella: invece di ripeterla come farebbe
+  workbench.library 3.1, ami68x la scala a riempire la finestra (proporzioni
+  tenute, l'eccesso tagliato ai lati) e la riscala quando la finestra cambia
+  misura; i cassetti tengono le loro piastrelle. Ci sono anche `LockPubScreenList` e `UnlockPubScreenList`. Il file si scrive
   con WBPattern dal dischetto Extras (montato come DF1:, o messo nella
   cartella di Work: come gli altri ADF): si apre dal Workbench, i preset e
   l'editor funzionano, e con Save o Use le finestre aperte cambiano sfondo
@@ -757,8 +761,9 @@ ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:    # GlowIcons da DH0:Icone
    MagicMenu, MultiCX, iTidy, Annotate e LhA, estratti da ami68x stesso
    (`ami68x -X archivio.lha cartella`, anche un `.run` autoestraente come
    `lha.run`) e copiati sull'HDF col `Copy` del Workbench;
-4. Workbench in italiano (`locale.prefs`), sfondi generati (`--sfondo` per
-   un'immagine propria), icone disposte nei cassetti, `S:User-Startup` per
+4. Workbench in italiano (`locale.prefs`), come sfondo l'immagine di ami68x
+   (`dist/logo/ami68x-sfondo.png`, negli zip `ami68x-sfondo.png`; `--sfondo`
+   per un'immagine propria, `--senza-sfondo` per il marmo generato), icone disposte nei cassetti, `S:User-Startup` per
    MUI e DOpus, e ToolManager con una barra delle icone dei programmi
    (a colori con un tema `-I`) e le stesse voci nel menu Strumenti;
 5. in `DH0:Icone` gli archivi di NewIcons 4.6 e StandardGlowIcons scaricati
