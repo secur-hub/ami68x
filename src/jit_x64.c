@@ -963,7 +963,9 @@ static int live_out(block_t *b)
     else switch (insn_kind(last)) {
     case K_BCC: case K_DBCC: t[nt++] = (uint32_t)last->imm; t[nt++] = last->next; break;
     case K_BRA: case K_BSR: t[nt++] = (uint32_t)last->imm; break;
-    case K_JSR: if (last->src.mode == EA_ABS) t[nt++] = (uint32_t)last->src.disp; break;
+    case K_JSR:
+        if (last->src.mode == EA_ABS) t[nt++] = (uint32_t)last->src.disp;
+        break;
     }
     if (!nt) return F_ALL;
     int live = 0;

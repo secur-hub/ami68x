@@ -637,7 +637,7 @@ NATIVE(g_NextDisplayInfo)
 {
     uint32_t last = D(0);
     int n = NNATIVE + NRTGMODES, i = 0;
-    if (last != INVALID_ID) { for (i = 0; i < n && mode_list(i) != last; i++) ; i++; }
+    if (last != INVALID_ID) { for (i = 0; i < n && mode_list(i) != last; i++) {} i++; }
     D(0) = i < n ? mode_list(i) : INVALID_ID;
     return 0;
 }

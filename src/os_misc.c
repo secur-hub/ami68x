@@ -673,8 +673,8 @@ static const native_def_t layers_natives[] = {
 /* console.device opened as a library (unit CONU_LIBRARY = -1):        */
 /* RawKeyConvert with a US keymap                                      */
 
-static const char key_lo[0x40] = "`1234567890-=\\\0" "0" "qwertyuiop[]\0" "123" "asdfghjkl;'\0\0" "456" "\0zxcvbnm,./\0." "789";
-static const char key_hi[0x40] = "~!@#$%^&*()_+|\0" "0" "QWERTYUIOP{}\0" "123" "ASDFGHJKL:\"\0\0" "456" "\0ZXCVBNM<>?\0." "789";
+static const char key_lo[0x41] = "`1234567890-=\\\0" "0" "qwertyuiop[]\0" "123" "asdfghjkl;'\0\0" "456" "\0zxcvbnm,./\0." "789";
+static const char key_hi[0x41] = "~!@#$%^&*()_+|\0" "0" "QWERTYUIOP{}\0" "123" "ASDFGHJKL:\"\0\0" "456" "\0ZXCVBNM<>?\0." "789";
 
 static int rawkey_to_ascii(int code, int qual, uint8_t *out)
 {
