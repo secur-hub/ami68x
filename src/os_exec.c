@@ -902,6 +902,7 @@ NATIVE(ex_CloseDevice)
 {
     uint32_t io = A(1), dev = rd32(io + IO_DEVICE);
     if (audio_owns(dev)) audio_close(io);
+    condev_close(io);
     if (dev && is_disk_lib(dev)) call68k(c, dev - 12, 0, 0, 0, io, dev);
     return 0;
 }
@@ -917,7 +918,7 @@ static int disk_beginio(cpu_t *c, uint32_t io)
     return 1;
 }
 
-static int dev_pending(uint32_t io) { return exec_timer_pending(io) || audio_pending(io); }
+static int dev_pending(uint32_t io) { return exec_timer_pending(io) || audio_pending(io) || condev_pending(io); }
 static void wait_io(cpu_t *c, uint32_t io);
 
 NATIVE(ex_DoIO)
@@ -985,7 +986,7 @@ static void wait_io(cpu_t *c, uint32_t io)
 NATIVE(ex_AbortIO)
 {
     uint32_t io = A(1);
-    if (audio_abort(io)) { D(0) = 0; return 0; }
+    if (audio_abort(io) || condev_abort(io)) { D(0) = 0; return 0; }
     if (exec_timer_remove(io)) {
         wr8(io + IO_ERROR, (uint32_t)-2);          /* IOERR_ABORTED */
         exec_reply_msg(io);
@@ -1081,6 +1082,9 @@ static void on_sigint(int sig)
     g_sigint = 1;
 }
 
+/* tc_TrapCode of the running task: its exception handler, if it set one */
+static uint32_t task_trap_code(void) { return g_this_task ? rd32(g_this_task + 50) : 0; }
+
 static const char *guru_who(void)
 {
     uint32_t t = g_execbase ? rd32(g_execbase + 276) : 0;      /* ThisTask */
@@ -1098,6 +1102,7 @@ static const char *guru_who(void)
 void exec_init(void)
 {
     g_guru_who = guru_who;
+    g_trap_code = task_trap_code;
     hle_register("exec.library", exec_natives);
     uint32_t eb = make_library("exec.library", 632, 40, 68);
     g_execbase = eb;
@@ -1118,7 +1123,7 @@ void exec_init(void)
         static const char *const nm[2] = { "chip memory", "expansion memory" };
         uint32_t h[2];
         for (int i = 1; i >= 0; i--) {
-            h[i] = mem_alloc(32, MEMF_PUBLIC | MEMF_CLEAR);
+            h[i] = mem_alloc(32, MEMF_PUBLIC | MEMF_CLEAR | (i ? 0 : MEMF_CHIP));   /* in its own RAM, as on an Amiga */
             wr8(h[i] + LN_TYPE, 10);                       /* NT_MEMORY */
             wr8(h[i] + LN_PRI, i ? 0 : (uint32_t)-10);
             wr32(h[i] + LN_NAME, guest_strdup(nm[i]));

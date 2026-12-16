@@ -19,7 +19,8 @@ Passi:
   3. da Aminet, programmi freeware/giftware/open source, ognuno con la sua
      licenza nei suoi documenti: Directory Opus 5, NoWinED, MUI 3.8,
      SnoopDos, ToolManager 2.1, MagicMenu, MultiCX, iTidy, Annotate, LhA;
-  4. le impostazioni: Workbench in italiano, lo sfondo di ami68x
+  4. le impostazioni: Workbench in italiano con gli 8 colori di MagicWB
+     (--senza-magicwb: i 4 grigi del 3.1), lo sfondo di ami68x
      (ami68x-sfondo.png; con --sfondo un'immagine tua, con --senza-sfondo il
      marmo generato qui), icone disposte, la barra di ToolManager con le
      icone dei programmi e le stesse voci nel menu Strumenti.
@@ -241,6 +242,18 @@ def wbpattern_prefs(root, drawer):
     return iff(b"PREF", [(b"PRHD", b"\0" * 6), ptrn(0, root), ptrn(1, drawer)])
 
 
+MAGICWB = [(149, 149, 149), (0, 0, 0), (255, 255, 255), (59, 103, 162),
+           (123, 123, 123), (175, 175, 175), (170, 144, 124), (255, 169, 151)]
+
+
+def palette_prefs(colors):
+    """Prefs/Palette: the 8 MagicWB colours, with the standard 3.1 pens"""
+    pens = struct.pack(">13H", 0, 1, 1, 2, 1, 3, 1, 0, 2, 1, 2, 1, 0xFFFF).ljust(64, b"\0")
+    specs = b"".join(struct.pack(">hHHH", i, r * 0x101, g * 0x101, b * 0x101)
+                     for i, (r, g, b) in enumerate(colors)) + struct.pack(">h", -1)
+    return iff(b"PREF", [(b"PRHD", b"\0" * 6), (b"PALT", (b"\0" * 16 + pens + pens + specs).ljust(400, b"\0"))])
+
+
 def locale_prefs(country_file):
     """italiano, Italia: the CTRY chunk of the installed Locale/Countries/italia.country"""
     d = open(country_file, "rb").read()
@@ -430,6 +443,8 @@ def main():
     ap.add_argument("--sfondo", help="un'immagine per lo sfondo del Workbench (PNG, GIF, BMP o IFF ILBM;\n"
                     "larga 640 o piu' riempie la finestra del Workbench, scalata;\n"
                     "di default ami68x-sfondo.png, accanto ad ami68x o in dist/logo)")
+    ap.add_argument("--senza-magicwb", action="store_true",
+                    help="tiene i 4 colori grigi del Workbench 3.1 invece della palette MagicWB")
     ap.add_argument("--senza-sfondo", action="store_true",
                     help="niente immagine: lo sfondo e' il marmo generato")
     ap.add_argument("--interattivo", action="store_true",
@@ -508,6 +523,8 @@ def main():
     say("4/4  impostazioni: italiano, sfondi, workbench.library")
     open(os.path.join(st, "Prefs", "Env-Archive", "Sys", "locale.prefs"), "wb").write(
         locale_prefs(os.path.join(wb, "italia.country")))
+    if not a.senza_magicwb:
+        open(os.path.join(st, "Prefs", "Env-Archive", "Sys", "palette.prefs"), "wb").write(palette_prefs(MAGICWB))
     pat = os.path.join(st, "Prefs", "Patterns")
     patterns(pat)
     root = "SYS:Prefs/Patterns/Marmo.png"

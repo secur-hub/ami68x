@@ -2931,7 +2931,7 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
     if (!stack) { if (!res) unload_seg(seg); dos_ioerr_set(ERROR_NO_FREE_STORE); return -1; }
     wr32(pr + TC_SPLOWER, stack);
     wr32(pr + TC_SPUPPER, stack + stacksize);
-    wr32(pr + PR_RETURNADDR, stack + stacksize - 8);
+    wr32(pr + PR_RETURNADDR, stack + stacksize - 4);   /* entry sp + 4: startup codes unwind from it */
 
     if (g_verbose) warn("running %s %s", name, args);
     childctx_t ctx;
@@ -4089,7 +4089,7 @@ static uint32_t new_process(cpu_t *c, uint32_t tags, int *ok)
     if (!exit_stub) exit_stub = hle_stub_for("dos.library", "__process_exit");
     wr32(top - 8, exit_stub);                      /* return address */
     wr32(top - 4, stacksize);                      /* 4(sp) = stack size */
-    wr32(pr + PR_RETURNADDR, top - 8);
+    wr32(pr + PR_RETURNADDR, top - 4);           /* entry sp + 4, as on an Amiga */
 
     dosctx_t *x = dos_ctx_new();
     x->pname = strdup(hname);

@@ -44,6 +44,9 @@ quello di Homebrew), poi
   barra di ToolManager. Come sfondo mette ami68x-sfondo.png, che e' qui
   accanto (--sfondo immagine.png per uno sfondo tuo): un'immagine larga
   640 pixel o piu' riempie la finestra del Workbench, scalata.
+  I colori sono quelli di MagicWB (8 colori: le icone di MUI e degli
+  altri programmi in stile MagicWB si vedono giuste); --senza-magicwb
+  tiene i 4 grigi del Workbench 3.1.
   Mette anche in DH0:Icone i set di icone NewIcons e GlowIcons, che -I
   trova da solo:
 
@@ -55,6 +58,8 @@ quello di Homebrew), poi
   barra del titolo, si ridimensionano col gadget in basso a destra, e il
   pulsante destro (o il clic a due dita sul trackpad) apre i menu vicino
   al puntatore; con -b tornano sulla barra del titolo.
+  Workbench > Fine... o il gadget di chiusura della finestra del Workbench
+  chiedono se chiudere tutto: con Esci ami68x termina.
   La cartella da cui lanci ami68x diventa il disco Work:. Gli altri file
   .adf e .hdf di quella cartella compaiono sul Workbench come dischi
   inseriti (DF1:, DF2:..., gli .hdf in DH0:...). Con -n non vengono montati.

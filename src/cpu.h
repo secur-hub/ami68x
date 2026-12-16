@@ -101,6 +101,7 @@ void cpu_run(cpu_t *c);                 /* run until stop_run */
 void cpu_call(cpu_t *c, uint32_t addr); /* call 68k subroutine from native code */
 int  decode_insn(uint32_t pc, insn_t *in);  /* returns length; 0 = invalid */
 void exec_block_interp(cpu_t *c, block_t *b);
+extern uint32_t (*g_trap_code)(void);   /* the running task's tc_TrapCode (0: none) */
 __attribute__((noreturn, format(printf, 2, 3))) void guru(cpu_t *c, const char *fmt, ...);
 extern const char *(*g_guru_who)(void);
 void cpu_dump(cpu_t *c);

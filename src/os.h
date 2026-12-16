@@ -163,6 +163,12 @@ __attribute__((noreturn)) void dos_process_exit(int code);
 uint32_t exec_wait(cpu_t *c, uint32_t mask);
 void     exec_put_msg(uint32_t port, uint32_t msg);
 void     exec_reply_msg(uint32_t msg);
+int      condev_open(uint32_t io);       /* console.device on a program's window (console.inc) */
+int      condev_beginio(uint32_t io);
+int      condev_pending(uint32_t io);
+int      condev_abort(uint32_t io);
+void     condev_close(uint32_t io);
+uint32_t keymap_struct(void);            /* the default struct KeyMap (os_misc.c) */
 extern void (*g_gui_pump)(int timeout_ms);   /* gfx.c: set while windows are open */
 void     os_check_break(void);
 extern volatile int g_sigint;

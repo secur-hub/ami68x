@@ -451,7 +451,7 @@ int main(int argc, char **argv)
     c->a[7] = top - 8;
     wr32(top - 8, stubs + 2);      /* return address: program exit */
     wr32(top - 4, stacksize);      /* 4(sp) = stack size */
-    wr32(g_this_task + PR_RETURNADDR, top - 8);
+    wr32(g_this_task + PR_RETURNADDR, top - 4);   /* as dos: the stack size word, entry sp + 4 */
     uint32_t argp = rd32(g_this_task + PR_ARGUMENTS);
     c->d[0] = (uint32_t)strlen(args);
     c->a[0] = argp;
