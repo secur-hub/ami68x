@@ -2446,13 +2446,16 @@ NATIVE(gt_CreateMenusA)
             wr32(m + 30, rd32(nm + 16));
             if (lastmenu) wr32(lastmenu + MN_NEXT, m); else first = m;
             lastmenu = m; lastitem = 0; lastsub = 0;
-        } else if (type == NM_ITEM && lastmenu) {
+        } else if (type == NM_ITEM && (lastmenu || !first || lastitem)) {
+            /* items with no title before them: CreateMenus() gives the
+               items themselves, to be added to an existing menu (the
+               Workbench builds its Tools menu like this) */
             uint32_t it = gt_item(g, nm, frontpen);
-            if (lastitem) wr32(lastitem + MI_NEXT, it); else wr32(lastmenu + MN_FIRSTITEM, it);
+            if (lastitem) wr32(lastitem + MI_NEXT, it); else if (lastmenu) wr32(lastmenu + MN_FIRSTITEM, it); else first = it;
             lastitem = it; lastsub = 0;
-        } else if (type == NM_SUB && lastitem) {
+        } else if (type == NM_SUB && (lastitem || !first || lastsub)) {
             uint32_t sb = gt_item(g, nm, frontpen);
-            if (lastsub) wr32(lastsub + MI_NEXT, sb); else wr32(lastitem + MI_SUBITEM, sb);
+            if (lastsub) wr32(lastsub + MI_NEXT, sb); else if (lastitem) wr32(lastitem + MI_SUBITEM, sb); else first = sb;
             lastsub = sb;
         }
     }
@@ -3191,6 +3194,24 @@ static void scripted(void)
         } else if (!strcmp(f[1], "resize") && nf > 3 && iw->own) {
             disp_resize(iw->cv->disp, atoi(f[2]), atoi(f[3]));
             ev.type = DE_RESIZE; ev.w = atoi(f[2]); ev.h = atoi(f[3]); handle(&ev);
+        } else if (!strcmp(f[1], "menus")) {             /* the menus of every window, on stderr */
+            for (int k = 0; k < MAXWIN; k++) {
+                iwin_t *w = wins[k];
+                if (!w) continue;
+                if (rd32(w->win + W_MENUSTRIP)) fprintf(stderr, "menus of a window\n");
+                for (uint32_t m = rd32(w->win + W_MENUSTRIP), nm = 0; m && mem_valid(m, 30) && nm < 31; m = rd32(m + MN_NEXT), nm++) {
+                    char *name = guest_title(rd32(m + MN_NAME));
+                    fprintf(stderr, "menu %s:", name);
+                    free(name);
+                    for (uint32_t it = rd32(m + MN_FIRSTITEM), ni = 0; it && mem_valid(it, 34) && ni < 64; it = rd32(it + MI_NEXT), ni++) {
+                        uint32_t fill = rd32(it + MI_FILL);
+                        char *t = (rd16(it + MI_FLAGS) & 2) && fill && mem_valid(fill, 20) ? guest_title(rd32(fill + 12)) : strdup("(immagine)");
+                        fprintf(stderr, " [%s]", t);
+                        free(t);
+                    }
+                    fputc('\n', stderr);
+                }
+            }
         } else if (!strcmp(f[1], "snapall") && nf > 2) {   /* every window: prefix-serial-title */
             gfx_present_all();
             for (int k = 0; k < MAXWIN; k++) {

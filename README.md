@@ -735,8 +735,13 @@ nome di utility (`AddDataTypes`), `Pack`/`UnpackStructureTags`,
 `Get`/`SetRPAttrsA`, `ScalerDiv` ed `expansion.library` con le BootNodes.
 
 Provati sull'HDF così installato: Directory Opus 5.107 (lister, barra dei
-pulsanti, date in italiano), ToolManager 2.1 in `WBStartup`, MUI 3.8,
-NoWinED, le preferenze di MagicMenu 3.1, SnoopDos, iTidy, Annotate.
+pulsanti, date in italiano), ToolManager 2.1 in `WBStartup` (dock con i
+bottoni, voci nel menu Strumenti del Workbench, AppIcon, programmi avviati
+come da Workbench o da CLI), MUI 3.8, NoWinED, le preferenze di MagicMenu
+3.1, SnoopDos, iTidy, Annotate. Per ToolManager: `CreateMenusA` di GadTools
+accetta anche un array di sole voci (così il Workbench costruisce il menu
+Strumenti), `NewLoadSeg` di dos.library, e una console `CON:` con l'opzione
+`AUTO` apre la finestra solo alla prima lettura o scrittura.
 HippoPlayer no: suona programmando direttamente Paula e i CIA. Con un
 `wbpattern.prefs` in `ENVARC:Sys` la finestra del Workbench e i cassetti
 hanno lo sfondo dall'avvio, e un tema (`-I`) dà le icone a colori anche ai

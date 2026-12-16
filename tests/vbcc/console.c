@@ -12,7 +12,9 @@ int main(void)
 {
     char buf[128];
     LONG n, i, righe = 0, colonne = 0, r = 0, k = 0;
-    BPTR con = Open("CON:20/20/400/120/Console di prova/CLOSE", MODE_NEWFILE);
+    BPTR con = Open("CON:0/0/300/100/Mai vista/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+    if (con) { Close(con); printf("AUTO senza I/O: nessuna finestra da chiudere\n"); }  /* WAIT would hang on a window */
+    con = Open("CON:20/20/400/120/Console di prova/CLOSE", MODE_NEWFILE);
     if (!con) { printf("console non aperta\n"); return 20; }
     printf("interattiva: %s\n", IsInteractive(con) ? "si" : "no");
     scrivi(con, "\x9b" "1mGrassetto\x9b" "0m, \x9b" "4msottolineato\x9b" "0m, \x9b" "7minverso\x9b" "0m\n");
