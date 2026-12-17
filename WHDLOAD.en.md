@@ -277,6 +277,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | the `d` bit of host files (extended attribute or NTFS stream); the write cache with `FCFLUSH`; the shadow memory's borders (§22) | QA tests 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
 | after M8 ✅ | `AMI68X_WHDSTATS`: speed, late frames, audio latency and gaps; audio without gaps (prefill and a rate that follows the card) (§23) | `display.s` with `AMI68X_WHDSTATS=1`; games and demos measured by hand |
 | after M8 ✅ | smooth scrolling: vsync, the emulation locked to a 50/100 Hz display, 50 Hz full screen (`F12`, `Alt+Return`, `FullScreen`), `Blend` on 60 Hz displays, precise waits on Windows (§24) | `display.s` on simulated displays at 50, 100 and 60 Hz, with and without `Blend` |
+| after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -1292,3 +1293,57 @@ display at 50 Hz (it locks, a new frame every 20 ms, one a refresh), at
 100 Hz (each frame 2 times), at 60 Hz (the clock) and at 60 Hz with
 `Blend` (0.832 frames a refresh, steady); `tests/whdpres.py` checks the
 log of the presents.
+
+## 25. The window's toolbar and saved states
+
+At the top of the game's window there is a bar with three buttons:
+**Save state**, **Load state** and **Full screen (F12)**. In full screen
+the bar is not there: `F12` (or `Alt+Return`) goes back to the window. A
+click on the bar does not go to the game and does not take the mouse; if
+the game has the mouse already, `F11` frees it to reach the buttons. At
+the bar's right a message says for a few seconds how it went ("State
+saved", "No state saved"...); the same message goes to stderr.
+
+**The state** is the machine as it is between two blocks of instructions,
+where the 68k's registers are all in `g_cpu` and no resload function is
+half done (`src/whd_state.c`): the memory the Slave can reach (BaseMem,
+the resload tower and WHDLoad's private data, the Slave, ExpMem, also in
+the ROM's place with kickemu), the CPU, and the state of each part of the
+machine, which each module gives as a list of fields to `whd_sio`: the
+custom chips' registers (`chip_custom.c`), the clock, the beam and the
+CIAs (`whd_chips.c`), copper, sprites and palette (`whd_display.c`),
+Paula's four channels (`whd_paula.c`), the mouse counters and the CD32
+pad (`whd_input.c`). The joystick, the keys and the buttons stay as the
+host has them at that moment; keys waiting are dropped, and the frames'
+pace starts again from now.
+
+**The file** is next to the Slave, with its name and `.state`
+(`OscarAGA.Slave` → `OscarAGA.state`): it stays from one game to the next.
+A game started from a disk image runs on a copy (§17), and at the end the
+new files go back onto the image, so the state does too. Pages that are
+all the same byte are written as that byte: Oscar AGA takes 1.3 MB, North
+& South 700 KB. It is written to a temporary file, then renamed, so an
+error does not spoil the state before. A state is for this version of
+ami68x and this Slave: the header gives the version, the size of the
+fields, a hash of the Slave, BaseMem, ExpMem and the machine (AGA, NTSC,
+FullChip); a state of another game, of another version or damaged is
+refused before anything changes, and the game goes on. A state saved
+before `resload_LoadKick` moves ExpMem back where it was.
+
+Not part of the state: files the game wrote itself (high scores, its own
+saves). While the game uses `resload_Protect*` (§18) no state is saved:
+the protected areas live in the host's pages.
+
+**For tests**: `AMI68X_WHDSTATE=30:s,200:l` saves at frame 30 and loads at
+frame 200 (each once: loading takes the frame count back);
+`AMI68X_WHDSTATEFILE=file` uses another file.
+
+Test: `tests/run_whd.sh` runs `tests/whd/state.s` (the VBL counts frames
+in ExpMem and colours the screen from the count, `Custom1` and CIA-A timer
+A; the main loop counts in D5 and writes it into a copper list): it saves
+at frame 30 with `Custom1=0`, then in another run with `Custom1=1` loads it
+at frame 10, and frame 60 is the same as in the first run and not as
+without the state. A state missing, truncated, of another version or of
+another Slave changes nothing. By hand, with real games: a state saved in
+one run and loaded in another gives, 150 frames later, a picture identical
+byte for byte (Oscar AGA, North & South, The Addams Family).

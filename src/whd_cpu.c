@@ -116,6 +116,7 @@ static int on_exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia)
 /* before each block: interrupts, STOP, the PC */
 static void on_block(cpu_t *c)
 {
+    whd_state_run(c);
     whd_tick(c);
     for (;;) {
         int lvl = chip_irq_level();
@@ -338,6 +339,8 @@ static void protect(uint32_t a, uint32_t end)
 }
 
 void whd_mem_off(uint32_t a, uint32_t end) { protect(a, end); }
+
+int whd_prot_active(void) { return nprot > 0; }
 
 void whd_cpu_setup(void)
 {

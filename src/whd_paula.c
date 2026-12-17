@@ -368,3 +368,9 @@ void whd_paula_stats(FILE *o)
     fprintf(o, "  audio: %u underruns (%.0f ms of silence put in), %u samples dropped (ring full)\n",
             st_short, st_silence * ms, st_dropped);
 }
+
+/* a state (whd_state.c): the four channels and the filter */
+void whd_paula_state(whd_sio_t *s)
+{
+    WHD_SIO(s, ch); WHD_SIO(s, done); WHD_SIO(s, out_frac); WHD_SIO(s, fz);
+}

@@ -158,6 +158,7 @@ typedef struct {
     uint64_t delay_end;              /* resload_Delay waiting until (cycles), 0 = not */
     char    *custom_str;             /* Custom/K */
     char     slavedir[4096];         /* host directory of the Slave file */
+    char     slavefile[256];         /* the Slave file's name */
     char     data[4096];             /* host data directory */
     int      data_ro;                /* Data= was an archive: read-only (whd_vfs.c) */
     char     save[4096];             /* SavePath + SaveDir, "" = none */
@@ -229,6 +230,24 @@ void whd_chk(struct cpu *c, uint32_t a, uint32_t n, const char *areg, const char
 int  whd_area(uint32_t a, uint32_t *start, uint32_t *end);   /* 0: none, 1 base, 2 exp, 3 Slave */
 void whd_wrote(uint32_t a, uint32_t n);                       /* written by native code: code there is stale */
 char *whd_gstr(uint32_t a);                                  /* a guest C string (malloc'd, bounded) */
+
+/* states (whd_state.c): the machine saved to a file and loaded back. Each
+ * module gives its fields, in a fixed order, to whd_sio, which writes or
+ * reads them (or only counts them); loading, a module also fixes what
+ * follows from them */
+typedef struct whd_sio whd_sio_t;
+void whd_sio(whd_sio_t *s, void *p, size_t n);
+#define WHD_SIO(s, x) whd_sio((s), &(x), sizeof(x))
+int  whd_sio_loading(const whd_sio_t *s);
+void chip_whd_state(whd_sio_t *s);                           /* chip_custom.c: the registers */
+void whd_chips_state(whd_sio_t *s);                          /* the clock, the CIAs */
+void whd_display_state(whd_sio_t *s);                        /* copper, sprites, palette */
+void whd_paula_state(whd_sio_t *s);
+void whd_input_state(whd_sio_t *s);
+int  whd_prot_active(void);                                  /* resload_Protect areas: no state then */
+void whd_state_request(int op);                              /* 1 save, 2 load: before the next block */
+void whd_state_run(struct cpu *c);                           /* whd_cpu.c, before each block */
+void whd_display_msg(const char *text);                      /* on the toolbar (and stderr) */
 
 int whd_LoadFile(struct cpu *c), whd_LoadFileOffset(struct cpu *c), whd_GetFileSize(struct cpu *c),
     whd_Decrunch(struct cpu *c), whd_LoadFileDecrunch(struct cpu *c), whd_GetFileSizeDec(struct cpu *c),

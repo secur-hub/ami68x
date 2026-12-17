@@ -537,3 +537,14 @@ double whd_host_cpu_seconds(void)
     return r.ru_utime.tv_sec + r.ru_stime.tv_sec + (r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6;
 #endif
 }
+
+/* a state (whd_state.c): the clock, the beam, the CIAs; keys waiting are
+ * dropped, and the host's pace starts again from now */
+void whd_chips_state(whd_sio_t *s)
+{
+    WHD_SIO(s, cyc); WHD_SIO(s, seen_cycles); WHD_SIO(s, frame_start); WHD_SIO(s, line_no);
+    WHD_SIO(s, blit_end); WHD_SIO(s, frames); WHD_SIO(s, cia_done); WHD_SIO(s, cia);
+    WHD_SIO(s, key_ready); WHD_SIO(s, key_wait_hs);
+    WHD_SIO(s, g_whd_line_cc); WHD_SIO(s, g_whd_lines);
+    if (whd_sio_loading(s)) { kq_head = kq_tail = 0; due_ns = host_ns(); }
+}

@@ -8,7 +8,8 @@
 typedef struct disp disp_t;
 
 enum { DE_NONE, DE_CLOSE, DE_MOTION, DE_BUTTON, DE_KEY, DE_TEXT, DE_FOCUS, DE_RESIZE, DE_EXPOSE,
-       DE_FULLSCREEN, DE_GRAB };   /* on a window of disp_vsync: DE_FULLSCREEN F12 or Alt+Return, DE_GRAB F11 */
+       DE_FULLSCREEN, DE_GRAB,     /* on a window of disp_vsync: DE_FULLSCREEN F12 or Alt+Return, DE_GRAB F11 */
+       DE_TOOL };                  /* a button of disp_toolbar clicked: its index in button */
 
 typedef struct {
     int type;
@@ -58,6 +59,11 @@ int     disp_vsync(disp_t *d);
 int     disp_refresh(disp_t *d);
 int     disp_fullscreen(disp_t *d, int on, int hz);
 int     disp_is_fullscreen(disp_t *d);
+/* a window of disp_vsync: a bar of buttons (Latin-1 labels) above the picture,
+ * hidden in full screen; a click on one is a DE_TOOL event. A message shown
+ * at the bar's right for ms milliseconds */
+void    disp_toolbar(disp_t *d, const char *const *labels, int n);
+void    disp_toolbar_msg(disp_t *d, const char *text, int ms);
 int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
 /* lets the host's window system run without taking input (it stays queued for
    disp_poll); 1 = some window must be drawn again (its exposures are consumed) */

@@ -1310,6 +1310,9 @@ tradotta inline.
    scorrimento è liscio: con un monitor a 50 o 100 Hz l'emulazione segue la
    sua sincronia verticale, e su un monitor a 60 Hz `F12` (o `Alt+Invio`)
    passa allo schermo intero a 50 Hz; in finestra c'è l'opzione `Blend`.
+   La barra in cima alla finestra salva e carica lo stato del gioco (in un
+   file accanto allo Slave, che resta fra una partita e l'altra) e passa
+   allo schermo intero ([WHDLOAD.md](WHDLOAD.md) §25).
 
 ## Struttura
 
@@ -1347,6 +1350,7 @@ src/whd_chips.c      WHDLoad: orologio, VBL, CIA, tastiera
 src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra, AGA
 src/whd_paula.c      WHDLoad: audio DMA della Paula, ADKCON, filtro
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
+src/whd_state.c      WHDLoad: lo stato del gioco salvato e caricato
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)
 src/whd_kick.c       WHDLoad: kickemu, il Kickstart dell'utente all'indirizzo della ROM

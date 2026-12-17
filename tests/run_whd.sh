@@ -373,6 +373,34 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         if [ $rc = 0 ] && [ "$got" = ok ] && [ "$size" = 672x497 ]; then echo "ok   whd vga.s (31 kHz: 525 lines, 672 x 497 super hires)"
         else echo "FAIL whd vga.s (exit $rc, picture $size): $got"; echo "$out"; status=1; fi
     fi
+    # states: saved at frame 30 with Custom1=0, loaded at frame 10 of a run
+    # with Custom1=1: frame 60 as in the first run, not as without the state;
+    # a state missing, damaged, or of another Slave changes nothing
+    cp tests/whd/state.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o state.slave state.s >/dev/null); then
+        echo "FAIL whd state.s: vasm"; status=1
+    else
+        rm -f "$W"/st-*.bmp "$W/state.state"
+        sr() { (cd "$W" && AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDKEYS=62:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload state.slave "$@" 2>&1); }
+        o1=$(AMI68X_WHDSTATE=30:s AMI68X_WHDSHOT=60:st-a.bmp sr Custom1=0); r1=$?
+        o2=$(AMI68X_WHDSTATE=10:l AMI68X_WHDSHOT=60:st-c.bmp sr Custom1=1); r2=$?
+        o3=$(AMI68X_WHDSHOT=60:st-n.bmp sr Custom1=1); r3=$?
+        if [ $r1$r2$r3 = 000 ] && cmp -s "$W/st-a.bmp" "$W/st-c.bmp" && ! cmp -s "$W/st-a.bmp" "$W/st-n.bmp" &&
+           [ -f "$W/state.state" ]; then echo "ok   whd state.s: a state saved, loaded in another run"
+        else echo "FAIL whd state.s: save and load (exit $r1 $r2 $r3)"; echo "$o1"; echo "$o2"; status=1; fi
+        head -c 100 "$W/state.state" > "$W/bad.state"
+        printf 'AMI68XS9' > "$W/old.state"; tail -c +9 "$W/state.state" >> "$W/old.state"
+        (cd "$W" && AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSTATEFILE=other.state AMI68X_WHDSTATE=5:s AMI68X_WHDKEYS=7:59 \
+            timeout 30 "$OLDPWD/ami68x" --whdload scan.slave >/dev/null 2>&1)
+        for k in "nothing.state|no state saved" "bad.state|the state file is damaged" "old.state|another version of ami68x" \
+                 "other.state|the state is of another game"; do
+            f=${k%%|*}; msg=${k#*|}
+            o=$(AMI68X_WHDSTATEFILE=$f AMI68X_WHDSTATE=10:l AMI68X_WHDSHOT=60:st-x.bmp sr Custom1=1); r=$?
+            case "$o" in *"$msg"*) m=1 ;; *) m=0 ;; esac
+            if [ $r = 0 ] && [ $m = 1 ] && cmp -s "$W/st-n.bmp" "$W/st-x.bmp"; then echo "ok   whd state.s: $f refused ($msg)"
+            else echo "FAIL whd state.s: $f (exit $r)"; echo "$o"; status=1; fi
+        done
+    fi
     # the CD32 pad: its serial protocol (POTGO, CIA-A's fire line, POTGOR), resload_ReadJoyPort
     cp tests/whd/cd32pad.s "$W"/
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o cd32pad.slave cd32pad.s >/dev/null); then

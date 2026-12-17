@@ -16,6 +16,7 @@
 #include "util.h"
 #include "gfx.h"
 #include "cpu.h"
+#include "whd.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -477,4 +478,11 @@ int x86_emul_access(uint64_t *rip, uint64_t *const regs[16], uint32_t ga,
     }
     *rip += (uint64_t)(p - start);
     return 1;
+}
+
+/* a state of the WHDLoad mode (whd_state.c): the registers */
+void chip_whd_state(whd_sio_t *s)
+{
+    WHD_SIO(s, latch); WHD_SIO(s, dmacon); WHD_SIO(s, intena); WHD_SIO(s, intreq); WHD_SIO(s, adkcon);
+    WHD_SIO(s, bzero_flag); WHD_SIO(s, g_beam_lof);
 }

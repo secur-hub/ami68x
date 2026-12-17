@@ -1309,7 +1309,10 @@ translated inline.
    Forever's encrypted ones with `rom.key` too): ami68x cannot provide it. Scrolling
    is smooth: with a 50 or 100 Hz display the emulation follows its vertical
    sync, and on a 60 Hz display `F12` (or `Alt+Return`) goes to 50 Hz full
-   screen; in a window there is the `Blend` option.
+   screen; in a window there is the `Blend` option. The bar at the top of
+   the window saves and loads the game's state (in a file next to the
+   Slave, which stays from one game to the next) and goes to full screen
+   ([WHDLOAD.en.md](WHDLOAD.en.md) §25).
 
 ## Structure
 
@@ -1347,6 +1350,7 @@ src/whd_chips.c      WHDLoad: clock, VBL, CIAs, keyboard
 src/whd_display.c    WHDLoad: copper, bitplanes, sprites, window, AGA
 src/whd_paula.c      WHDLoad: Paula's audio DMA, ADKCON, filter
 src/whd_input.c      WHDLoad: joystick, gamepad and mouse
+src/whd_state.c      WHDLoad: the game's state saved and loaded
 src/decrunch.c       WHDLoad: RNC, Imploder, TPWM, Crunch-Mania decrunchers
 src/whd_vfs.c        WHDLoad: Data= as an LhA or Zip archive (deflate)
 src/whd_kick.c       WHDLoad: kickemu, the user's Kickstart at the ROM's address

@@ -13,6 +13,7 @@
 #include <windows.h>
 #endif
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 int g_disp_scale = 2;
@@ -29,7 +30,107 @@ struct disp {
     int tw, th;        /* the texture's size */
     int vsync;         /* presents wait for the vertical blank */
     int fs;            /* 0 window, 1 full screen on the desktop, 2 in a mode of its own */
+    /* disp_toolbar: a bar of buttons above the picture, in the window only */
+    int tb_n, tb_hot, tb_down;         /* buttons; the one under the pointer, the one pressed (-1: none) */
+    char tb_lab[8][64];
+    int tb_x0[8], tb_x1[8];            /* where they were drawn (window coordinates) */
+    char tb_msg[128];                  /* a message at the right, until tb_until (SDL ticks) */
+    Uint32 tb_until;
+    SDL_Texture *font;
+    SDL_Rect dst;                      /* the picture in the window (window coordinates) */
+    float rx, ry;                      /* the grabbed mouse: movement not counted yet */
 };
+
+extern const uint8_t font8x8[95][8];
+
+/* the toolbar's height for a window ww wide (window coordinates): 0 without
+ * one or in full screen; the letters twice as big in a large window */
+static int tb_scale(int ww) { return ww >= 1200 ? 2 : 1; }
+static int tb_height(disp_t *d, int ww)
+{
+    if (!d || !d->ren || !d->tb_n || d->fs) return 0;
+    return 8 * tb_scale(ww) + 12;
+}
+
+/* the button at x (window coordinates), -1 none */
+static int tb_hit(disp_t *d, int x)
+{
+    for (int i = 0; i < d->tb_n; i++) if (x >= d->tb_x0[i] && x < d->tb_x1[i]) return i;
+    return -1;
+}
+
+/* a line of Latin-1 text at (x, y) in output pixels, letters gs*k big */
+static void tb_text(disp_t *d, const char *t, double x, double y, double px, Uint8 r, Uint8 g, Uint8 b)
+{
+    if (!d->font) {
+        SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, 95 * 8, 8, 32, SDL_PIXELFORMAT_ARGB8888);
+        if (!s) return;
+        for (int c = 0; c < 95; c++)
+            for (int row = 0; row < 8; row++)
+                for (int col = 0; col < 8; col++)
+                    ((uint32_t *)((uint8_t *)s->pixels + row * s->pitch))[c * 8 + col] =
+                        (font8x8[c][row] >> (7 - col)) & 1 ? 0xFFFFFFFFu : 0x00FFFFFFu;
+        d->font = SDL_CreateTextureFromSurface(d->ren, s);
+        SDL_FreeSurface(s);
+        if (!d->font) return;
+        SDL_SetTextureBlendMode(d->font, SDL_BLENDMODE_BLEND);
+    }
+    SDL_SetTextureColorMod(d->font, r, g, b);
+    for (const unsigned char *p = (const unsigned char *)t; *p; p++, x += px) {
+        int c = *p >= 32 && *p < 127 ? *p - 32 : '?' - 32;
+        SDL_Rect src = { c * 8, 0, 8, 8 };
+        SDL_Rect to = { (int)(x + 0.5), (int)(y + 0.5), (int)(px + 0.5), (int)(px + 0.5) };
+        SDL_RenderCopy(d->ren, d->font, &src, &to);
+    }
+}
+
+/* the bar, th high, across a window ww wide; k output pixels a window pixel */
+static void tb_draw(disp_t *d, int ww, int th, double k)
+{
+    int gs = tb_scale(ww), cw = 8 * gs, x = 4;
+    SDL_Rect bar = { 0, 0, (int)(ww * k + 0.5), (int)(th * k + 0.5) };
+    SDL_SetRenderDrawColor(d->ren, 0x2A, 0x2D, 0x34, 255);
+    SDL_RenderFillRect(d->ren, &bar);
+    SDL_Rect line = { 0, (int)((th - 1) * k), bar.w, (int)(k + 0.5) > 0 ? (int)(k + 0.5) : 1 };
+    SDL_SetRenderDrawColor(d->ren, 0x10, 0x10, 0x14, 255);
+    SDL_RenderFillRect(d->ren, &line);
+    for (int i = 0; i < d->tb_n; i++) {
+        int len = (int)strlen(d->tb_lab[i]), bw = len * cw + 16;
+        d->tb_x0[i] = x; d->tb_x1[i] = x + bw;
+        SDL_Rect r = { (int)(x * k + 0.5), (int)(3 * k + 0.5), (int)(bw * k + 0.5), (int)((th - 7) * k + 0.5) };
+        int hot = i == d->tb_hot, down = i == d->tb_down && hot;
+        SDL_SetRenderDrawColor(d->ren, down ? 0x30 : hot ? 0x5A : 0x44, down ? 0x50 : hot ? 0x62 : 0x48,
+                               down ? 0x90 : hot ? 0x70 : 0x52, 255);
+        SDL_RenderFillRect(d->ren, &r);
+        SDL_SetRenderDrawColor(d->ren, 0x6A, 0x70, 0x7C, 255);
+        SDL_RenderDrawRect(d->ren, &r);
+        tb_text(d, d->tb_lab[i], (x + 8) * k, (th - 1 - cw) / 2.0 * k, cw * k, 0xF0, 0xF0, 0xF0);
+        x += bw + 6;
+    }
+    if (*d->tb_msg && SDL_TICKS_PASSED(SDL_GetTicks(), d->tb_until)) *d->tb_msg = 0;
+    int len = (int)strlen(d->tb_msg), mx = ww - 8 - len * cw;
+    if (len && mx >= x + 4) tb_text(d, d->tb_msg, mx * k, (th - 1 - cw) / 2.0 * k, cw * k, 0xFF, 0xD8, 0x60);
+}
+
+void disp_toolbar(disp_t *d, const char *const *labels, int n)
+{
+    if (!d || !d->ren) return;
+    int ww, wh;
+    SDL_GetWindowSize(d->win, &ww, &wh);
+    int old = tb_height(d, ww);
+    if (n > 8) n = 8;
+    for (int i = 0; i < n; i++) snprintf(d->tb_lab[i], sizeof d->tb_lab[i], "%s", labels[i]);
+    d->tb_n = n;
+    d->tb_hot = d->tb_down = -1;
+    if (!d->fs) SDL_SetWindowSize(d->win, ww, wh - old + tb_height(d, ww));
+}
+
+void disp_toolbar_msg(disp_t *d, const char *text, int ms)
+{
+    if (!d) return;
+    snprintf(d->tb_msg, sizeof d->tb_msg, "%s", text ? text : "");
+    d->tb_until = SDL_GetTicks() + (Uint32)ms;
+}
 
 /* 1 = the window surface has the size of the canvas (or stopped catching up) */
 static int surface_fits(disp_t *d, SDL_Surface *s, int w, int h)
@@ -184,6 +285,7 @@ void disp_close(disp_t *d)
 {
     if (!d) return;
     if (d->tex) SDL_DestroyTexture(d->tex);
+    if (d->font) SDL_DestroyTexture(d->font);
     if (d->ren) SDL_DestroyRenderer(d->ren);
     SDL_DestroyWindow(d->win);
     free(d);
@@ -201,7 +303,7 @@ void disp_resize(disp_t *d, int w, int h)
     if (!d) return;
     d->w = w; d->h = h;
     if (d->ren && d->fs) return;                 /* full screen: the picture is scaled into it */
-    SDL_SetWindowSize(d->win, w * g_disp_scale, h * g_disp_scale);
+    SDL_SetWindowSize(d->win, w * g_disp_scale, h * g_disp_scale + tb_height(d, w * g_disp_scale));
 }
 
 void disp_move(disp_t *d, int x, int y) { if (d) SDL_SetWindowPosition(d->win, x * g_disp_scale, y * g_disp_scale); }
@@ -294,12 +396,23 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
             if (d->tex) SDL_DestroyTexture(d->tex);
             d->tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
             d->tw = w; d->th = h;
-            SDL_RenderSetLogicalSize(d->ren, w, h);
         }
         if (rgb && d->tex) SDL_UpdateTexture(d->tex, NULL, rgb, w * 4);
+        /* the picture keeps its proportions below the toolbar, black bars around */
+        int ww, wh, ow, oh;
+        SDL_GetWindowSize(d->win, &ww, &wh);
+        if (SDL_GetRendererOutputSize(d->ren, &ow, &oh) || ww <= 0 || wh <= 0) { ow = ww; oh = wh; }
+        double k = ww > 0 ? (double)ow / ww : 1;
+        int th = tb_height(d, ww), ah = wh - th;
+        if (ah < 1) ah = 1;
+        double sc = (double)ww / w < (double)ah / h ? (double)ww / w : (double)ah / h;
+        int dw = (int)(w * sc + 0.5), dh = (int)(h * sc + 0.5);
+        d->dst.x = (ww - dw) / 2; d->dst.y = th + (ah - dh) / 2; d->dst.w = dw; d->dst.h = dh;
         SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
         SDL_RenderClear(d->ren);
-        if (d->tex) SDL_RenderCopy(d->ren, d->tex, NULL, NULL);
+        SDL_Rect to = { (int)(d->dst.x * k + 0.5), (int)(d->dst.y * k + 0.5), (int)(dw * k + 0.5), (int)(dh * k + 0.5) };
+        if (d->tex) SDL_RenderCopy(d->ren, d->tex, NULL, &to);
+        if (th) tb_draw(d, ww, th, k);
         SDL_RenderPresent(d->ren);
         return 1;
     }
@@ -487,6 +600,21 @@ static int qualifier(void)
     return q;
 }
 
+static int win_w(disp_t *d)
+{
+    int ww, wh;
+    SDL_GetWindowSize(d->win, &ww, &wh);
+    return ww;
+}
+
+/* a point of a window of disp_vsync, in the picture's pixels */
+static void to_picture(disp_t *d, int wx, int wy, int *x, int *y)
+{
+    if (d->dst.w <= 0 || d->dst.h <= 0) { *x = wx; *y = wy; return; }
+    *x = (int)floor((double)(wx - d->dst.x) * d->tw / d->dst.w);
+    *y = (int)floor((double)(wy - d->dst.y) * d->th / d->dst.h);
+}
+
 int disp_poll(disp_event_t *ev, int timeout_ms)
 {
     SDL_Event e;
@@ -507,6 +635,7 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             case SDL_WINDOWEVENT_FOCUS_GAINED: ev->type = DE_FOCUS; ev->gained = 1; return 1;
             case SDL_WINDOWEVENT_FOCUS_LOST: ev->type = DE_FOCUS; ev->gained = 0; return 1;
             case SDL_WINDOWEVENT_EXPOSED: ev->type = DE_EXPOSE; return 1;
+            case SDL_WINDOWEVENT_LEAVE: if (ev->d) ev->d->tb_hot = -1; break;
             case SDL_WINDOWEVENT_SIZE_CHANGED:
                 /* a window only ami68x sizes: this is the echo of an earlier
                    disp_resize, maybe already overtaken by a newer one; it only
@@ -522,6 +651,21 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             ev->type = DE_MOTION; ev->d = from_id(e.motion.windowID);
             ev->x = e.motion.x / s; ev->y = e.motion.y / s;
             ev->dx = e.motion.xrel / s; ev->dy = e.motion.yrel / s;
+            if (ev->d && ev->d->ren) {
+                disp_t *d = ev->d;
+                if (!SDL_GetRelativeMouseMode() && e.motion.y < tb_height(d, win_w(d))) {
+                    d->tb_hot = tb_hit(d, e.motion.x);      /* over the toolbar: not the program's */
+                    break;
+                }
+                d->tb_hot = -1;
+                to_picture(d, e.motion.x, e.motion.y, &ev->x, &ev->y);
+                if (d->dst.w > 0 && d->dst.h > 0) {         /* the movement in the picture's pixels */
+                    d->rx += (float)e.motion.xrel * d->tw / d->dst.w;
+                    d->ry += (float)e.motion.yrel * d->th / d->dst.h;
+                    ev->dx = (int)d->rx; ev->dy = (int)d->ry;
+                    d->rx -= (float)ev->dx; d->ry -= (float)ev->dy;
+                }
+            }
             ev->qual &= ~0x7000;                       /* the buttons as they were when it moved, not now */
             if (e.motion.state & SDL_BUTTON_MMASK) ev->qual |= 0x1000;
             if (e.motion.state & SDL_BUTTON_RMASK) ev->qual |= 0x2000;
@@ -530,6 +674,24 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
             ev->type = DE_BUTTON; ev->d = from_id(e.button.windowID);
             ev->x = e.button.x / s; ev->y = e.button.y / s;
+            if (ev->d && ev->d->ren && ev->d->tb_n && !SDL_GetRelativeMouseMode()) {
+                disp_t *d = ev->d;
+                int in_bar = e.button.y < tb_height(d, win_w(d));
+                if (e.type == SDL_MOUSEBUTTONDOWN && in_bar) {   /* a button of the toolbar: not the program's */
+                    if (e.button.button == SDL_BUTTON_LEFT) d->tb_down = d->tb_hot = tb_hit(d, e.button.x);
+                    break;
+                }
+                if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && d->tb_down >= 0) {
+                    int hit = in_bar ? tb_hit(d, e.button.x) : -1, was = d->tb_down;
+                    d->tb_down = -1;
+                    if (hit != was) break;
+                    ev->type = DE_TOOL;
+                    ev->button = hit;
+                    return 1;
+                }
+                if (in_bar) break;
+            }
+            if (ev->d && ev->d->ren) to_picture(ev->d, e.button.x, e.button.y, &ev->x, &ev->y);
             ev->button = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
             ev->down = e.type == SDL_MOUSEBUTTONDOWN;
             return 1;

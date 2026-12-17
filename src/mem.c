@@ -14,6 +14,9 @@ void mem_map(uint32_t start, uint32_t size)
 {
     if (mprotect(g_mem + start, size, PROT_READ | PROT_WRITE) != 0)
         fatal("mprotect failed for guest region $%08x+$%x", start, size);
+    for (int i = 0; i < nregions; i++)                  /* mapped again (ExpMem moving back and forth) */
+        if (regions[i].start == start && regions[i].size == size) return;
+    if (nregions == (int)(sizeof regions / sizeof regions[0])) fatal("too many guest memory regions");
     regions[nregions].start = start;
     regions[nregions].size = size;
     nregions++;

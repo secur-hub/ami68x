@@ -198,3 +198,12 @@ void whd_input_setup(void)
             __typeof__(script[0]) t = script[k]; script[k] = script[k - 1]; script[k - 1] = t;
         }
 }
+
+/* a state (whd_state.c): the mouse counters and the pad's shifting; the
+ * buttons and the joystick stay as the host has them now */
+void whd_input_state(whd_sio_t *s)
+{
+    WHD_SIO(s, mx); WHD_SIO(s, my);
+    WHD_SIO(s, pad_on); WHD_SIO(s, pad_k); WHD_SIO(s, pad_bits); WHD_SIO(s, pad_clk);
+    if (whd_sio_loading(s)) { lx = ly = -1; fx = fy = 0; }
+}

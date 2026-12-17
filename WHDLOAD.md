@@ -276,6 +276,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | il bit `d` dei file dell'host (attributo esteso o flusso NTFS); la cache di scrittura con `FCFLUSH`; i confini della memoria ombra (§22) | prove QA 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
 | dopo M8 ✅ | `AMI68X_WHDSTATS`: velocità, fotogrammi in ritardo, latenza e buchi dell'audio; l'audio senza buchi (pre-riempimento e frequenza che segue la scheda) (§23) | `display.s` con `AMI68X_WHDSTATS=1`; giochi e demo misurati a mano |
 | dopo M8 ✅ | lo scorrimento fluido: vsync, l'emulazione agganciata a un monitor a 50/100 Hz, schermo intero a 50 Hz (`F12`, `Alt+Invio`, `FullScreen`), `Blend` sui monitor a 60 Hz, attese precise su Windows (§24) | `display.s` su monitor simulati a 50, 100 e 60 Hz, con e senza `Blend` |
+| dopo M8 ✅ | la barra della finestra: salva e carica lo stato, schermo intero (§25) | `tests/whd/state.s`: uno stato salvato e caricato in un'altra partita |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -1311,3 +1312,59 @@ simulato a 50 Hz (si aggancia, un fotogramma nuovo ogni 20 ms, uno per
 refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 60 Hz con `Blend` (0,832 fotogrammi per refresh, regolare);
 `tests/whdpres.py` controlla il registro delle presentazioni.
+
+## 25. La barra della finestra e gli stati salvati
+
+In cima alla finestra del gioco c'è una barra con tre pulsanti:
+**Salva stato**, **Carica stato** e **Schermo intero (F12)**. In schermo
+intero la barra non c'è: `F12` (o `Alt+Invio`) torna alla finestra. Un
+clic sulla barra non va al gioco e non prende il mouse; se il gioco ha
+già il mouse, `F11` lo libera per arrivare ai pulsanti. A destra della
+barra un messaggio dice per qualche secondo com'è andata ("Stato
+salvato", "Nessuno stato salvato"...); lo stesso messaggio va su stderr.
+
+**Lo stato** è la macchina com'è fra due blocchi di istruzioni, dove i
+registri del 68k sono tutti in `g_cpu` e nessuna funzione resload è a
+metà (`src/whd_state.c`): la memoria che lo Slave raggiunge (BaseMem, la
+torre resload e i dati privati di WHDLoad, lo Slave, la ExpMem, anche al
+posto della ROM con kickemu), la CPU, e lo stato di ogni parte della
+macchina, che ogni modulo dà come una lista di campi a `whd_sio`: registri
+dei chip custom (`chip_custom.c`), orologio, raggio e CIA (`whd_chips.c`),
+copper, sprite e palette (`whd_display.c`), i quattro canali di Paula
+(`whd_paula.c`), i contatori del mouse e il joypad CD32 (`whd_input.c`).
+Il joystick, i tasti e i pulsanti restano come li ha l'host in quel
+momento; i tasti in coda si buttano, e il ritmo dei fotogrammi riparte da
+adesso.
+
+**Il file** sta accanto allo Slave, con il suo nome e `.state`
+(`OscarAGA.Slave` → `OscarAGA.state`): resta fra una partita e l'altra.
+Un gioco lanciato da un'immagine disco gira su una copia (§17), e alla
+fine i file nuovi tornano sull'immagine, quindi anche lo stato. Le pagine
+tutte uguali si scrivono con un byte: Oscar AGA fa 1,3 MB, North & South
+700 KB. Si scrive su un file temporaneo e poi si rinomina, quindi un
+errore non rovina lo stato di prima. Lo stato è per questa versione di
+ami68x e per questo Slave: l'intestazione dice la versione, la misura dei
+campi, un hash dello Slave, BaseMem, ExpMem e la macchina (AGA, NTSC,
+FullChip); uno stato di un altro gioco, di un'altra versione o rovinato
+viene rifiutato prima di cambiare qualcosa, e il gioco va avanti. Uno
+stato salvato prima di `resload_LoadKick` sposta la ExpMem dove era.
+
+Non fanno parte dello stato i file che il gioco ha scritto da sé
+(punteggi, i suoi salvataggi). Mentre il gioco usa `resload_Protect*`
+(§18) lo stato non si salva: le aree protette vivono nelle pagine
+dell'host.
+
+**Per le prove**: `AMI68X_WHDSTATE=30:s,200:l` salva al fotogramma 30 e
+carica al 200 (ognuno una volta: caricando, il conto dei fotogrammi torna
+indietro); `AMI68X_WHDSTATEFILE=file` usa un altro file.
+
+Test: `tests/run_whd.sh` lancia `tests/whd/state.s` (il VBL conta i
+fotogrammi nella ExpMem e colora lo schermo con il conto, `Custom1` e il
+timer A del CIA-A; il ciclo principale conta in D5 e lo scrive in una
+copper list): salva al fotogramma 30 con `Custom1=0`, poi in un'altra
+partita con `Custom1=1` carica al fotogramma 10, e il fotogramma 60 è
+uguale a quello della prima e diverso da quello senza stato. Uno stato
+che manca, troncato, di un'altra versione o di un altro Slave non cambia
+niente. A mano, con i giochi veri: lo stato salvato in una partita e
+caricato in un'altra dà, 150 fotogrammi dopo, un'immagine identica byte
+per byte (Oscar AGA, North & South, The Addams Family).

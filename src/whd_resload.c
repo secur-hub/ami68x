@@ -867,6 +867,7 @@ int whd_run(int argc, char **argv)
             whd_fail(TDREASON_ILLEGALARGS, w->it ? "la ExpMem ($%X) è più piccola del Kickstart ($%X)"
                                                  : "ExpMem ($%X) is smaller than the Kickstart ($%X)", kexp, s->kicksize);
     }
+    snprintf(w->slavefile, sizeof w->slavefile, "%s", strrchr(full, '/') + 1);
     snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
     *strrchr(w->slavedir, '/') = 0;
     if (!*w->slavedir) snprintf(w->slavedir, sizeof w->slavedir, "/");

@@ -678,6 +678,18 @@ static void set_grab(int on)
     disp_title(win, t);
 }
 
+/* a message on the toolbar for a few seconds, and on stderr */
+void whd_display_msg(const char *text)
+{
+    fprintf(stderr, "ami68x: WHDLoad: %s\n", text);
+    if (win) disp_toolbar_msg(win, text, 4000);
+}
+
+/* AMI68X_WHDSTATE=frame:s,frame:l... (tests): a state saved or loaded at
+ * those frames, each once (a state loaded takes the frame count back) */
+static struct { uint64_t frame; int op, done; } st_script[16];
+static int nst_script;
+
 static void poll_host(void)
 {
     static int eaten;                                   /* the button whose press took the mouse: its release too */
@@ -686,6 +698,11 @@ static void poll_host(void)
         if (e.type == DE_CLOSE) whd_finish(0);
         if (e.type == DE_FULLSCREEN) { toggle_fullscreen(); continue; }
         if (e.type == DE_GRAB) { set_grab(!g_whd.grab); continue; }
+        if (e.type == DE_TOOL) {                        /* the toolbar: save, load, full screen */
+            if (e.button == 0 || e.button == 1) whd_state_request(e.button + 1);
+            else if (e.button == 2) toggle_fullscreen();
+            continue;
+        }
         if (e.type == DE_BUTTON && e.down && !g_whd.grab) { set_grab(1); eaten = e.button; continue; }
         if (e.type == DE_BUTTON && !e.down && e.button == eaten) { eaten = 0; continue; }
         if (nolock_auto && ((e.type == DE_FOCUS && e.gained) || e.type == DE_EXPOSE)) {   /* back from hidden */
@@ -706,6 +723,8 @@ void whd_display_frame(void)
             fprintf(stderr, "ami68x: cannot write %s\n", shot_path[i]);
     if (win || fake_hz > 0) present();
     if (win) poll_host();
+    for (int i = 0; i < nst_script; i++)
+        if (!st_script[i].done && frame_no == st_script[i].frame) { st_script[i].done = 1; whd_state_request(st_script[i].op); }
     whd_input_frame(frame_no);
 }
 
@@ -727,6 +746,14 @@ void whd_display_setup(void)
         nshot++;
         s = c ? c + 1 : p + n;
     }
+    for (const char *p = getenv("AMI68X_WHDSTATE"); p && *p && nst_script < 16; ) {
+        char *end;
+        st_script[nst_script].frame = strtoull(p, &end, 10);
+        if (*end != ':' || (end[1] != 's' && end[1] != 'l')) break;
+        st_script[nst_script++].op = end[1] == 's' ? 1 : 2;
+        p = end + 2;
+        if (*p == ',') p++;
+    }
     const char *nd = getenv("AMI68X_WHDNODISP");
     g_disp_scale = 1;                                  /* the frame is already in hires pixels and doubled lines */
     headless = (nd && *nd == '1') || !disp_init();
@@ -743,8 +770,22 @@ void whd_display_setup(void)
         const char *v = getenv("AMI68X_WHDVSYNC");
         nolock = v && *v == '0';
         vs_ok = win ? disp_vsync(win) : 0;
+        if (win) {
+            static const char *const it[3] = { "Salva stato", "Carica stato", "Schermo intero (F12)" };
+            static const char *const en[3] = { "Save state", "Load state", "Full screen (F12)" };
+            disp_toolbar(win, g_whd.it ? it : en, 3);
+        }
         if (fake_hz > 0) vs_ok = 1;
         if (g_whd.fullscreen) disp_fullscreen(win, 1, (int)(emu_rate() + 0.5));
         measure();
     }
+}
+
+/* a state (whd_state.c): the copper, the sprites, the palette, the frame */
+void whd_display_state(whd_sio_t *s)
+{
+    WHD_SIO(s, frame_no); WHD_SIO(s, field); WHD_SIO(s, diwhigh_on);
+    WHD_SIO(s, cop_pc); WHD_SIO(s, cop_run); WHD_SIO(s, cop_wait); WHD_SIO(s, cop_ir1); WHD_SIO(s, cop_ir2);
+    WHD_SIO(s, nev); WHD_SIO(s, ev); WHD_SIO(s, spr); WHD_SIO(s, cpal); WHD_SIO(s, pal12);
+    if (whd_sio_loading(s)) view();
 }
