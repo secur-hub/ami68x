@@ -2,6 +2,48 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.12
+
+### Italiano
+
+Novità:
+- **WHDLoad**: i giochi e le demo installati con WHDLoad partono, con `ami68x --whdload Gioco.slave`, con un doppio clic sull'icona dal Workbench o con `ami68x --whdload Gioco.info`. Il codice di WHDLoad non serve e non c'è: le funzioni resload, la CPU, i chip custom e i CIA sono di ami68x. Tutte le 324 prove della suite QA di WHDLoad passano. Dettagli in WHDLOAD.md
+  - Chip: copper, bitplane, sprite, blitter con i suoi tempi, audio della Paula (con `ADKCON` e il filtro del LED), joystick, gamepad, mouse e joypad CD32, sui cicli di un 68000 vero
+  - AGA (A1200): 8 piani, 256 colori a 24 bit, HAM8, sprite larghi, scan doubling, sprite nel bordo; dal flag dello Slave, dal nome ("AGA") o con l'opzione `AGA` (`ECS` per toglierla)
+  - NTSC (opzione `NTSC`), modi a 31 kHz
+  - Decompressori RNC, Imploder, TPWM, Crunch-Mania; `resload_Delta`; `resload_Protect*`
+  - Dati come archivio LhA/Zip (`Data=gioco.lha`) o su un'immagine ADF/HDF; il bit `d` dei file, la cache di scrittura
+  - kickemu: gli Slave che vogliono il Kickstart usano la ROM dell'utente (da `~/.ami68x/Kickstarts`, `AMI68X_KICKSTARTS` o `DEVS:Kickstarts`); ami68x non la contiene
+  - Audio senza buchi e con 40-50 ms di latenza; `AMI68X_WHDSTATS=1` stampa velocità, ritardi e audio all'uscita
+  - **Scorrimento fluido**: su un monitor a 50 o 100 Hz l'emulazione segue la sincronia verticale; su un monitor a 60 Hz `F12` o `Alt+Invio` passano allo schermo intero a 50 Hz, e in finestra c'è l'opzione `Blend`
+  - Provati: The Addams Family, Oscar AGA, North & South e Another World (Kickstart 1.3), demo di Aminet
+- Chip custom anche fuori da WHDLoad: registri a `$DFF000` e blitter; Deluxe Paint IV disegna, salva, stampa e fa le animazioni
+- Requester di Intuition, `dl_Root` di dos.library
+- ABasiC (1985) parte
+- Build macOS su un runner Intel di GitHub
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+What is new:
+- **WHDLoad**: games and demos installed with WHDLoad start, with `ami68x --whdload Game.slave`, with a double click on their icon from the Workbench or with `ami68x --whdload Game.info`. WHDLoad's code is not needed and not included: the resload functions, the CPU, the custom chips and the CIAs are ami68x's own. All 324 tests of the WHDLoad QA suite pass. Details in WHDLOAD.en.md
+  - Chips: copper, bitplanes, sprites, the blitter with its timing, Paula audio (with `ADKCON` and the LED filter), joystick, gamepad, mouse and CD32 joypad, on the cycles of a real 68000
+  - AGA (A1200): 8 planes, 256 colors in 24 bits, HAM8, wide sprites, scan doubling, border sprites; from the Slave's flag, its name ("AGA") or the `AGA` option (`ECS` turns it off)
+  - NTSC (`NTSC` option), 31 kHz modes
+  - RNC, Imploder, TPWM, Crunch-Mania decrunchers; `resload_Delta`; `resload_Protect*`
+  - Data as a LhA/Zip archive (`Data=game.lha`) or on an ADF/HDF image; the files' `d` bit, the write cache
+  - kickemu: Slaves that want the Kickstart use the user's ROM (from `~/.ami68x/Kickstarts`, `AMI68X_KICKSTARTS` or `DEVS:Kickstarts`); ami68x does not contain one
+  - Audio without gaps and with 40-50 ms of latency; `AMI68X_WHDSTATS=1` prints speed, delays and audio on quitting
+  - **Smooth scrolling**: on a 50 or 100 Hz display the emulation follows the vertical sync; on a 60 Hz display `F12` or `Alt+Return` go to 50 Hz full screen, and in a window there is the `Blend` option
+  - Tried: The Addams Family, Oscar AGA, North & South and Another World (Kickstart 1.3), demos from Aminet
+- Custom chips outside WHDLoad too: registers at `$DFF000` and the blitter; Deluxe Paint IV draws, saves, prints and makes animations
+- Intuition requesters, dos.library's `dl_Root`
+- ABasiC (1985) starts
+- macOS build on an Intel GitHub runner
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.11
 
 ### Italiano
