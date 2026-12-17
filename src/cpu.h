@@ -113,6 +113,9 @@ extern uint32_t (*g_trap_code)(void);   /* the running task's tc_TrapCode (0: no
  * Returns 1 when c->pc is set. Privileged instructions in user mode, STOP
  * and the trace bit only work while it is set. */
 extern int (*g_exc_hook)(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia);
+extern int g_in_insn, g_prot_paused;
+extern void (*g_prot_resume)(void);
+extern void (*g_xlate_hook)(const insn_t *ins, uint32_t n);
 void cpu_frame(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia, uint32_t handler, int ipl);
 int  cpu_exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia);
 extern void (*g_run_hook)(cpu_t *c);    /* before each block (WHDLoad mode: interrupts, STOP, odd PC) */

@@ -1428,8 +1428,17 @@ done:
 /* ------------------------------------------------------------------ */
 /* Execution                                                           */
 
+/* 1 while the interpreter runs an instruction: a memory access now is the
+ * 68000's (WHDLoad's resload_Protect* tell it from the chips' and the
+ * resload functions') */
+int g_in_insn;
+/* resload_Protect*: protection off for an access that was not the 68000's; back on here */
+int g_prot_paused;
+void (*g_prot_resume)(void);
+
 void exec_block_interp(cpu_t *c, block_t *b)
 {
+    if (__builtin_expect(g_prot_paused, 0)) g_prot_resume();
     const insn_t *in = b->ins, *last = b->ins + b->ninsn - 1;
     uint32_t cy = 0;
     for (;; in++) {
@@ -1437,7 +1446,9 @@ void exec_block_interp(cpu_t *c, block_t *b)
         c->cur = in;
         c->pc = in->next;
         uint16_t t = c->sr_hi & 0x8000;     /* trace: set only in the WHDLoad mode */
+        g_in_insn = 1;
         in->fn(c, in);
+        g_in_insn = 0;
         if (__builtin_expect(t, 0) && g_exc_hook && !c->exit_req) exception(c, 9, c->pc, in->pc);
         if (in == last || c->exit_req) break;
     }

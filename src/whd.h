@@ -157,6 +157,9 @@ typedef struct {
 } whd_t;
 extern whd_t g_whd;
 
+int whd_Protect(struct cpu *c, int mode);                     /* resload_Protect*: 1 read, 2 write, 3 both, 4 SMC (whd_cpu.c) */
+int whd_ProtectRemove(struct cpu *c);
+void whd_prot_hold(int on);                               /* resload at work: the protection off */
 __attribute__((noreturn)) void whd_finish(int code);         /* the end: exit code (FullChip/S checked first) */
 /* whd_cpu.c: exceptions, interrupts, access faults, FullChip/S (M4) */
 void whd_cpu_setup(void);
@@ -174,6 +177,7 @@ void whd_paula_setup(void);                                  /* M7: Paula's audi
 void whd_paula_run(uint64_t now);                            /* the sound up to now (cycles) */
 void whd_paula_write(uint32_t reg, uint16_t v);              /* a register written */
 uint64_t whd_paula_next(void);                               /* the next audio interrupt (cycles) */
+int whd_cia_led(void);                                       /* the power LED on: Paula's low-pass filter too */
 void whd_input_setup(void);                                  /* M7: joystick and mouse */
 void whd_input_frame(uint64_t frame);
 int  whd_input_event(const void *disp_event);                /* a disp_event_t of the window; 1 = taken */

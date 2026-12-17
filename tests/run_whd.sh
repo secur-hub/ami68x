@@ -14,6 +14,8 @@
 #     tests/whd/blitpaula.s for M7 (the blitter's time, audio DMA, ports),
 #     a game's icon (M8: its tool types; from the Workbench and the Shell,
 #     with tests/whdicon.py and tests/whd/shellcmd.s),
+#     tests/whd/audio.s for Paula's ADKCON and filter (tests/wavmod.py),
+#     tests/whd/protect.s for resload_Protect* (the host's pages as the MMU),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -184,6 +186,39 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         got=$(python3 -I tests/wavsquare.py "$W/bp.wav" 2216.8 18288 6096 2>&1)
         if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd blitpaula.s (blitter, Paula, joystick, mouse)"
         else echo "FAIL whd blitpaula.s (exit $rc): $got"; echo "$out"; status=1; fi
+    fi
+    # Paula's ADKCON (one channel driving another's period or volume) and the LED's filter: audio.s
+    cp tests/whd/audio.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o audio.slave audio.s >/dev/null); then
+        echo "FAIL whd audio.s: vasm"; status=1
+    else
+        for t in 1:per 2:vol 3:both 4:filter; do
+            n=${t%%:*}; m=${t#*:}
+            rm -f "$W/a.wav"
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDWAV=a.wav AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload audio.slave Custom1=$n 2>&1); rc=$?
+            got=$(python3 -I tests/wavmod.py "$W/a.wav" $m 2>&1)
+            if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd audio.s Custom1=$n ($m)"
+            else echo "FAIL whd audio.s Custom1=$n $m (exit $rc): $got"; echo "$out"; status=1; fi
+        done
+    fi
+    # resload_Protect*: protect.s, the host's pages as WHDLoad's MMU; and the cases that must stop it
+    cp tests/whd/protect.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o protect.slave protect.s >/dev/null); then
+        echo "FAIL whd protect.s: vasm"; status=1
+    else
+        for t in "0|0|" \
+                 "1|103|Word Write to \$00005004, in the resload_ProtectWrite area" \
+                 "2|103|Long Read from \$00006004, in the resload_ProtectRead area" \
+                 "3|121|the area meets the page the SSP points to" \
+                 "4|129|the instruction at \$00007000 was changed" \
+                 "5|121|no protected area is exactly this one" \
+                 "6|103|Byte Read from \$00006011, in the resload_ProtectReadWrite area"; do
+            n=${t%%|*}; r=${t#*|}; want=${r%%|*}; pat=${r#*|}
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload protect.slave Custom1=$n 2>&1); rc=$?
+            case "$out" in *"$pat"*) ok=1 ;; *) ok=0 ;; esac
+            if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd protect.s Custom1=$n (exit $rc)"
+            else echo "FAIL whd protect.s Custom1=$n (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
+        done
     fi
     rm -rf "$W"
 fi

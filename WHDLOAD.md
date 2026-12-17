@@ -216,7 +216,7 @@ usare subito, senza chip custom.
 | `resload_FlushCache`, `SetCACR`, `SetCPU`, `Delay` | 5 / - / - / 1 | M2 (senza effetto o quasi) |
 | `resload_DiskLoad`, `DiskLoadDev` | 1 | M2 |
 | `resload_Decrunch`, `LoadFileDecrunch`, `GetFileSizeDec` | 5 / 3 / 1 | M3 |
-| `resload_Protect*`, `ProtectSMC` | 30+ | dopo (servono controlli in ogni accesso) |
+| `resload_Protect*`, `ProtectSMC` | 30+ | dopo M8 (§18, con le pagine dell'host) |
 | `resload_VSNPrintF`, `Log` | - | M2 |
 | `resload_ReadJoyPort` | 1 | M5 |
 | `resload_LoadKick`, `Delta`, `GetCustom` | - | dopo |
@@ -251,7 +251,8 @@ che dice quale funzione manca, come fa ami68x con le librerie.
   convalidati (niente `..`, `/` iniziale, `:`); un `SaveFile` non può uscire
   di lì. Uno Slave malformato si rifiuta prima di eseguirne il codice.
 - **Funzioni MMU** (`resload_Protect*`): senza MMU vanno controllate in
-  ogni accesso; meglio rimandarle.
+  ogni accesso; fatte dopo M8 con le pagine dell'host, che sono l'MMU
+  (§18).
 - **Kickemu**: i giochi che chiedono `kick13`/`kick31` vogliono una ROM
   originale; ami68x non può fornirla.
 
@@ -268,7 +269,8 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | **M7** ✅ | tempi del blitter (`BBUSY`, interrupt `BLIT`), Paula audio DMA, joystick, gamepad e mouse (§15) | `tests/whd/blitpaula.s`; il WAV misurato |
 | **M8** ✅ | demo vere da Aminet; i cicli del 68000; matrice di compatibilità; icone `WHDLoad` dal Workbench e dalla Shell (§16) | `blitpaula.s` misura i cicli; un'icona con i tooltype lanciata dall'host, dal Workbench e dalla Shell |
 | dopo M8 ✅ | `Data=` come archivio LhA/Zip; giochi installati su immagini disco (§17) | prove QA 6300-6448, 6600, 6610; un HDF di `tools/mkadf.py` |
-| poi | AGA, JIT nel modo WHDLoad, `resload_Protect*`, `ADKCON`, kickemu con la ROM dell'utente | |
+| dopo M8 ✅ | `resload_Protect*` e `ProtectSMC` con le pagine dell'host; modulazione di `ADKCON` e filtro del LED (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` con il WAV misurato |
+| poi | AGA, JIT nel modo WHDLoad, kickemu con la ROM dell'utente | |
 
 M1-M3 non hanno bisogno dei chip custom e danno già un sottosistema
 provato. M4-M7 sono il grosso. Propongo di cominciare da M1.
@@ -378,7 +380,7 @@ stessi messaggi. I file sono cercati senza distinguere maiuscole e
 minuscole; la protezione Amiga è emulata coi permessi dell'host.
 Con M3 (§11) anche Decrunch, LoadFileDecrunch e GetFileSizeDec.
 Non ancora: ReadJoyPort
-(M5), le funzioni Protect* (servono l'MMU), LoadKick e Delta. Uno Slave che
+(M5), le funzioni Protect* (servono l'MMU: arrivate dopo M8, §18), LoadKick e Delta. Uno Slave che
 le chiama si ferma con un messaggio che dice in quale milestone arriveranno.
 
 **Opzioni** (come quelle di WHDLoad, maiuscole e minuscole indifferenti):
@@ -695,8 +697,8 @@ successiva. I canali 0 e 3 a sinistra, 1 e 2 a destra (un quarto di
 ciascun lato va all'altro, per le cuffie). I campioni si fanno sul tempo
 emulato, alla frequenza dell'host, e un thread SDL li suona; il tempo è
 tenuto al passo con l'host a ogni fotogramma, quindi arrivano alla velocità
-giusta. Non ci sono ancora la modulazione di `ADKCON` né il filtro
-passa-basso (il LED). `AMI68X_AUDIO=none` non suona;
+giusta. La modulazione di `ADKCON` e il filtro passa-basso (il LED) sono
+arrivati dopo M8 (§18). `AMI68X_AUDIO=none` non suona;
 `AMI68X_WHDWAV=file.wav` scrive tutto il suono in un WAV, sul tempo
 emulato (test).
 
@@ -843,3 +845,50 @@ Test:
   `ami68x -w WHDLoad DH0:Gioco/Game` (il messaggio del Workbench) e dalla
   Shell (`CD DH0:Gioco` + `WHDLoad Slave=...`); il fotogramma salvato dal
   gioco torna sull'HDF, letto con `xdftool`, e il filesystem resta integro.
+
+## 18. Dopo M8: `resload_Protect*` e `ADKCON`
+
+Codice: `src/whd_cpu.c` (le aree protette), `x86_emul_access` in
+`src/chip_custom.c`, `g_page_hook` in `src/main.c`, `host_mem_protect` in
+`src/util.c` e `src/win32.c`; `src/whd_paula.c` (modulazione e filtro).
+
+**Le aree protette.** WHDLoad usa l'MMU del 68030-68060; ami68x usa quella
+dell'host. `resload_ProtectRead`, `ProtectWrite` e `ProtectReadWrite`
+tolgono alle pagine di 4 KB toccate dall'area l'accesso sull'host (nessuno
+per la lettura, sola lettura per la scrittura). Un accesso a una di quelle
+pagine fa un fault che arriva al gestore: l'istruzione x86 (un `mov`,
+`movzx` o `movsx` dell'interprete) viene decodificata; se il 68000 sta
+eseguendo un'istruzione e i suoi byte toccano un'area che lo vieta, è
+l'eccezione "Access Fault" di WHDLoad (`TDREASON_EXCEPTION`, con l'area,
+l'indirizzo e l'istruzione); altrimenti l'accesso si fa sulla pagina, tolta
+la protezione per quell'istante, e il programma continua. Così gli accessi
+vicini all'area (nella stessa pagina ma fuori) vanno, come con l'MMU.
+Gli accessi che non sono del 68000 (il blitter, il display, il DMA audio,
+le funzioni resload) non sono controllati: la protezione si spegne fino al
+blocco dopo. Al massimo 16 aree, dentro BaseMem o ExpMem e non sulla
+pagina dell'SSP; `ProtectRemove` vuole proprio un'area protetta prima;
+altrimenti `TDREASON_ILLEGALARGS`, come in WHDLoad.
+
+`resload_ProtectSMC` protegge l'area dalla scrittura e annota chi cambia
+ogni byte (la scrittura va); un'istruzione tradotta da byte cambiati è
+codice automodificante: `TDREASON_SMC`, con l'istruzione e quella che l'ha
+cambiata. Non va con altre protezioni, come in WHDLoad. Come sul 68040 e
+sul 68060, il prelievo delle istruzioni non è controllato.
+
+**`ADKCON`.** Un canale che ne modula un altro (`USExVy`, `USExPy`) non si
+sente; ogni sua parola dura un periodo e va nel volume (bit 6-0) o nel
+periodo del canale dopo, a turno quando sono accesi tutti e due (prima il
+volume). **Il filtro.** Con il LED acceso (CIA-A PA1 basso) il suono passa
+da un passa-basso Butterworth a 2 poli a 3275 Hz, come su A500 e A1200.
+
+Test:
+
+- `tests/whd/protect.s`: accessi vicini alle aree che vanno, il blitter che
+  scrive in un'area protetta, `ProtectRemove`, codice copiato prima di
+  `ProtectSMC` che gira; e i casi che devono fermarlo: una scrittura, una
+  lettura e un byte dentro le aree (`Access Fault`), l'area sulla pagina
+  dello stack e una `ProtectRemove` sbagliata (`ILLEGALARGS`), il codice
+  cambiato ed eseguito (`SMC`); anche sotto Windows (wine);
+- `tests/whd/audio.s` con `tests/wavmod.py`: i periodi e i volumi a turno
+  misurati nel WAV, il canale che modula muto, il filtro che arrotonda
+  l'onda quadra senza cambiarne la frequenza.

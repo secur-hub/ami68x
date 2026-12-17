@@ -68,6 +68,9 @@ typedef struct {
 } cia_t;
 static cia_t cia[2];                         /* 0 = CIA-A ($BFE001), 1 = CIA-B ($BFD000) */
 
+/* CIA-A PA1 low: the power LED bright, and Paula's audio filter on with it */
+int whd_cia_led(void) { return (cia[0].ddra & 2) && !(cia[0].pra & 2); }
+
 /* the keyboard */
 #define KQ 64
 static uint8_t kq[KQ];

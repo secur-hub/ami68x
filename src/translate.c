@@ -104,6 +104,9 @@ static void chunks_recalc(uint32_t start, uint32_t end)
     }
 }
 
+/* WHDLoad's resload_ProtectSMC: sees each block's instructions before they run */
+void (*g_xlate_hook)(const insn_t *ins, uint32_t n);
+
 static block_t *translate(uint32_t pc)
 {
     static insn_t tmp[MAX_BLOCK_INSNS];
@@ -121,6 +124,7 @@ static block_t *translate(uint32_t pc)
         if (tmp[n++].flow) break;
     }
     if (n == 0) guru(c, "cannot decode code at $%08x", pc);
+    if (g_xlate_hook) g_xlate_hook(tmp, n);
 
     block_t *b = malloc(sizeof *b + n * sizeof(insn_t));
     if (!b) fatal("out of memory");

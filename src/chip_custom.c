@@ -30,6 +30,7 @@ void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);
 int g_beam_lof;                     /* VPOSR's LOF: a long frame (interlace) */
 uint16_t *chip_latch(void) { return latch; }
 uint16_t chip_dmacon(void) { return dmacon; }
+uint16_t chip_adkcon(void) { return adkcon; }
 static int bzero_flag = 1;
 
 /* ---- the beam ---- */
@@ -387,7 +388,27 @@ int x86_mem_access(const uint8_t *p, int *width)
     return -1;
 }
 
+static int chip_acc(uint32_t ga, uint8_t *b, int width, int write)
+{
+    if (write) poke(ga, b, width);
+    else {
+        for (int i = 0; i < width; i++) b[i] = (uint8_t)peek(ga + (uint32_t)i);
+        if (g_chip_log) warn("chip: read $%06x (%d bytes)", ga, width);
+    }
+    return 1;
+}
+
 int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga)
+{
+    return x86_emul_access(rip, regs, ga, chip_acc);
+}
+
+/* The x86 load or store at *rip that faulted on guest address ga, done by
+ * acc() on the bytes in memory order (as x86 stores them: the lowest byte
+ * of a register at ga); then *rip moves past it. 0 = not an instruction
+ * this knows (only mov, movzx and movsx): nothing done. */
+int x86_emul_access(uint64_t *rip, uint64_t *const regs[16], uint32_t ga,
+                    int (*acc)(uint32_t ga, uint8_t *b, int width, int write))
 {
     const uint8_t *p = (const uint8_t *)(uintptr_t)*rip, *start = p;
     int osz16 = 0, rex = 0;
@@ -436,11 +457,12 @@ int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga)
         uint64_t v = kind == STI ? imm : high8 ? (*r >> 8) : *r;
         uint8_t b[4];
         for (int i = 0; i < width; i++) b[i] = (uint8_t)(v >> (8 * i));     /* little-endian, as x86 stores it */
-        poke(ga, b, width);
+        if (!acc(ga, b, width, 1)) return 0;
     } else {
+        uint8_t b[4];
         uint32_t v = 0;
-        for (int i = 0; i < width; i++) v |= (uint32_t)peek(ga + (uint32_t)i) << (8 * i);
-        if (g_chip_log) warn("chip: read $%06x (%d bytes)", ga, width);
+        if (!acc(ga, b, width, 0)) return 0;
+        for (int i = 0; i < width; i++) v |= (uint32_t)b[i] << (8 * i);
         if (kind == LDSX) v = width == 1 ? (uint32_t)(int32_t)(int8_t)v : (uint32_t)(int32_t)(int16_t)v;
         if (kind == LD && width == 1) {
             if (high8) *r = (*r & ~0xFF00ull) | (uint64_t)(v & 0xFF) << 8;

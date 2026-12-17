@@ -1,4 +1,7 @@
 #include "util.h"
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 #include <time.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -215,6 +218,11 @@ int host_spawn_ended(intptr_t h, int *code)
     if (r == 0) return 0;
     *code = r > 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     return 1;
+}
+
+int host_mem_protect(void *p, size_t n, int mode)
+{
+    return mprotect(p, n, mode == 0 ? PROT_NONE : mode == 1 ? PROT_READ : PROT_READ | PROT_WRITE);
 }
 #endif
 

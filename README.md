@@ -1257,13 +1257,16 @@ tradotta inline.
    e la CPU come la lascia WHDLoad (eccezioni, interrupt, STOP, trace,
    access fault, FullChip), il VBL, i CIA, la tastiera, l'immagine in una
    finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), il
-   blitter con i suoi tempi, il suono della Paula, joystick, gamepad e
+   blitter con i suoi tempi, il suono della Paula (anche la modulazione di
+   `ADKCON` e il filtro del LED), joystick, gamepad e
    mouse, sui cicli di un 68000 vero: 307 prove della suite QA di WHDLoad
    passate, e alcune demo di Aminet girano. L'icona di un gioco installato
    si apre dal Workbench (doppio clic) o con `ami68x --whdload Gioco.info`:
    i suoi tooltype sono le opzioni, e il gioco parte in un altro ami68x,
    anche da un HDF o un ADF. I dati possono essere un archivio
-   (`Data=gioco.lha` o `.zip`).
+   (`Data=gioco.lha` o `.zip`). Le funzioni `resload_Protect*` e
+   `ProtectSMC`, per chi scrive le installazioni, usano le pagine
+   dell'host al posto dell'MMU.
 
 ## Struttura
 
@@ -1296,10 +1299,10 @@ src/whd_slave.c      WHDLoad: lettura e controllo degli Slave (--whdinfo)
 src/whd_resload.c    WHDLoad: modo --whdload, memoria, torre resload, Control
 src/whd_files.c      WHDLoad: funzioni resload sui file
 src/whd_patch.c      WHDLoad: Patch, PatchSeg e Relocate
-src/whd_cpu.c        WHDLoad: eccezioni, interrupt, access fault, FullChip
+src/whd_cpu.c        WHDLoad: eccezioni, interrupt, access fault, FullChip, Protect*
 src/whd_chips.c      WHDLoad: orologio, VBL, CIA, tastiera
 src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra
-src/whd_paula.c      WHDLoad: audio DMA della Paula
+src/whd_paula.c      WHDLoad: audio DMA della Paula, ADKCON, filtro
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)

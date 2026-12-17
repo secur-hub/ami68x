@@ -56,6 +56,8 @@ static const char *hw_region(uint32_t a)
 /* WHDLoad mode: a guest access outside the memory the Slave has is an
  * access fault, reported as WHDLoad does (whd_resload.c) */
 void (*g_fault_hook)(uint32_t ga, int write, int width);
+/* WHDLoad mode: a fault on a page that resload_Protect* turned off (whd_cpu.c); 1 = handled */
+int (*g_page_hook)(uint32_t ga, uint64_t *rip, uint64_t *const regs[16]);
 
 static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
 {
@@ -92,9 +94,15 @@ static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
 static int on_mmio(uintptr_t fa, uint64_t *rip, uint64_t *const regs[16])
 {
     uintptr_t base = (uintptr_t)g_mem;
+    if (g_page_hook && fa >= base && fa < base + ((uintptr_t)1 << 32) && g_page_hook((uint32_t)(fa - base), rip, regs)) return 1;
     int cia = g_cia_rd && fa >= base + 0xBFD000u && fa < base + 0xBFF000u;
     if (!cia && (fa < base + CHIP_REGS || fa >= base + CHIP_REGS + 0x1000)) return 0;
-    if (chip_mmio_x86(rip, regs, (uint32_t)(fa - base))) return 1;
+    int in = g_in_insn, ok;
+    g_in_insn = 0;                              /* what the chips do now (a blit) is not the 68000's */
+    ok = chip_mmio_x86(rip, regs, (uint32_t)(fa - base));
+    g_in_insn = in;
+    if (in && g_prot_paused) g_prot_resume();     /* the blit is over: the 68000 again */
+    if (ok) return 1;
     const uint8_t *p = (const uint8_t *)(uintptr_t)*rip;
     fprintf(stderr, "ami68x: custom chip access by a host instruction not handled: %02x %02x %02x %02x %02x %02x\n",
             p[0], p[1], p[2], p[3], p[4], p[5]);
@@ -145,7 +153,7 @@ static void install_fault_handlers(void)
 #else
     struct sigaction sa = { 0 };
     sa.sa_sigaction = on_segv;
-    sa.sa_flags = SA_SIGINFO;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;          /* a fault while one is handled (the blitter, started by a register write) */
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
 #endif

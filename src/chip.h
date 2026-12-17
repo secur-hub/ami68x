@@ -22,6 +22,8 @@ void     chip_write16(uint32_t reg, uint16_t v);
  * rbp, rsi, rdi, r8..r15) in the signal context. 1 = done, *rip moved past
  * it; 0 = not an instruction handled here. */
 int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga);
+int x86_emul_access(uint64_t *rip, uint64_t *const regs[16], uint32_t ga,
+                    int (*acc)(uint32_t ga, uint8_t *b, int width, int write));
 
 void chip_whd_reset(void);
 int  chip_irq_level(void);
@@ -33,6 +35,7 @@ extern int (*g_blit_hook)(uint32_t cycles);       /* WHDLoad mode: a blit starte
 extern int (*g_blit_busy)(void);                  /* DMACONR's BBUSY */
 extern uint16_t (*g_input_rd)(uint32_t reg);     /* WHDLoad mode: JOY0DAT, JOY1DAT, POTGOR */
 uint16_t chip_dmacon(void);                       /* DMACON as it is (no side effects) */
+uint16_t chip_adkcon(void);                       /* ADKCON */
 uint16_t *chip_latch(void);                      /* the registers as last written, by reg / 2 */            /* WHDLoad mode: the beam from the emulated clock */
 extern uint8_t (*g_cia_rd)(uint32_t ga);         /* WHDLoad mode: the CIA page ($BFD000-$BFEFFF) */
 extern void (*g_cia_wr)(uint32_t ga, uint8_t v);   /* the interrupt level INTENA/INTREQ ask for (0: none) */

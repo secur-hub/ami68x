@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <string.h>
 
 extern void (*g_fault_hook)(uint32_t ga, int write, int width);
 
@@ -159,6 +160,173 @@ static void on_fault(uint32_t ga, int write, int width)
                 c->cur ? c->cur->pc : 0);
     cpu_dump(c);
     whd_finish(100 + 24);
+}
+
+/* ---- resload_Protect*: WHDLoad's MMU, with the host's pages ----
+ *
+ * The pages an area touches lose their access on the host (none for a read
+ * protection, read only for a write protection). A fault there comes to
+ * on_page(): the x86 load or store is decoded (x86_emul_access); if the
+ * 68000 runs an instruction (g_in_insn) and its bytes meet an area that
+ * forbids it, that is WHDLoad's "Access Fault"; otherwise the access is
+ * done on the page, unprotected for that moment. An access that is not
+ * the 68000's (the blitter, the display, resload) turns the protection off
+ * until the next block (g_prot_paused). ProtectSMC is a write protection
+ * that notes who changed each byte; an instruction translated from changed
+ * bytes is "SMC detected". */
+#define NPROT 16
+enum { P_READ = 1, P_WRITE = 2, P_SMC = 4 };
+static struct { uint32_t a, n; int m; } prot[NPROT];
+static int nprot;
+static uint32_t *smc_pc;            /* ProtectSMC: by byte, the instruction that changed it (+1), 0 = not changed */
+static uint32_t smc_a, smc_n;
+extern int (*g_page_hook)(uint32_t ga, uint64_t *rip, uint64_t *const regs[16]);
+
+static int page_mode(uint32_t pg)
+{
+    int m = 0;
+    for (int i = 0; i < nprot; i++)
+        if ((uint64_t)prot[i].a < (uint64_t)pg + 0x1000 && (uint64_t)prot[i].a + prot[i].n > pg) m |= prot[i].m;
+    return m;
+}
+
+static void page_apply(uint32_t pg)
+{
+    int m = g_prot_paused ? 0 : page_mode(pg);
+    if (host_mem_protect(g_mem + pg, 0x1000, (m & P_READ) ? 0 : m ? 1 : 2) != 0)
+        fatal("mprotect failed for $%08x", pg);
+}
+
+static void area_apply(uint32_t a, uint32_t n)
+{
+    for (uint64_t pg = a & ~0xFFFu; pg < (uint64_t)a + n; pg += 0x1000) page_apply((uint32_t)pg);
+}
+
+static void prot_all(void) { for (int i = 0; i < nprot; i++) area_apply(prot[i].a, prot[i].n); }
+static void prot_resume(void) { g_prot_paused = 0; prot_all(); }
+static void prot_pause(void) { if (!g_prot_paused && nprot) { g_prot_paused = 1; prot_all(); } }
+
+/* resload: what it does to memory is WHDLoad's, never a fault */
+void whd_prot_hold(int on)
+{
+    if (!nprot) return;
+    if (on) prot_pause();
+    else prot_resume();
+}
+
+static const char *const pname[] = { "", "Read", "Write", "ReadWrite", "", "", "SMC", "SMC" };
+
+static __attribute__((noreturn)) void prot_fault(int i, uint32_t ga, int w, int write)
+{
+    cpu_t *c = &g_cpu;
+    char why[160];
+    snprintf(why, sizeof why, g_whd.it ? "%s %s $%08X, nell'area di resload_Protect%s $%X (+$%X)" : "%s %s $%08X, in the resload_Protect%s area $%X (+$%X)",
+             w == 1 ? "Byte" : w == 2 ? "Word" : "Long", write ? "Write to" : "Read from", ga, pname[prot[i].m & 7], prot[i].a, prot[i].n);
+    exc_abort(c, 2, c->pc, c->cur ? c->cur->pc : 0, why);
+}
+
+static int acc_out;                 /* the access goes on outside BaseMem and ExpMem */
+
+static int in_mem(uint32_t pg)
+{
+    uint32_t s, e;
+    int k = whd_area(pg, &s, &e);
+    return k == 1 || k == 2;
+}
+
+static int prot_acc(uint32_t ga, uint8_t *b, int w, int write)
+{
+    uint32_t p0 = ga & ~0xFFFu, p1 = (ga + (uint32_t)w - 1) & ~0xFFFu;
+    if (!in_mem(p0) || !in_mem(p1)) { acc_out = 1; return 0; }
+    if (g_in_insn) {
+        int need = write ? (P_WRITE | P_SMC) : P_READ;
+        for (int i = 0; i < nprot; i++)
+            if ((prot[i].m & need) && (uint64_t)ga < (uint64_t)prot[i].a + prot[i].n && (uint64_t)ga + (uint32_t)w > prot[i].a) {
+                if (prot[i].m != P_SMC) prot_fault(i, ga, w, write);
+                for (int k = 0; k < w; k++)             /* SMC: the write is allowed, and noted */
+                    if (ga + (uint32_t)k - smc_a < smc_n) smc_pc[ga + (uint32_t)k - smc_a] = (g_cpu.cur ? g_cpu.cur->pc : 0) + 1;
+            }
+    }
+    host_mem_protect(g_mem + p0, p1 - p0 + 0x1000, 2);
+    if (write) memcpy(g_mem + ga, b, (size_t)w);
+    else memcpy(b, g_mem + ga, (size_t)w);
+    page_apply(p0);
+    if (p1 != p0) page_apply(p1);
+    return 1;
+}
+
+static int on_page(uint32_t ga, uint64_t *rip, uint64_t *const regs[16])
+{
+    if (!nprot || g_prot_paused || !in_mem(ga & ~0xFFFu) || !page_mode(ga & ~0xFFFu)) return 0;
+    if (g_in_insn) {
+        acc_out = 0;
+        if (x86_emul_access(rip, regs, ga, prot_acc)) return 1;
+        if (acc_out) return 0;                          /* past BaseMem: the usual fault */
+    }
+    prot_pause();                                        /* not the 68000's, or not a plain load or store: retried */
+    return 1;
+}
+
+static void smc_check(const insn_t *in, uint32_t n)
+{
+    if (!smc_pc) return;
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t a = in[i].pc; a < in[i].next; a++)
+            if (a - smc_a < smc_n && smc_pc[a - smc_a]) {
+                fprintf(stderr, g_whd.it ? "WHDLoad: TDREASON_SMC: codice automodificante: l'istruzione a $%08X è stata cambiata dall'istruzione a $%08X\n"
+                                         : "WHDLoad: TDREASON_SMC: self-modifying code: the instruction at $%08X was changed by the instruction at $%08X\n",
+                        in[i].pc, smc_pc[a - smc_a] - 1);
+                cpu_dump(&g_cpu);
+                whd_finish(100 + 29);
+            }
+}
+
+static __attribute__((noreturn)) void bad_args(const char *fn, const char *what)
+{
+    fprintf(stderr, g_whd.it ? "WHDLoad: TDREASON_ILLEGALARGS: argomenti inaccettabili per resload_%s: %s\n"
+                             : "WHDLoad: TDREASON_ILLEGALARGS: unacceptable arguments for resload_%s: %s\n", fn, what);
+    whd_finish(100 + 21);
+}
+
+/* resload_ProtectRead (mode 1), ProtectWrite (2), ProtectReadWrite (3), ProtectSMC (4): D0 length, A0 address */
+int whd_Protect(cpu_t *c, int mode)
+{
+    uint32_t n = c->d[0], a = c->a[0], s, e;
+    const char *fn = g_whd.fn, *it = NULL, *en = NULL;
+    uint32_t ssp = (c->sr_hi & 0x2000) ? c->a[7] : c->other_sp;
+    int k = whd_area(a, &s, &e);
+    if (!n) { it = "la lunghezza è 0"; en = "the length is 0"; }
+    else if ((k != 1 && k != 2) || (uint64_t)a + n > e) { it = "l'area non è tutta nella BaseMem o nella ExpMem"; en = "the area is not all inside BaseMem or ExpMem"; }
+    else if (nprot >= NPROT) { it = "ci sono già 16 aree protette"; en = "16 areas are protected already"; }
+    else if ((mode == P_SMC && nprot) || smc_pc) { it = "ProtectSMC non va con altre protezioni"; en = "ProtectSMC does not go with other protections"; }
+    else if ((uint64_t)(ssp & ~0xFFFu) < (uint64_t)a + n && (uint64_t)(ssp & ~0xFFFu) + 0x1000 > a) {
+        it = "l'area tocca la pagina dove punta l'SSP"; en = "the area meets the page the SSP points to";
+    }
+    if (it) bad_args(fn, g_whd.it ? it : en);
+    prot[nprot].a = a; prot[nprot].n = n; prot[nprot].m = mode;
+    nprot++;
+    if (mode == P_SMC) {
+        smc_pc = calloc(n, sizeof *smc_pc);
+        if (!smc_pc) fatal("out of memory");
+        smc_a = a; smc_n = n;
+        g_xlate_hook = smc_check;
+    }
+    g_page_hook = on_page;
+    g_prot_resume = prot_resume;
+    area_apply(a, n);
+    return 1;
+}
+
+int whd_ProtectRemove(cpu_t *c)
+{
+    uint32_t n = c->d[0], a = c->a[0];
+    int i = 0;
+    while (i < nprot && !(prot[i].a == a && prot[i].n == n)) i++;
+    if (i == nprot) bad_args(g_whd.fn, g_whd.it ? "nessuna area protetta è proprio questa" : "no protected area is exactly this one");
+    if (prot[i].m == P_SMC) { free(smc_pc); smc_pc = NULL; smc_n = 0; g_xlate_hook = NULL; }
+    prot[i] = prot[--nprot];
+    area_apply(a, n);                                    /* what the other areas still want */
+    return 1;
 }
 
 static void protect(uint32_t a, uint32_t end)

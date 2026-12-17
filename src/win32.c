@@ -92,6 +92,12 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
     return p ? p : MAP_FAILED;
 }
 
+int host_mem_protect(void *p, size_t n, int mode)
+{
+    DWORD old;
+    return VirtualProtect(p, n, mode == 0 ? PAGE_NOACCESS : mode == 1 ? PAGE_READONLY : PAGE_READWRITE, &old) ? 0 : -1;
+}
+
 int munmap(void *addr, size_t len) { (void)len; return VirtualFree(addr, 0, MEM_RELEASE) ? 0 : -1; }
 
 int mprotect(void *addr, size_t len, int prot)

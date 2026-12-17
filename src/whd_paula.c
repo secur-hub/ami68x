@@ -13,9 +13,12 @@
  *
  * The samples are made in emulated time, at the host's rate, into a ring
  * the host audio thread empties (SDL); time is kept in step with the host
- * every frame (whd_chips.c), so they come at the right speed. Not done:
- * ADKCON's modulation (one channel driving another's period or volume),
- * Paula's low-pass filter (the LED).
+ * every frame (whd_chips.c), so they come at the right speed.
+ * ADKCON: a channel that modulates the next one (USExVy, USExPy) is not
+ * heard; each of its words lasts one period and goes to the next channel's
+ * volume (bits 6-0) or period, the two by turns when both are on (volume
+ * first). The low-pass filter: with the power LED on (CIA-A PA1 low), a
+ * 2-pole Butterworth at 3275 Hz, as on the A500 and A1200.
  * AMI68X_AUDIO=none: nothing to the host; AMI68X_WHDWAV=file.wav: all the
  * sound into a WAV file, in emulated time (tests). */
 #include "whd.h"
@@ -24,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #ifdef HAVE_SDL
 #include <SDL.h>
 #endif
@@ -40,6 +44,7 @@ typedef struct {
     int8_t sample;
     int man_pending;                    /* DMA off: a word written to AUDxDAT waits */
     uint16_t man_word;
+    int modsel;                         /* modulating volume and period: 1 = the next word is a period */
 } chan_t;
 
 static chan_t ch[4];
@@ -49,6 +54,32 @@ static uint16_t *R;
 static uint64_t done;                   /* emulated time made into sound (CPU cycles) */
 static uint64_t out_frac;               /* cycles * rate, to the next output sample */
 static int rate = 44100;
+
+/* the LED filter: a biquad for each side (RBJ's low-pass, Q = 1/sqrt 2) */
+static double fb0, fb1, fb2, fa1, fa2, fz[2][2];
+
+static void filter_setup(void)
+{
+    double w = 2 * 3.14159265358979 * 3275.0 / rate, cs = cos(w), al = sin(w) / (2 * 0.70710678118655), a0 = 1 + al;
+    fb0 = (1 - cs) / 2 / a0; fb1 = (1 - cs) / a0; fb2 = fb0;
+    fa1 = -2 * cs / a0; fa2 = (1 - al) / a0;
+}
+
+static double filter(int side, double x)
+{
+    double y = fb0 * x + fz[side][0];                /* transposed direct form II */
+    fz[side][0] = fb1 * x - fa1 * y + fz[side][1];
+    fz[side][1] = fb2 * x - fa2 * y;
+    return y;
+}
+
+/* what channel n does to the next one: 1 volume, 2 period, 3 both */
+static int modulates(int n)
+{
+    if (n == 3) return 0;
+    uint16_t a = chip_adkcon();
+    return (a >> n & 1) | (a >> (n + 4) & 1) << 1;
+}
 
 /* the ring the host thread empties: stereo 16-bit frames */
 #define RING 16384
@@ -140,16 +171,29 @@ static void next_word(int n)
     } else c->byte = 2;
 }
 
+/* channel n's word goes to the next channel's volume or period */
+static void modulate(int n, int mod)
+{
+    chan_t *c = &ch[n];
+    int per = mod == 2 || (mod == 3 && c->modsel);
+    if (per) REG(0x0A6 + (n + 1) * 16) = c->word;
+    else REG(0x0A8 + (n + 1) * 16) = c->word & 0x7F;
+    if (mod == 3) c->modsel ^= 1;
+}
+
 /* colour clocks go by on channel n */
 static void chan_run(int n, uint32_t cc)
 {
     chan_t *c = &ch[n];
     int on = dma_on(n);
+    int mod = modulates(n);
     if (on && !c->on) {                            /* DMA started: the first block */
         c->on = 1;
+        c->modsel = 0;
         reload(n);
         next_word(n);
         c->acc = 0;
+        if (mod) modulate(n, mod);
     } else if (!on && c->on) {
         c->on = 0;
         c->byte = 2;
@@ -161,8 +205,16 @@ static void chan_run(int n, uint32_t cc)
     c->acc += cc;
     while (c->acc >= per) {
         c->acc -= per;
-        if (c->byte == 0) c->byte = 1;
-        else next_word(n);
+        if (c->byte == 0 && !mod) c->byte = 1;
+        else {
+            next_word(n);
+            if (mod && c->byte == 0) {               /* a word for the next channel */
+                modulate(n, mod);
+                per = REG(0x0A6 + n * 16);
+                if (c->on && per < 124) per = 124;
+                if (per < 1) per = 1;
+            }
+        }
         if (c->byte == 2) break;
     }
     c->sample = c->byte == 2 ? 0 : (int8_t)(c->byte == 0 ? c->word >> 8 : c->word & 0xFF);
@@ -190,12 +242,15 @@ void whd_paula_run(uint64_t now)
         out_frac = out_frac + need * rate - CPU_HZ;
         int32_t a = 0, b = 0;
         for (int n = 0; n < 4; n++) {
+            if (modulates(n)) continue;                /* a modulator is not heard */
             int v = REG(0x0A8 + n * 16) & 0x7F;
             if (v > 64) v = 64;
             int32_t s = ch[n].sample * v;              /* -8192..8128 */
             if (n == 0 || n == 3) a += s; else b += s;
         }
         int32_t l = (a * 3 + b) * 3 / 4, r = (b * 3 + a) * 3 / 4;   /* 3/4 to its side, 1/4 across */
+        if (whd_cia_led()) { l = (int32_t)lrint(filter(0, l)); r = (int32_t)lrint(filter(1, r)); }
+        else fz[0][0] = fz[0][1] = fz[1][0] = fz[1][1] = 0;
         l = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
         r = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
         put((int16_t)l, (int16_t)r);
@@ -218,6 +273,7 @@ void whd_paula_write(uint32_t reg, uint16_t v)
 void whd_paula_setup(void)
 {
     R = chip_latch();
+    filter_setup();
     memset(ch, 0, sizeof ch);
     for (int n = 0; n < 4; n++) ch[n].byte = 2;
     const char *w = getenv("AMI68X_WHDWAV"), *mode = getenv("AMI68X_AUDIO");
@@ -254,7 +310,8 @@ uint64_t whd_paula_next(void)
         uint32_t per = REG(0x0A6 + n * 16);
         if (c->on && per < 124) per = 124;
         if (per < 1) per = 1;
-        uint64_t cc = (per > c->acc ? per - c->acc : 1) + (c->byte == 0 ? per : 0) + (c->on ? (uint64_t)c->left * 2 * per : 0);
+        int words = modulates(n) ? 1 : 2;               /* a modulator's word lasts one period */
+        uint64_t cc = (per > c->acc ? per - c->acc : 1) + (c->byte == 0 && words == 2 ? per : 0) + (c->on ? (uint64_t)c->left * words * per : 0);
         uint64_t t = done + cc * 2;
         if (t < best) best = t;
     }

@@ -218,7 +218,7 @@ without custom chips.
 | `resload_FlushCache`, `SetCACR`, `SetCPU`, `Delay` | 5 / - / - / 1 | M2 (no effect, or nearly) |
 | `resload_DiskLoad`, `DiskLoadDev` | 1 | M2 |
 | `resload_Decrunch`, `LoadFileDecrunch`, `GetFileSizeDec` | 5 / 3 / 1 | M3 |
-| `resload_Protect*`, `ProtectSMC` | 30+ | later (needs checks on every access) |
+| `resload_Protect*`, `ProtectSMC` | 30+ | after M8 (§18, with the host's pages) |
 | `resload_VSNPrintF`, `Log` | - | M2 |
 | `resload_ReadJoyPort` | 1 | M5 |
 | `resload_LoadKick`, `Delta`, `GetCustom` | - | later |
@@ -252,7 +252,8 @@ naming the missing function, as ami68x does with the libraries.
   `..`, leading `/`, `:`); a `SaveFile` cannot get out of there. A malformed
   Slave is refused before any of its code runs.
 - **MMU functions** (`resload_Protect*`): without an MMU they must be checked
-  on every access; better left for later.
+  on every access; done after M8 with the host's pages, which are the MMU
+  (§18).
 - **Kickemu**: games that ask for `kick13`/`kick31` want an original ROM;
   ami68x cannot provide one.
 
@@ -269,7 +270,8 @@ naming the missing function, as ami68x does with the libraries.
 | **M7** ✅ | blitter timing (`BBUSY`, the `BLIT` interrupt), Paula audio DMA, joystick, gamepad and mouse (§15) | `tests/whd/blitpaula.s`; the WAV measured |
 | **M8** ✅ | real demos from Aminet; the 68000's cycles; compatibility matrix; `WHDLoad` icons from the Workbench and the Shell (§16) | `blitpaula.s` measures the cycles; an icon with tool types started from the host, the Workbench and the Shell |
 | after M8 ✅ | `Data=` as an LhA/Zip archive; games installed on disk images (§17) | QA tests 6300-6448, 6600, 6610; an HDF from `tools/mkadf.py` |
-| later | AGA, JIT in WHDLoad mode, `resload_Protect*`, `ADKCON`, kickemu with the user's ROM | |
+| after M8 ✅ | `resload_Protect*` and `ProtectSMC` with the host's pages; `ADKCON` modulation and the LED's filter (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` with the WAV measured |
+| later | AGA, JIT in WHDLoad mode, kickemu with the user's ROM | |
 
 M1-M3 need no custom chips and already give a tested subsystem. M4-M7 are
 the bulk. I propose starting with M1.
@@ -378,7 +380,7 @@ same messages. Files are looked up ignoring case; Amiga protection is
 emulated with the host permissions.
 With M3 (§11) also Decrunch, LoadFileDecrunch and GetFileSizeDec.
 Not yet: ReadJoyPort (M5),
-the Protect* functions (they need the MMU), LoadKick and Delta. A Slave
+the Protect* functions (they need the MMU: they came after M8, §18), LoadKick and Delta. A Slave
 that calls them stops with a message that says in which milestone they
 will come.
 
@@ -690,7 +692,7 @@ left, 1 and 2 right (a quarter of each side goes to the other, for
 headphones). Samples are made on the emulated time, at the host's rate, and
 an SDL thread plays them; time is kept in step with the host every frame,
 so they come at the right speed. `ADKCON` modulation and the low-pass
-filter (the LED) are not there yet. `AMI68X_AUDIO=none` plays nothing;
+filter (the LED) came after M8 (§18). `AMI68X_AUDIO=none` plays nothing;
 `AMI68X_WHDWAV=file.wav` writes all the sound to a WAV, on the emulated
 time (tests).
 
@@ -833,3 +835,49 @@ Tests:
   Shell (`CD DH0:Gioco` + `WHDLoad Slave=...`); the frame saved by the game
   comes back on the HDF, read with `xdftool`, and the file system stays
   clean.
+
+## 18. After M8: `resload_Protect*` and `ADKCON`
+
+Code: `src/whd_cpu.c` (the protected areas), `x86_emul_access` in
+`src/chip_custom.c`, `g_page_hook` in `src/main.c`, `host_mem_protect` in
+`src/util.c` and `src/win32.c`; `src/whd_paula.c` (modulation and filter).
+
+**Protected areas.** WHDLoad uses the 68030-68060's MMU; ami68x uses the
+host's. `resload_ProtectRead`, `ProtectWrite` and `ProtectReadWrite` take
+the host access away from the 4 KB pages the area touches (none for
+reading, read only for writing). An access to one of those pages faults
+into the handler: the x86 instruction (an interpreter `mov`, `movzx` or
+`movsx`) is decoded; if the 68000 is running an instruction and its bytes
+meet an area that forbids it, that is WHDLoad's "Access Fault" exception
+(`TDREASON_EXCEPTION`, with the area, the address and the instruction);
+otherwise the access is done on the page, unprotected for that moment, and
+the program goes on. So accesses next to the area (in the same page but
+outside it) work, as with the MMU. Accesses that are not the 68000's (the
+blitter, the display, audio DMA, the resload functions) are not checked:
+the protection is off until the next block. At most 16 areas, inside
+BaseMem or ExpMem and not on the SSP's page; `ProtectRemove` wants exactly
+an area protected before; otherwise `TDREASON_ILLEGALARGS`, as in WHDLoad.
+
+`resload_ProtectSMC` write-protects the area and notes who changes each
+byte (the write goes on); an instruction translated from changed bytes is
+self-modifying code: `TDREASON_SMC`, with the instruction and the one that
+changed it. It does not go with other protections, as in WHDLoad. As on
+the 68040 and 68060, instruction fetches are not checked.
+
+**`ADKCON`.** A channel that modulates another (`USExVy`, `USExPy`) is not
+heard; each of its words lasts one period and goes to the next channel's
+volume (bits 6-0) or period, by turns when both are on (volume first).
+**The filter.** With the LED on (CIA-A PA1 low) the sound goes through a
+2-pole Butterworth low-pass at 3275 Hz, as on the A500 and A1200.
+
+Tests:
+
+- `tests/whd/protect.s`: accesses next to the areas that go on, the blitter
+  writing in a protected area, `ProtectRemove`, code copied before
+  `ProtectSMC` that runs; and the cases that must stop it: a write, a read
+  and a byte inside the areas (`Access Fault`), the area on the stack's
+  page and a wrong `ProtectRemove` (`ILLEGALARGS`), changed code run
+  (`SMC`); under Windows too (wine);
+- `tests/whd/audio.s` with `tests/wavmod.py`: the periods and volumes by
+  turns measured in the WAV, the modulating channel silent, the filter
+  rounding the square wave without changing its frequency.

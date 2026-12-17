@@ -503,8 +503,7 @@ static int r_Install(cpu_t *c)
 static int r_later(cpu_t *c)
 {
     static const struct { const char *fn, *ms; } m[] = {
-        { "ProtectRead", "MMU" }, { "ProtectReadWrite", "MMU" }, { "ProtectWrite", "MMU" },
-        { "ProtectRemove", "MMU" }, { "ProtectSMC", "MMU" }, { "LoadKick", "Kickstart" }, { "Delta", "WDelta" },
+        { "LoadKick", "Kickstart" }, { "Delta", "WDelta" },
     };
     char what[64];
     snprintf(what, sizeof what, "resload_%s", g_whd.fn);
@@ -513,12 +512,17 @@ static int r_later(cpu_t *c)
     not_yet(what, "?");
 }
 
+static int r_ProtectRead(cpu_t *c) { return whd_Protect(c, 1); }
+static int r_ProtectWrite(cpu_t *c) { return whd_Protect(c, 2); }
+static int r_ProtectReadWrite(cpu_t *c) { return whd_Protect(c, 3); }
+static int r_ProtectSMC(cpu_t *c) { return whd_Protect(c, 4); }
+
 typedef int (*rfn)(cpu_t *);
 static const rfn fns[T_COUNT] = {
     r_Install, r_Abort, whd_LoadFile, whd_SaveFile, r_SetCACR, whd_ListFiles, whd_Decrunch, whd_LoadFileDecrunch,
     r_FlushCache, whd_GetFileSize, whd_DiskLoad, whd_DiskLoadDev, r_CRC16, r_Control, whd_SaveFileOffset,
-    r_later, r_later, r_later, r_later, whd_LoadFileOffset, whd_Relocate,
-    r_Delay, whd_DeleteFile, r_later, r_SetCPU, whd_Patch, r_later, r_later, whd_GetFileSizeDec,
+    r_ProtectRead, r_ProtectReadWrite, r_ProtectWrite, whd_ProtectRemove, whd_LoadFileOffset, whd_Relocate,
+    r_Delay, whd_DeleteFile, r_ProtectSMC, r_SetCPU, whd_Patch, r_later, r_later, whd_GetFileSizeDec,
     whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_ReadJoyPort,
 };
 /* functions that keep every register (autodoc NOTEs) */
@@ -541,7 +545,12 @@ static int dispatch(cpu_t *c, uint32_t id)
     if (g_whd.trace && !again)
         fprintf(stderr, "[whd] resload_%s(d0=$%X d1=$%X d2=$%X a0=$%X a1=$%X a2=$%X) from $%08X\n", fnames[i],
                 c->d[0], c->d[1], c->d[2], c->a[0], c->a[1], c->a[2], rd32(c->a[7]));
+    int in = g_in_insn;
+    g_in_insn = 0;                                    /* resload_Protect*: what resload does is WHDLoad's */
+    whd_prot_hold(1);
     int r = fns[i](c);
+    whd_prot_hold(0);
+    g_in_insn = in;
     if (keep_all[i]) { c->d[0] = save[0]; c->d[1] = save[1]; c->a[0] = save[2]; c->a[1] = save[3]; }
     else { c->n = (int32_t)c->d[0] < 0; c->z = c->d[0] == 0; c->v = c->c = 0; }   /* condition codes from D0.L */
     if (g_whd.trace && !(i == 21 && g_whd.delay_end)) fprintf(stderr, "[whd]   = d0=$%X d1=$%X\n", c->d[0], c->d[1]);
