@@ -20,9 +20,13 @@
  *    colour register writes from the copper in the middle of a line take
  *    effect from their position; interlace (LACE) with long and short
  *    frames.
- * The frame shown covers lines $1C-$137 and lores positions $70-$1CF
- * (352 x 284, a little overscan around the standard 320 x 256), in hires
- * pixels and two rows a line: 704 x 568.
+ * The beam (whd_chips.c): PAL 313 lines, NTSC 263, or HTOTAL and VTOTAL
+ * with BEAMCON0 VARBEAMEN. At 15 kHz the frame shown covers lines from $1C
+ * and lores positions $70-$1CF (352 x 284 PAL, a little overscan around the
+ * standard 320 x 256), in hires pixels and two rows a line: 704 x 568, NTSC
+ * 704 x 470. At 31 kHz (productivity, VGA) the line between the horizontal
+ * blanking (HBSTOP-HBSTRT) and the lines between the vertical one (with
+ * VARVBEN), in super hires pixels and a row a line: 640 x 480 or so.
  *
  * No window with AMI68X_WHDNODISP=1 or without a display;
  * AMI68X_WHDSHOT="frame:file.bmp,..." saves frames (tests). */
@@ -35,13 +39,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FW 704
-#define FH 568
-#define X0 0x70                       /* first lores position shown */
-#define Y0 0x1C                       /* first line shown */
-#define LINES 313
+#define FWMAX 1216
+#define FHMAX 1152
 
-static uint32_t fb[FW * FH];
+/* the view: what part of the frame the picture shows, and how big. At
+ * 15 kHz lores positions $70-$1CF and lines from $1C, in hires pixels, two
+ * rows a line (704 x 568 PAL, 704 x 470 NTSC); at 31 kHz (BEAMCON0
+ * VARBEAMEN, lines under 150 colour clocks) the whole line between the
+ * horizontal blanking, in super hires pixels, a row a line. */
+static int vx0 = 0x70;                /* first lores position shown */
+static int vy0 = 0x1C;                /* first line shown */
+static int lpx = 2;                   /* picture pixels a lores pixel: 2 or 4 */
+static int rpl = 2;                   /* picture rows a line: 2 or 1 */
+static int FW = 704, FH = 568;        /* the picture */
+
+static uint32_t fb[FWMAX * FHMAX];
 static disp_t *win;
 static int headless;
 static uint64_t frame_no;
@@ -92,12 +104,13 @@ static void cop_line(int line)
 {
     int h = 0;
     nev = 0;
-    while (cop_run && h < 226) {
+    int hend = (int)g_whd_line_cc - 1;
+    while (cop_run && h < hend) {
         if (!(dmacon() & DMACON_EN) || !(dmacon() & COPEN)) break;
         if (cop_wait) {
             int t = h;
-            while (t < 226 && !beam_ge(line, t, cop_ir1, cop_ir2)) t += 2;
-            if (t >= 226) break;                       /* on the next line */
+            while (t < hend && !beam_ge(line, t, cop_ir1, cop_ir2)) t += 2;
+            if (t >= hend) break;                      /* on the next line */
             h = t + 2;
             cop_wait = 0;
             continue;
@@ -130,6 +143,7 @@ static void cop_line(int line)
 static void on_write(uint32_t reg, uint16_t v)
 {
     whd_paula_write(reg, v);
+    if (reg == 0x034) whd_input_potgo(v);
     if (reg >= 0x180 && reg < 0x1C0) pal_write((int)(reg - 0x180) / 2, v);
     else if (reg == 0x1E4) diwhigh_on = 1;
     else if (reg == 0x08E || reg == 0x090) diwhigh_on = 0;
@@ -243,10 +257,10 @@ static void pal_write(int n, uint16_t v)
     if (i < 32 && !(c3 & 0x200)) pal12[i] = v;
 }
 
-static uint8_t pix[FW];                        /* playfield colour index by hires position */
-static uint8_t pf1v[FW], pf2v[FW];             /* dual playfield: each one's index */
-static uint8_t spc[FW];                        /* sprite colour index (0: none) */
-static int8_t spp[FW];                         /* its pair (priority), -1: none */
+static uint8_t pix[FWMAX];                     /* playfield colour index by picture pixel */
+static uint8_t pf1v[FWMAX], pf2v[FWMAX];       /* dual playfield: each one's index */
+static uint8_t spc[FWMAX];                     /* sprite colour index (0: none) */
+static int8_t spp[FWMAX];                      /* its pair (priority), -1: none */
 
 static void render_line(int line)
 {
@@ -255,7 +269,7 @@ static void render_line(int line)
     uint16_t con3 = REG(0x106), con4 = aga ? REG(0x10C) : 0x0011;   /* BPLCON3: ECS Denise has it too */
     int ecsena = con0 & 1;                              /* BPLCON3's border bits count with ECSENA */
     int bpu = (con0 >> 12) & 7, hires = (con0 >> 15) & 1, ham = (con0 >> 11) & 1, dpf = (con0 >> 10) & 1;
-    int shres = aga && (con0 & 0x40);
+    int shres = (con0 & 0x40) != 0;                     /* super hires: ECS Denise has it too */
     if (aga && (con0 & 0x10)) bpu = 8;                  /* BPU3 */
     if (!aga && bpu > 6) bpu = 6;
     if (bpu > 8) bpu = 8;
@@ -290,16 +304,18 @@ static void render_line(int line)
             uint32_t pt = (uint32_t)REG(0x0E0 + p * 4) << 16 | (REG(0x0E2 + p * 4) & 0xFFFE);
             int scroll = (p & 1) ? (con1 >> 4) & 15 : con1 & 15;           /* odd planes (1, 3, 5, 7): PF1 */
             if (aga) scroll |= ((p & 1) ? (con1 >> 14) & 3 : (con1 >> 10) & 3) << 4;   /* AGA: 64 pixels */
-            int x = (first + scroll - X0) * 2;                              /* hires position */
+            int x = (first + scroll - vx0) * lpx;                           /* picture position */
+            int pw = lpx >> res;                       /* picture pixels a pixel: 0 = one in two (super hires at 15 kHz) */
             for (int w = 0; w < words; w++) {
                 uint16_t d = pt + (uint32_t)w * 2 < CHIP_SIZE ? (uint16_t)rd16(pt + (uint32_t)w * 2) : 0;
                 if (!d) continue;
                 for (int b = 0; b < 16; b++) {
                     if (!(d & (0x8000 >> b))) continue;
                     int i = w * 16 + b;
-                    if (res == 1) { int hx = x + i; if (hx >= 0 && hx < FW) pix[hx] |= (uint8_t)(1 << p); }
-                    else if (res == 2) { int hx = x + i / 2; if (!(i & 1) && hx >= 0 && hx < FW) pix[hx] |= (uint8_t)(1 << p); }   /* super hires: one in two */
-                    else { int hx = x + i * 2; if (hx >= 0 && hx + 1 < FW) { pix[hx] |= (uint8_t)(1 << p); pix[hx + 1] |= (uint8_t)(1 << p); } }
+                    if (!pw && (i & 1)) continue;
+                    int hx = x + ((i * lpx) >> res);
+                    for (int q = 0; q < (pw ? pw : 1); q++)
+                        if (hx + q >= 0 && hx + q < FW) pix[hx + q] |= (uint8_t)(1 << p);
                 }
             }
             int16_t mod = (int16_t)REG((p & 1) ? 0x10A : 0x108);
@@ -310,7 +326,7 @@ static void render_line(int line)
         }
     }
     /* the window: outside it, the background */
-    int wl = (hstart - X0) * 2, wr = (hstop - X0) * 2;
+    int wl = (hstart - vx0) * lpx, wr = (hstop - vx0) * lpx;
     if (!inwin) { wl = 0; wr = 0; }
     for (int x = 0; x < FW; x++) if (x < wl || x >= wr) pix[x] = 0;
     if (dpf) for (int x = 0; x < FW; x++) {
@@ -323,7 +339,7 @@ static void render_line(int line)
     memset(spp, -1, sizeof spp);
     int pf1p = con2 & 7, pf2p = (con2 >> 3) & 7;
     int ebank = ((con4 >> 4) & 15) * 16, obank = (con4 & 15) * 16;
-    int spres = aga ? (con3 >> 6) & 3 : 0, sw = spres >= 2 ? 1 : 2;   /* hires pixels a sprite pixel */
+    int spres = aga ? (con3 >> 6) & 3 : 0, sw = (spres >= 2 ? 1 : 2) * lpx / 2;   /* picture pixels a sprite pixel */
     for (int n = 6; n >= 0; n -= 2) {                  /* sprite 0 in front: drawn last */
         spr_t *s = &spr[n], *o = &spr[n + 1];
         int pair = n / 2;
@@ -343,7 +359,7 @@ static void render_line(int line)
                     if (!c) continue;
                     col = (k ? obank : ebank) + pair * 4 + c;
                 }
-                int hx = (t->hstart + 1 - X0) * 2 + t->hfine + b * sw;
+                int hx = (t->hstart + 1 - vx0) * lpx + t->hfine * lpx / 2 + b * sw;
                 for (int q = 0; q < sw; q++)
                     if (hx + q >= 0 && hx + q < FW) { spc[hx + q] = (uint8_t)col; spp[hx + q] = (int8_t)pair; }
             }
@@ -351,8 +367,8 @@ static void render_line(int line)
     }
     /* colours, with the copper's writes at their place */
     int e = 0;
-    int rows = 2, row0 = (line - Y0) * 2;
-    if (con0 & 4) { rows = 1; row0 = (line - Y0) * 2 + field; }   /* interlace */
+    int rows = rpl, row0 = (line - vy0) * rpl;
+    if ((con0 & 4) && rpl == 2) { rows = 1; row0 += field; }   /* interlace */
     uint32_t *out = row0 >= 0 && row0 < FH ? fb + (size_t)row0 * FW : NULL;
     uint32_t hold = cpal[0];
     int pf2of = 8, bplam = 0, killehb = 0;
@@ -361,7 +377,7 @@ static void render_line(int line)
         pf2of = off[(con3 >> 10) & 7]; bplam = con4 >> 8; killehb = (con2 >> 9) & 1;
     }
     for (int x = 0; x < FW; x++) {
-        int hpos = (X0 * 2 + x) / 4;                    /* colour clock of this hires pixel */
+        int hpos = (vx0 * lpx + x) / (2 * lpx);         /* colour clock of this pixel */
         while (e < nev && ev[e].h <= hpos) { chip_write16(ev[e].reg, ev[e].val); e++; }
         if (!out) continue;
         uint8_t v = pix[x];
@@ -414,15 +430,51 @@ static void render_line(int line)
 
 /* ---- the frame ---- */
 
+/* the view of the frame about to start, from the beam's geometry; the
+ * window follows its size */
+static void view(void)
+{
+    uint16_t bc = REG(0x1DC);
+    int lines = (int)g_whd_lines + (g_beam_lof ? 0 : 1);   /* a long frame's */
+    int nx0, ny0, nl, nr, nw, nh;
+    if (g_whd_line_cc < 150) {                         /* 31 kHz */
+        /* the blanking goes from HBSTRT to HBSTOP (around the line's end
+         * when HBSTRT is the larger), from VBSTRT to VBSTOP with VARVBEN */
+        int cc0 = 0, cc1 = (int)g_whd_line_cc;
+        int hbs = REG(0x1C4) & 0xFF, hbe = REG(0x1C6) & 0xFF;
+        if (hbe < cc1 && hbs != hbe) { cc0 = hbe; if (hbs > hbe && hbs < cc1) cc1 = hbs; }
+        int l0 = 0, l1 = lines;
+        int vbs = REG(0x1CC) & 0x7FF, vbe = REG(0x1CE) & 0x7FF;
+        if ((bc & 0x1000) && vbe < lines && vbs != vbe) { l0 = vbe; if (vbs > vbe && vbs < lines) l1 = vbs; }
+        nx0 = cc0 * 2; ny0 = l0; nl = 4; nr = 1;
+        nw = (cc1 - cc0) * 8; nh = l1 - l0;
+    } else {
+        nx0 = 0x70; ny0 = 0x1C; nl = 2; nr = 2;
+        nw = 704; nh = (lines - ny0) * 2;
+        if (nh > 568) nh = 568;
+    }
+    if (nw > FWMAX) nw = FWMAX;
+    if (nh > FHMAX) nh = FHMAX;
+    if (nw < 64) nw = 64;
+    if (nh < 32) nh = 32;
+    vx0 = nx0; vy0 = ny0; lpx = nl; rpl = nr;
+    if (nw != FW || nh != FH) {
+        FW = nw; FH = nh;
+        memset(fb, 0, sizeof fb);
+        if (win) disp_resize(win, FW, FH);
+    }
+}
+
 void whd_display_line(int line)
 {
     if (line == 0) {                                   /* a new frame: the copper from COP1LC, sprites again */
+        view();
         cop_jump(1);
         for (int n = 0; n < 8; n++) spr[n].state = 0;
     }
     cop_line(line);
     spr_dma(line);
-    if (line >= Y0 && line < Y0 + FH / 2) render_line(line);
+    if (line >= vy0 && (line - vy0) * rpl < FH) render_line(line);
     else for (int i = 0; i < nev; i++) chip_write16(ev[i].reg, ev[i].val);   /* off the picture: the colours all the same */
 }
 
@@ -454,6 +506,7 @@ void whd_display_setup(void)
 {
     R = chip_latch();
     g_chip_wr_hook = on_write;
+    view();
     const char *s = getenv("AMI68X_WHDSHOT");
     while (s && *s && nshot < MAXSHOT) {                /* "frame:file.bmp,frame:file.bmp..." */
         char *end;

@@ -10,7 +10,17 @@
  * the second button (those keys then do not reach the keyboard). The
  * directions in JOY1DAT as the hardware encodes them, fire on CIA-A PRA
  * bit 7, the second button on POTGOR's DATRY (bit 14).
- * resload_ReadJoyPort reads the same (g_whd.joy, g_whd.mouse).
+ * A game controller on the host (or a joystick with 4 buttons or more) is a
+ * CD32 pad: A red, B blue, X yellow, Y green, the shoulders reverse and
+ * forward, Start play. Its seven buttons come out the way the pad sends
+ * them: with POTGO driving pin 5 low (OUTRX set, DATRX clear) the pad
+ * latches them, each rising edge of the fire line driven by CIA-A (DDRA
+ * and PRA bit 7) shifts out the next one on pin 9 (POTGOR DATRY, low:
+ * pressed): blue, red, yellow, green, forward, reverse, play, then a high
+ * bit and low ones, which is how programs (lowlevel.library, the CD32
+ * Slaves' ReadJoypad.s) tell a pad from a joystick.
+ * resload_ReadJoyPort reads the same (g_whd.joy, g_whd.mouse; RJP_TYPE_GAMECTRL
+ * with a pad).
  * For tests: AMI68X_WHDJOY="frame:bits,..." (DJ_* bits in hex, port 1)
  * and AMI68X_WHDMOUSE="frame:dx/dy/buttons,..." (buttons: 1 left, 2 right,
  * 4 middle). */
@@ -32,6 +42,10 @@ static int mb;                          /* mouse buttons: 1 left, 2 right, 4 mid
 static int kj;                          /* JoyKeys: DJ_* bits from the keyboard */
 static int sj = -1;                     /* scripted joystick (tests), -1 none */
 static int bits;                        /* port 1 now: DJ_* */
+static int pad_on;                      /* port 1's pad shifting (POTGO: pin 5 an output, low) */
+static int pad_k;                       /* bits shifted out since */
+static int pad_bits;                    /* latched: blue first, a set bit pressed */
+static int pad_clk;                     /* the fire line as CIA-A drives it */
 
 static struct { uint64_t frame; int kind, a, b, c; } script[256];
 static int nscript, spos;
@@ -90,6 +104,11 @@ void whd_input_frame(uint64_t frame)
     if (bits & DJ_FIRE) j |= RJ_RED;
     if (bits & DJ_FIRE2) j |= RJ_BLUE;
     if (bits & DJ_PLAY) j |= RJ_PLAY;
+    if (bits & DJ_YELLOW) j |= RJ_YELLOW;
+    if (bits & DJ_GREEN) j |= 1u << 20;
+    if (bits & DJ_FWD) j |= 1u << 19;
+    if (bits & DJ_REV) j |= 1u << 18;
+    if (bits & DJ_PAD) j |= 1u << 28;                  /* RJP_TYPE_GAMECTRL, not JOYSTK */
     g_whd.joy[1] = j;
     g_whd.joy[0] = (mb & 1 ? RJ_RED : 0) | (mb & 2 ? RJ_BLUE : 0) | (mb & 4 ? RJ_YELLOW : 0);
     g_whd.mouse = (uint16_t)((my & 0xFF) << 8 | (mx & 0xFF));
@@ -108,10 +127,36 @@ static uint16_t input_rd(uint32_t reg)
         if (mb & 2) v &= (uint16_t)~0x0400;
         if (mb & 4) v &= (uint16_t)~0x0100;
         if (bits & DJ_FIRE2) v &= (uint16_t)~0x4000;
+        if (pad_on) {                                  /* the pad's shift register on pin 9 */
+            int low = pad_k < 7 ? (pad_bits >> pad_k) & 1 : pad_k > 7;
+            v = (uint16_t)(low ? v & ~0x4000 : v | 0x4000);
+        }
         return v;
     }
     }
     return 0;
+}
+
+/* POTGO written: pin 5 of port 1 an output and low puts the pad in shift
+ * mode, latching its buttons */
+void whd_input_potgo(uint16_t v)
+{
+    int on = (bits & DJ_PAD) && (v & 0x2000) && !(v & 0x1000);
+    if (on && !pad_on) {
+        pad_k = 0;
+        pad_bits = (bits & DJ_FIRE2 ? 1 : 0) | (bits & DJ_FIRE ? 2 : 0) | (bits & DJ_YELLOW ? 4 : 0)
+                 | (bits & DJ_GREEN ? 8 : 0) | (bits & DJ_FWD ? 16 : 0) | (bits & DJ_REV ? 32 : 0)
+                 | (bits & DJ_PLAY ? 64 : 0);
+    }
+    pad_on = on;
+}
+
+/* CIA-A port A written: port 1's fire line, when driven, clocks the pad */
+void whd_input_ciaa(uint8_t pra, uint8_t ddra)
+{
+    int clk = (ddra & 0x80) && (pra & 0x80);
+    if (pad_on && clk && !pad_clk) pad_k++;
+    pad_clk = clk;
 }
 
 void whd_input_setup(void)

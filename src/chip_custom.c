@@ -26,6 +26,7 @@ static uint16_t latch[0x100];       /* last value written, by register */
 static uint16_t dmacon = 0x03F0;    /* as AmigaOS leaves it: DMAEN BPLEN COPEN BLTEN SPREN DSKEN */
 static uint16_t intena = 0x602C, intreq, adkcon;
 static int ecs;                     /* WHDLoad mode: an ECS machine (OCS/ECS display, M6) */
+static int ntsc;                    /* WHDLoad mode: an NTSC machine */
 void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);
 int g_beam_lof;                     /* VPOSR's LOF: a long frame (interlace) */
 uint16_t *chip_latch(void) { return latch; }
@@ -269,7 +270,7 @@ uint16_t chip_read16(uint32_t reg)
     reg &= 0x1FE;
     switch (reg) {
     case 0x002: return (uint16_t)(dmacon | (bzero_flag ? 0x2000 : 0) | (g_blit_busy && g_blit_busy() ? 0x4000 : 0));   /* DMACONR: BBUSY only in the WHDLoad mode */
-    case 0x004: { uint32_t b = beam(); return (uint16_t)((ecs ? 0x2000 : 0x2300) | (g_beam_lof ? 0x8000 : 0) | (b >> 24 & 1)); }   /* VPOSR: Alice PAL (ECS Agnus PAL in the WHDLoad mode), LOF, V8 */
+    case 0x004: { uint32_t b = beam(); return (uint16_t)((ecs ? 0x2000 : 0x2300) | (ntsc ? 0x1000 : 0) | (g_beam_lof ? 0x8000 : 0) | (b >> 24 & 7)); }   /* VPOSR: Alice PAL (ECS Agnus in the WHDLoad mode, NTSC with its option), LOF, V10-V8 */
     case 0x006: { uint32_t b = beam(); return (uint16_t)((b >> 16 & 0xFF) << 8 | (b & 0xFF)); }   /* VHPOSR */
     case 0x00A: case 0x00C: return g_input_rd ? g_input_rd(reg) : 0;   /* JOY0DAT, JOY1DAT: the mouse does not move here */
     case 0x00E: return 0;                       /* CLXDAT */
@@ -311,9 +312,12 @@ void chip_write16(uint32_t reg, uint16_t v)
 /* WHDLoad mode: the chips as WHDLoad leaves them for the Slave (autodoc,
  * "CONVENTIONS for ws_GameLoader"): all DMA and interrupts off, both copper
  * lists at $1000, where BaseMem holds the end of a copper list. */
-void chip_whd_reset(int aga)
+void chip_whd_reset(int aga, int is_ntsc)
 {
     ecs = !aga;                                 /* AGA: Alice and Lisa, as outside the WHDLoad mode */
+    ntsc = is_ntsc;
+    latch[0x1DC / 2] = ntsc ? 0x0000 : 0x0020;  /* BEAMCON0: the machine's PAL bit */
+    g_beam_lof = 1;
     if (aga) { latch[0x106 / 2] = 0x0C00; latch[0x10C / 2] = 0x0011; }   /* BPLCON3 (PF2OF 8), BPLCON4 (sprites at 16) */
     dmacon = 0;
     intena = 0;

@@ -20,6 +20,9 @@
 #     tests/whd/kick.s for kickemu, on images made by tests/whdkick.py,
 #     tests/whd/delta.s for resload_Delta, on files made by tests/whddelta.py,
 #     tests/whd/scan.s for AGA's scan doubling and the sprites in the border,
+#     tests/whd/ntsc.s for the PAL and NTSC machines (the NTSC and PAL options),
+#     tests/whd/vga.s for the 31 kHz modes (productivity),
+#     tests/whd/cd32pad.s for the CD32 pad,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -308,6 +311,45 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,32=000033 100,34=000033 100,36=00FF00 100,38=00FF00 100,40=000033 12,86=000033 12,88=FF0000 12,90=FF0000 12,92=0000FF 12,94=0000FF 2>&1)
         if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd scan.s (BSCAN2, SSCAN2, BRDSPRT)"
         else echo "FAIL whd scan.s (exit $rc): $got"; echo "$out"; status=1; fi
+    fi
+    # PAL and NTSC: the Agnus ID, the E clock, the monitor, the lines of a frame, BEAMCON0's PAL bit, the picture
+    cp tests/whd/ntsc.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o ntsc.slave ntsc.s >/dev/null); then
+        echo "FAIL whd ntsc.s: vasm"; status=1
+    else
+        for k in "PAL||0|704x568" "NTSC|Custom1=1 NTSC|0|704x470" "PAL option|NTSC PAL|0|704x568" "NTSC unexpected|NTSC|143|"; do
+            IFS='|'; set -- $k; unset IFS
+            name=$1; opts=$2; want=$3; size=$4
+            rm -f "$W/shot.bmp"
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDSHOT=3:shot.bmp AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload ntsc.slave $opts 2>&1); rc=$?
+            got=""; [ -z "$size" ] || got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(26); w,h=struct.unpack("<ii",d[18:26]); print("%dx%d"%(w,abs(h)))' "$W/shot.bmp" 2>&1)
+            if [ $rc = "$want" ] && [ "$got" = "$size" ]; then echo "ok   whd ntsc.s $name (exit $rc${size:+, $size})"
+            else echo "FAIL whd ntsc.s $name (exit $rc, expected $want; picture $got, expected $size)"; echo "$out"; status=1; fi
+        done
+    fi
+    # the 31 kHz modes: BEAMCON0 VARBEAMEN, HTOTAL/VTOTAL, the blanking, ECS super hires
+    cp tests/whd/vga.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o vga.slave vga.s >/dev/null); then
+        echo "FAIL whd vga.s: vasm"; status=1
+    else
+        rm -f "$W/shot.bmp"
+        out=$(cd "$W" && AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=20:shot.bmp AMI68X_WHDKEYS=22:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload vga.slave 2>&1); rc=$?
+        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 19,20=000033 20,20=FFFF00 21,20=000033 22,20=FFFF00 20,21=000033 594,20=FFFF00 595,20=000033 596,20=000033 20,496=000033 2>&1)
+        size=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(26); w,h=struct.unpack("<ii",d[18:26]); print("%dx%d"%(w,abs(h)))' "$W/shot.bmp" 2>&1)
+        if [ $rc = 0 ] && [ "$got" = ok ] && [ "$size" = 672x497 ]; then echo "ok   whd vga.s (31 kHz: 525 lines, 672 x 497 super hires)"
+        else echo "FAIL whd vga.s (exit $rc, picture $size): $got"; echo "$out"; status=1; fi
+    fi
+    # the CD32 pad: its serial protocol (POTGO, CIA-A's fire line, POTGOR), resload_ReadJoyPort
+    cp tests/whd/cd32pad.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o cd32pad.slave cd32pad.s >/dev/null); then
+        echo "FAIL whd cd32pad.s: vasm"; status=1
+    else
+        for k in "pad|82E0|1|0" "joystick|10|0|0" "joystick, not a pad|10|1|143"; do
+            IFS='|'; set -- $k; unset IFS
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDJOY=2:$2 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload cd32pad.slave Custom1=$3 2>&1); rc=$?
+            if [ $rc = "$4" ]; then echo "ok   whd cd32pad.s $1 (exit $rc)"
+            else echo "FAIL whd cd32pad.s $1 (exit $rc, expected $4)"; echo "$out"; status=1; fi
+        done
     fi
     rm -rf "$W"
 fi

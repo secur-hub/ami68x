@@ -1267,7 +1267,12 @@ translated inline.
    `resload_Protect*` and `ProtectSMC` functions, for install authors, use
    the host's pages in place of the MMU. AGA games and demos
    (`WHDLF_ReqAGA`, or the `AGA` option) find an A1200: 8 planes, `FMODE`,
-   256 24-bit colours, HAM8, wide sprites. Slaves that want the Kickstart
+   256 24-bit colours, HAM8, wide sprites, scan doubling, sprites in the
+   border. With the `NTSC` option the machine is NTSC (60 Hz, the NTSC
+   clocks); the 31 kHz modes (productivity) are shown in super hires.
+   `resload_Delta` applies WDelta patches. A game controller on the host is
+   a 7-button CD32 pad (read through the hardware too, as the CD32 Slaves
+   do). Slaves that want the Kickstart
    (kickemu) use the user's ROM, from `~/.ami68x/Kickstarts`, from
    `AMI68X_KICKSTARTS` or from the Workbench's `DEVS:Kickstarts` (Amiga
    Forever's encrypted ones with `rom.key` too): ami68x cannot provide it.

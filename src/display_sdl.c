@@ -522,6 +522,11 @@ int disp_joy(void)
         if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_A)) b |= DJ_FIRE;
         if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_B)) b |= DJ_FIRE2;
         if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START)) b |= DJ_PLAY;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_X)) b |= DJ_YELLOW;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_Y)) b |= DJ_GREEN;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) b |= DJ_FWD;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) b |= DJ_REV;
+        b |= DJ_PAD;
     } else {
         int x = SDL_JoystickNumAxes(js) > 0 ? SDL_JoystickGetAxis(js, 0) : 0, y = SDL_JoystickNumAxes(js) > 1 ? SDL_JoystickGetAxis(js, 1) : 0;
         int hat = SDL_JoystickNumHats(js) > 0 ? SDL_JoystickGetHat(js, 0) : 0;
@@ -531,6 +536,10 @@ int disp_joy(void)
         if (y < -dead || (hat & SDL_HAT_UP)) b |= DJ_UP;
         if (SDL_JoystickNumButtons(js) > 0 && SDL_JoystickGetButton(js, 0)) b |= DJ_FIRE;
         if (SDL_JoystickNumButtons(js) > 1 && SDL_JoystickGetButton(js, 1)) b |= DJ_FIRE2;
+        static const int more[5] = { DJ_YELLOW, DJ_GREEN, DJ_REV, DJ_FWD, DJ_PLAY };   /* buttons 2-6 */
+        int nb = SDL_JoystickNumButtons(js);
+        for (int i = 0; i < 5 && i + 2 < nb; i++) if (SDL_JoystickGetButton(js, i + 2)) b |= more[i];
+        if (nb >= 4) b |= DJ_PAD;
     }
     return b;
 }

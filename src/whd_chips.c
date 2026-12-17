@@ -35,20 +35,21 @@
 #include <string.h>
 #include <time.h>
 
-#define LINE_CYC    (227u * 2u)              /* a line: 227 colour clocks, 2 CPU cycles each */
-#define FRAME_LINES 313u
-#define FRAME_CYC   (LINE_CYC * FRAME_LINES) /* 142102: 50 frames a second */
 #define ECLK_DIV    10u                      /* the E clock: CPU / 10 */
+
+/* the beam: a line of g_whd_line_cc colour clocks (2 CPU cycles each), a
+ * frame of g_whd_lines lines; set at each frame from BEAMCON0 (geometry) */
+uint32_t g_whd_line_cc = 227, g_whd_lines = 313;
 
 static uint64_t cyc;                         /* emulated time, CPU cycles */
 static uint64_t seen_cycles;
-static uint64_t next_vbl = FRAME_CYC;
-static uint64_t lines_done;                  /* lines drawn (whd_display.c) */
+static uint64_t frame_start;                 /* cycles: this frame's start */
+static uint32_t line_no;                     /* lines of this frame drawn (whd_display.c) */
+static int64_t  due_ns;                      /* host ns by which this frame should end */
 static uint64_t blit_end;                    /* the blit going on ends then (0: none) */
 static uint64_t frames;
 static uint64_t cia_done;                    /* E clocks the CIAs have counted */
 static int fast;
-static int64_t t0;                           /* host ns of frame 0 */
 
 static int64_t host_ns(void)
 {
@@ -188,9 +189,9 @@ static void cia_wr(uint32_t ga, uint8_t v)
     else return;
     cia_t *x = &cia[n];
     switch ((ga >> 8) & 15) {
-    case 0: x->pra = v; break;
+    case 0: x->pra = v; if (n == 0) whd_input_ciaa(x->pra, x->ddra); break;
     case 1: x->prb = v; break;
-    case 2: x->ddra = v; break;
+    case 2: x->ddra = v; if (n == 0) whd_input_ciaa(x->pra, x->ddra); break;
     case 3: x->ddrb = v; break;
     case 4: x->la = (uint16_t)((x->la & 0xFF00) | v); break;
     case 5:
@@ -235,17 +236,44 @@ static void cia_wr(uint32_t ga, uint8_t v)
 
 static uint32_t beam_now(void)
 {
-    uint32_t in = (uint32_t)(cyc % FRAME_CYC) / 2;           /* colour clocks into the frame */
-    return (in / 227u) << 16 | (in % 227u);
+    uint32_t in = (uint32_t)((cyc - frame_start) / 2);       /* colour clocks into the frame */
+    uint32_t v = in / g_whd_line_cc;
+    if (v >= g_whd_lines) v = g_whd_lines - 1;
+    return v << 16 | (in % g_whd_line_cc);
 }
+
+/* the machine's clock: a PAL Amiga's 68000 runs at 7.09 MHz, an NTSC one's
+ * at 7.16 MHz (the colour clock is half of it) */
+uint32_t whd_cpu_hz(void) { return g_whd.ntsc ? 7159090u : 7093790u; }
+
+/* the geometry of the next frame: with BEAMCON0 VARBEAMEN, HTOTAL and
+ * VTOTAL (the 31 kHz modes); without, PAL (BEAMCON0's PAL bit) 313 lines,
+ * NTSC 263, a line less in the short frames of interlace */
+static void geometry(void)
+{
+    uint16_t *L = chip_latch();
+    uint16_t bc = L[0x1DC / 2];
+    if (bc & 0x80) {
+        g_whd_line_cc = (L[0x1C0 / 2] & 0xFF) + 1u;
+        g_whd_lines = (L[0x1C8 / 2] & 0x7FF) + (g_beam_lof ? 1u : 0u);
+        if (g_whd_line_cc < 32) g_whd_line_cc = 32;
+        if (g_whd_lines < 32) g_whd_lines = 32;
+    } else {
+        g_whd_line_cc = 227;
+        g_whd_lines = ((bc & 0x20) ? 312u : 262u) + (g_beam_lof ? 1u : 0u);
+    }
+}
+
+static uint64_t frame_cyc(void) { return (uint64_t)g_whd_line_cc * 2u * g_whd_lines; }
 
 static void host_sync(void)
 {
     if (fast) return;
-    int64_t due = t0 + (int64_t)frames * 20000000, at = host_ns();
-    if (at > due + 200000000) { t0 = at - (int64_t)frames * 20000000; return; }   /* far behind: no catching up */
-    if (due > at) {
-        struct timespec d = { (time_t)((due - at) / 1000000000), (long)((due - at) % 1000000000) };
+    int64_t at = host_ns();
+    due_ns += (int64_t)(frame_cyc() * 1000000000u / whd_cpu_hz());
+    if (at > due_ns + 200000000) { due_ns = at; return; }   /* far behind: no catching up */
+    if (due_ns > at) {
+        struct timespec d = { (time_t)((due_ns - at) / 1000000000), (long)((due_ns - at) % 1000000000) };
         nanosleep(&d, NULL);
     }
 }
@@ -270,7 +298,7 @@ static void key_deliver(void)
     cia[0].sdr = (uint8_t)~((code << 1) | (code >> 7));     /* as the keyboard shifts it out */
     cia_irq(0, 8);
     key_wait_hs = 1;
-    key_ready = cyc + 10 * 709 * ECLK_DIV;                  /* 10 ms without a handshake: the next one anyway */
+    key_ready = cyc + whd_cpu_hz() / 100;                  /* 10 ms without a handshake: the next one anyway */
     g_whd.key_pressed = down;
 }
 
@@ -302,19 +330,26 @@ static void advance(void)
     uint64_t e = cyc / ECLK_DIV;
     if (e > cia_done) {
         uint64_t k = e - cia_done;
-        uint64_t l0 = cia_done * ECLK_DIV / LINE_CYC;
         cia_done = e;
         for (int n = 0; n < 2; n++) timer_run(n, k);
-        tod_add(1, (uint32_t)(cia_done * ECLK_DIV / LINE_CYC - l0));   /* CIA-B: lines */
     }
     if (blit_end && cyc >= blit_end) { blit_end = 0; chip_intreq(0x0040); }   /* BLIT */
     whd_paula_run(cyc);
     for (;;) {                                               /* lines and frames, in their order */
-        uint64_t nl = (lines_done + 1) * LINE_CYC;
-        if (nl <= next_vbl && nl <= cyc) { whd_display_line((int)(lines_done % FRAME_LINES)); lines_done++; continue; }
-        if (cyc < next_vbl) break;
+        uint64_t lc = (uint64_t)g_whd_line_cc * 2u, vbl = frame_start + frame_cyc();
+        uint64_t nl = frame_start + (line_no + 1) * lc;
+        if (nl <= vbl && nl <= cyc) {
+            whd_display_line((int)line_no);
+            line_no++;
+            tod_add(1, 1);                                   /* CIA-B: lines */
+            continue;
+        }
+        if (cyc < vbl) break;
         whd_display_frame();
-        next_vbl += FRAME_CYC;
+        host_sync();
+        frame_start = vbl;
+        line_no = 0;
+        geometry();
         frames++;
         chip_intreq(0x0020);                                 /* VERTB */
         tod_add(0, 1);                                       /* CIA-A: frames */
@@ -322,7 +357,6 @@ static void advance(void)
             whd_key(script[script_pos].code & 0x7F, !(script[script_pos].code & 0x80));
             script_pos++;
         }
-        host_sync();
     }
     key_deliver();
 }
@@ -340,7 +374,7 @@ uint64_t whd_cycles(void) { return cyc; }
 /* nothing to run until 'until' (cycles) or the next event, whichever is first */
 void whd_idle(uint64_t until)
 {
-    uint64_t t = next_vbl;
+    uint64_t t = frame_start + frame_cyc();
     uint64_t ce = cia_next_event();
     if (ce < t) t = ce;
     if (kq_head != kq_tail && !key_wait_hs && key_ready < t) t = key_ready > cyc ? key_ready : cyc + 1;
@@ -373,7 +407,8 @@ void whd_chips_setup(void)
     g_blit_busy = blit_busy;
     const char *f = getenv("AMI68X_WHDFAST");
     fast = f && *f == '1';
-    t0 = host_ns();
+    due_ns = host_ns();
+    geometry();
     memset(cia, 0, sizeof cia);
     cia[0].irqbit = 0x0008;                    /* PORTS, level 2 */
     cia[1].irqbit = 0x2000;                    /* EXTER, level 6 */

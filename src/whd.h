@@ -148,6 +148,7 @@ typedef struct {
     uint16_t mouse;                  /* port 0's counters: vertical << 8 | horizontal */
     int      joykeys;                /* JoyKeys: cursor keys and Ctrl as the joystick */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
+    int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
     uint64_t delay_end;              /* resload_Delay waiting until (cycles), 0 = not */
     char    *custom_str;             /* Custom/K */
@@ -185,8 +186,12 @@ void whd_chips_setup(void);
 int whd_vfs_is_archive(const char *path);                     /* Data= an LhA/Zip file */
 int whd_vfs_open(const char *path, char *dir, size_t n);      /* unpacked into a temp dir: 0 = done */
 void whd_display_setup(void);                                /* M6: copper, bitplanes, sprites, the window */
-void whd_display_line(int line);                             /* a line has gone by (0-312) */
+void whd_display_line(int line);                             /* a line has gone by (0-312 PAL) */
 void whd_display_frame(void);                                /* the end of a frame */
+uint32_t whd_cpu_hz(void);
+void whd_input_potgo(uint16_t v);                            /* the CD32 pad (whd_input.c): POTGO written */
+void whd_input_ciaa(uint8_t pra, uint8_t ddra);              /* CIA-A port A written */                                   /* the 68000's clock: PAL 7093790, NTSC 7159090 */
+extern uint32_t g_whd_line_cc, g_whd_lines;                  /* the beam: colour clocks a line, lines this frame */
 void whd_paula_setup(void);                                  /* M7: Paula's audio DMA */
 void whd_paula_run(uint64_t now);                            /* the sound up to now (cycles) */
 void whd_paula_write(uint32_t reg, uint16_t v);              /* a register written */

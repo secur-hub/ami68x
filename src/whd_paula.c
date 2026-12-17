@@ -32,7 +32,7 @@
 #include <SDL.h>
 #endif
 
-#define CPU_HZ 7093790u                 /* PAL 68000; Paula counts colour clocks, half of it */
+#define CPU_HZ whd_cpu_hz()             /* PAL or NTSC 68000; Paula counts colour clocks, half of it */
 
 typedef struct {
     int on;                             /* DMA running */

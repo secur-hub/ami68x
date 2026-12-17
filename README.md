@@ -1268,7 +1268,11 @@ tradotta inline.
    `ProtectSMC`, per chi scrive le installazioni, usano le pagine
    dell'host al posto dell'MMU. I giochi e le demo AGA (`WHDLF_ReqAGA`, o
    l'opzione `AGA`) trovano un A1200: 8 piani, `FMODE`, 256 colori a 24
-   bit, HAM8, sprite larghi. Gli Slave che vogliono il Kickstart (kickemu)
+   bit, HAM8, sprite larghi, scan doubling, sprite nel bordo. Con l'opzione
+   `NTSC` la macchina è NTSC (60 Hz, i clock NTSC); i modi a 31 kHz
+   (productivity) si vedono in super hires. `resload_Delta` applica le
+   patch WDelta. Un controller sull'host è un joypad CD32 a 7 tasti (anche
+   letto via hardware, come fanno gli Slave CD32). Gli Slave che vogliono il Kickstart (kickemu)
    usano la ROM dell'utente, da `~/.ami68x/Kickstarts`, da
    `AMI68X_KICKSTARTS` o dalla `DEVS:Kickstarts` del Workbench (anche quelle
    cifrate di Amiga Forever con `rom.key`): ami68x non può darla.

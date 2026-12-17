@@ -33,7 +33,7 @@
 whd_t g_whd;
 extern int g_sv_stacks;                      /* cpu.c: SR's S bit switches A7 */
 extern int (*g_hle_hook)(cpu_t *c, uint32_t id);
-void chip_whd_reset(int aga);
+void chip_whd_reset(int aga, int ntsc);
 
 #define T_FIRST 0x800                         /* line-A numbers of the tower */
 #define T_COUNT 36                            /* resload_Install .. resload_ReadJoyPort */
@@ -133,13 +133,6 @@ void whd_fail(uint32_t reason, const char *fmt, ...)
     fprintf(stderr, "\n");
     if (g_whd.trace) fprintf(stderr, "[whd] abort TDREASON_%s (%d)\n", reason_name(reason), (int)reason);
     whd_finish(100 + (int)reason);
-}
-
-static __attribute__((noreturn)) void not_yet(const char *what, const char *milestone)
-{
-    fprintf(stderr, g_whd.it ? "ami68x: WHDLoad: %s non è ancora scritta in ami68x (%s): il programma si ferma qui\n"
-                             : "ami68x: WHDLoad: %s is not written in ami68x yet (%s): the program stops here\n", what, milestone);
-    whd_finish(20);
 }
 
 /* ---- memory arguments ---- */
@@ -256,8 +249,8 @@ static int r_Control(cpu_t *c)
         int get = 1;
         switch (tag - WHDLTAG) {
         case T_ATTNFLAGS:    v = 0x0033; break;      /* 68010 68020 68881 68882: ami68x's CPU */
-        case T_ECLOCKFREQ:   v = 709379; break;      /* PAL */
-        case T_MONITOR:      v = 0x00021000; break;  /* PAL_MONITOR_ID */
+        case T_ECLOCKFREQ:   v = whd_cpu_hz() / 10; break;                 /* PAL 709379, NTSC 715909 */
+        case T_MONITOR:      v = g_whd.ntsc ? 0x00011000 : 0x00021000; break;   /* NTSC_MONITOR_ID, PAL_MONITOR_ID */
         case T_BUTTONWAIT:   v = g_whd.buttonwait ? 0xFFFFFFFFu : 0; break;
         case T_CUSTOM1: case T_CUSTOM2: case T_CUSTOM3: case T_CUSTOM4: case T_CUSTOM5:
             v = (uint32_t)g_whd.custom[tag - WHDLTAG - T_CUSTOM1]; break;
@@ -413,7 +406,7 @@ static int r_Delay(cpu_t *c)
     whd_t *w = &g_whd;
     if (!w->delay_end) {
         if (!c->d[0]) return 0;
-        w->delay_end = whd_cycles() + (uint64_t)c->d[0] * 709379u;   /* 7.09 MHz / 10 */
+        w->delay_end = whd_cycles() + (uint64_t)c->d[0] * (whd_cpu_hz() / 10);   /* tenths of a second */
         w->key_pressed = 0;
     }
     if (whd_cycles() >= w->delay_end || w->key_pressed || w->fire || (w->joy[0] | w->joy[1]) & 0x00E00000u) {
@@ -432,7 +425,8 @@ static int r_ReadJoyPort(cpu_t *c)
     if (port > 3) whd_fail(TDREASON_ILLEGALARGS, "D0 = $%X", a);
     if (port < 2) chip_write16(0x034, 0xFF00);         /* POTGO, as WHDLoad leaves it */
     c->d[0] = (a & 0x40000000u) ? 0x20000000u | (g_whd.joy[port] & 0x00E00000u) | (port == 0 ? g_whd.mouse : 0)   /* RJP_TYPE_MOUSE */
-                                : 0x30000000u | (g_whd.joy[port] & 0x00FF000Fu);  /* RJP_TYPE_JOYSTK */
+                                : (g_whd.joy[port] & 0x10000000u ? 0x10000000u : 0x30000000u)   /* RJP_TYPE_GAMECTRL (a CD32 pad), JOYSTK */
+                                  | (g_whd.joy[port] & 0x00FF000Fu);
     return 0;
 }
 
@@ -649,7 +643,7 @@ static void usage_whd(void)
         "usage: ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
-        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA]\n"
+        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA] [NTSC] [PAL]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -763,7 +757,7 @@ int whd_run(int argc, char **argv)
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
         if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys") && !KEY("AGA")) path = a;
+            && !KEY("JoyKeys") && !KEY("AGA") && !KEY("NTSC") && !KEY("PAL")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -779,6 +773,8 @@ int whd_run(int argc, char **argv)
         else if (KEY("FullChip")) w->fullchip = 1;
         else if (KEY("JoyKeys")) w->joykeys = 1;
         else if (KEY("AGA")) w->aga = 1;
+        else if (KEY("NTSC")) w->ntsc = 1;
+        else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
         else if (v && KEY("SavePath")) savepath = v;
         else if (v && KEY("SaveDir")) savedir = v;
@@ -811,8 +807,13 @@ int whd_run(int argc, char **argv)
     if (s->flags & WHDLF_ReqAGA) w->aga = 1;        /* the machine has the AGA chips */
     if (s->nkick) {
         uint32_t kexp = s->has_expmem ? (uint32_t)(s->expmem < 0 ? -s->expmem : s->expmem) : 0;
-        if (!whd_kick_base(s->kicksize))
-            not_yet(w->it ? "un Kickstart più grande di 512 KB (CD32)" : "a Kickstart larger than 512 KB (CD32)", "kickemu");
+        if (!whd_kick_base(s->kicksize)) {         /* WHDLoad's images are 1.2, 1.3 and 3.1: 256 or 512 KB */
+            fprintf(stderr, w->it ? "ami68x: WHDLoad: lo Slave chiede un Kickstart di %u KB; WHDLoad usa solo immagini da 256 o 512 KB "
+                                    "(gli Slave CD32 usano il 3.1 dell'A1200, kick40068.A1200)\n"
+                                  : "ami68x: WHDLoad: the Slave asks for a Kickstart of %u KB; WHDLoad only uses 256 or 512 KB images "
+                                    "(the CD32 Slaves use the A1200's 3.1, kick40068.A1200)\n", (unsigned)(s->kicksize >> 10));
+            whd_finish(20);
+        }
         if (kexp < s->kicksize)
             whd_fail(TDREASON_ILLEGALARGS, w->it ? "la ExpMem ($%X) è più piccola del Kickstart ($%X)"
                                                  : "ExpMem ($%X) is smaller than the Kickstart ($%X)", kexp, s->kicksize);
@@ -885,7 +886,7 @@ int whd_run(int argc, char **argv)
         wr32_raw(w->slave + 32, w->exp);           /* ws_ExpMem: WHDLoad writes the address there */
     }
     if (s->nkick) whd_kick_setup();
-    chip_whd_reset(w->aga);
+    chip_whd_reset(w->aga, w->ntsc);
     whd_cpu_setup();
     whd_chips_setup();
     whd_display_setup();

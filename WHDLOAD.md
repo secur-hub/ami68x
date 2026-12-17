@@ -117,28 +117,28 @@ quello che il modo WHDLoad di ami68x dovrà preparare:
 |---|---|---|
 | CPU 68000/68020, interi | **supportato** | `cpu.c`, JIT `jit_x64.c`, provata contro Musashi |
 | FPU 68881/2 | parziale | `fpu.inc`, in double (non 80 bit) |
-| Modo supervisore, SR, MOVEC VBR/CACR | parziale | i bit ci sono; manca lo scambio vero USP/SSP |
-| Eccezioni ai vettori | parziale | solo verso `tc_TrapCode` del task; non dalla tabella VBR |
-| Interrupt hardware (livelli 1-6, autovettori) | **mancante** | c'è solo lo scheduler a coroutine dell'OS nativo |
-| STOP | mancante | oggi dà Guru (`op_stop`) |
-| Indirizzi a 24 bit (68000) | mancante | lo spazio è a 32 bit; i giochi che sporcano il byte alto falliscono |
+| Modo supervisore, SR, MOVEC VBR/CACR | **supportato** | nel modo WHDLoad SSP e USP veri (M4, §12) |
+| Eccezioni ai vettori | **supportato** | nel modo WHDLoad dalla tabella del VBR (§12) |
+| Interrupt hardware (livelli 1-6, autovettori) | **supportato** | nel modo WHDLoad (§12, §13) |
+| STOP | **supportato** | il tempo va al prossimo evento (§12, §13) |
+| Indirizzi a 24 bit (68000) | **supportato** | nel modo WHDLoad, per gli Slave da 68000 (§12) |
 | Codice che si modifica da solo | **supportato** | `smc_write`, per pagine da 256 byte |
-| Mappa di memoria | parziale | chip RAM 2 MB da `$0` (= BaseMem va bene); fast RAM a `$40000000` (= ExpMem va bene); ma oggi la chip RAM ospita anche le strutture dell'OS nativo |
-| Registri custom `$DFF000` | mancante | solo VPOSR/DENISEID in lettura |
-| CIA A/B (timer, tastiera, joystick, TOD) | mancante | |
-| Copper, bitplane, sprite, Denise | mancante | la grafica oggi è graphics.library nativa |
-| Blitter | mancante | |
-| Paula audio DMA | mancante | c'è un mixer (`audio.c`) per audio.device/AHI, riusabile |
+| Mappa di memoria | **supportato** | nel modo WHDLoad la chip RAM è tutta del gioco (BaseMem), la ExpMem nella fast RAM (§10, §20) |
+| Registri custom `$DFF000` | **supportato** | `chip_custom.c` (§13-§15) |
+| CIA A/B (timer, tastiera, joystick, TOD) | **supportato** | `whd_chips.c` (§13) |
+| Copper, bitplane, sprite, Denise | **supportato** | `whd_display.c`, OCS/ECS e AGA, PAL, NTSC e 31 kHz (§14, §19, §21) |
+| Blitter | **supportato** | `chip_custom.c`, con i tempi (§15) |
+| Paula audio DMA | **supportato** | `whd_paula.c` (§15, §18) |
 | Floppy DMA/MFM | non serve | con WHDLoad i dati arrivano da `resload_DiskLoad` |
 | Caricatore hunk | **supportato** | `hunk.c`, con convalida dei limiti |
 | Parser dello Slave | **supportato** (M1) | `whd_slave.c`, `ami68x --whdinfo` |
-| Torre `resload` e dispatcher | mancante | il meccanismo line-A esiste già |
-| File del gioco dall'host | parziale | `os_dos.c` sa leggere/scrivere file; serve il confine "solo dentro la cartella del gioco" |
-| Immagini disco | parziale | ADF/HDF con filesystem (`adffs.inc`); `DiskLoad` vuole solo offset/lunghezza da `disk.N` |
-| Decompressori (RNC, Imploder, CrunchMania, TPWM) | mancante | la suite QA ha i file di prova |
-| Patch list (`resload_Patch`) | mancante | formato in `whdload.i` (righe 596-700) e nell'autodoc |
+| Torre `resload` e dispatcher | **supportato** | `whd_resload.c` (§10) |
+| File del gioco dall'host | **supportato** | solo dentro la cartella dei dati, anche in archivi e immagini disco (§10, §17) |
+| Immagini disco | **supportato** | `DiskLoad` da `disk.N`; giochi installati su ADF/HDF (§10, §17) |
+| Decompressori (RNC, Imploder, CrunchMania, TPWM) | **supportato** | `decrunch.c` (§11) |
+| Patch list (`resload_Patch`) | **supportato** | `whd_patch.c` (§10) |
 | Finestra host, tastiera, mouse | **supportato** | `display_sdl.c`: `disp_present`/`disp_present_rgb` vanno bene per un fotogramma per volta |
-| Uscita (QuitKey) e ripristino | mancante | facile se il gioco gira in un processo suo |
+| Uscita (QuitKey) e ripristino | **supportato** | QuitKey e DebugKey; il gioco gira in un processo suo (§13) |
 | Kickstart / kickemu | **supportato** | con la ROM dell'utente, all'indirizzo originale, senza `.RTB` (§20) |
 | AGA | **supportato** | con `WHDLF_ReqAGA` o l'opzione `AGA` (§19) |
 
@@ -219,7 +219,7 @@ usare subito, senza chip custom.
 | `resload_Protect*`, `ProtectSMC` | 30+ | dopo M8 (§18, con le pagine dell'host) |
 | `resload_VSNPrintF`, `Log` | - | M2 |
 | `resload_ReadJoyPort` | 1 | M5 |
-| `resload_LoadKick`, `Delta`, `GetCustom` | - | dopo |
+| `resload_LoadKick`, `Delta`, `GetCustom` | - | dopo M8 (§20, §21); `GetCustom` M2 |
 
 Ogni funzione si scrive leggendo la sua voce dell'autodoc (registri in
 ingresso e in uscita, registri distrutti, errori, NOTE). **Una funzione non
@@ -272,6 +272,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | `resload_Protect*` e `ProtectSMC` con le pagine dell'host; modulazione di `ADKCON` e filtro del LED (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` con il WAV misurato |
 | dopo M8 ✅ | AGA: 8 piani, `FMODE`, la palette a 24 bit, HAM8, dual playfield a 4+4 piani, sprite larghi e i loro banchi (§19) | `tests/whd/aga.s`; `display.s` di nuovo sull'AGA |
 | dopo M8 ✅ | kickemu: il Kickstart dell'utente da `DEVS:Kickstarts`, all'indirizzo della ROM; `resload_LoadKick` (§20) | `tests/whd/kick.s` su immagini di `tests/whdkick.py` (non un Kickstart) |
+| dopo M8 ✅ | `resload_Delta`; la macchina NTSC e il bit `PAL` di `BEAMCON0`; i modi a 31 kHz; lo scan doubling e gli sprite nel bordo; il joypad CD32 (§21) | `tests/whd/delta.s`, `ntsc.s`, `vga.s`, `scan.s`, `cd32pad.s` |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -392,7 +393,7 @@ stessi messaggi. I file sono cercati senza distinguere maiuscole e
 minuscole; la protezione Amiga è emulata coi permessi dell'host.
 Con M3 (§11) anche Decrunch, LoadFileDecrunch e GetFileSizeDec.
 Non ancora: ReadJoyPort
-(M5), le funzioni Protect* (servono l'MMU: arrivate dopo M8, §18), LoadKick e Delta. Uno Slave che
+(M5), le funzioni Protect* (servono l'MMU: arrivate dopo M8, §18), LoadKick (§20) e Delta (§21). Uno Slave che
 le chiama si ferma con un messaggio che dice in quale milestone arriveranno.
 
 **Opzioni** (come quelle di WHDLoad, maiuscole e minuscole indifferenti):
@@ -943,8 +944,8 @@ e il bit di posizione fine nel controllo.
 `HUNK_END` fra un hunk e l'altro; ora, come `LoadSeg`, ogni blocco
 `CODE`/`DATA`/`BSS` comincia un hunk nuovo.
 
-Mancano: i modi a 31 kHz (`BEAMCON0` programmabile), lo scan doubling, gli
-sprite nel bordo (`BRDSPRT`).
+I modi a 31 kHz, lo scan doubling e gli sprite nel bordo sono arrivati
+dopo: §21.
 
 Test:
 
@@ -992,7 +993,11 @@ Altrimenti `TDREASON_LOADKICKLOAD` (non c'è, o manca `rom.key`, con le
 cartelle guardate) o `TDREASON_LOADKICKCRC` (un file con quel nome ma un
 altro CRC16).
 
-Mancano: i Kickstart più grandi di 512 KB (CD32 con la ROM estesa).
+Più grandi di 512 KB no: WHDLoad stesso usa solo le immagini 1.2, 1.3 e
+3.1 (la sua pagina dei requisiti), e gli Slave dei giochi CD32
+(`kickcd32.s` nel pacchetto DEV) usano il 3.1 dell'A1200 con lowlevel,
+nonvolatile e freeanim dentro lo Slave. Dalla macchina vogliono il joypad
+CD32: §21. Uno Slave che chiede un'immagine più grande si ferma e lo dice.
 
 Test:
 
@@ -1008,3 +1013,93 @@ Test:
   infine dalla Shell di ami68x con `DEVS:` sull'host e su un HDF;
 - con un Kickstart vero non è provato qui: nessuna ROM nel repository né
   sulla macchina dei test.
+
+## 21. Dopo M8: `resload_Delta`, PAL e NTSC, i modi a 31 kHz, scan doubling, sprite nel bordo, il joypad CD32
+
+Codice: `src/whd_resload.c` (`resload_Delta`, le opzioni), `src/whd_chips.c`
+(il pennello e l'orologio), `src/whd_display.c`, `src/chip_custom.c`,
+`src/whd_input.c` (il joypad).
+
+**`resload_Delta`.** Applica un file WDelta (il formato di WDelta/WPatch di
+Bert Jahn, Aminet `util/cli/WDelta.lha`) a un file del gioco: gli Slave lo
+usano per trasformare una versione del gioco in quella che conoscono.
+L'intestazione `WDLT` dà le lunghezze del file d'origine, di quello che
+risulta e dei dati, i CRC16 dei tre e quello dell'intestazione; poi i
+comandi, un byte l'uno: copia dall'origine, sostituisci (salta nell'origine
+e copia dal delta), inserisci dal delta, salta, per 1-32 byte o, con il bit
+7, fino a 8223. Gli errori come in WHDLoad: `TDREASON_WDLTWD` (non è un
+WDelta, o è rovinato), `TDREASON_WDLTIN` (il file d'origine non è quello
+per cui il delta è fatto, con i due CRC16), `TDREASON_WDLTAPPLY` (i comandi
+non arrivano alla fine giusta), `TDREASON_WDLTOUT` (il risultato non ha il
+CRC16 atteso). Il codice è scritto da zero sul formato: niente di WDelta è
+nel repository.
+
+**PAL e NTSC.** La macchina è PAL. Con l'opzione `NTSC` (sulla riga di
+comando o nei tooltype) è NTSC: Agnus NTSC in `VPOSR` (bit 12), il 68000 a
+7,16 MHz invece di 7,09, l'E clock a 715909 Hz (i CIA, `Delay`,
+`WHDLTAG_ECLOCKFREQ_GET`), Paula sul colour clock NTSC,
+`WHDLTAG_MONITOR_GET` = `NTSC_MONITOR_ID`, `BEAMCON0` senza il bit `PAL`,
+263 righe (262 nei fotogrammi corti dell'interlace) a 60 Hz e un'immagine
+di 704 x 470. L'opzione `PAL` la rimette PAL. Su tutte e due, come sui chip
+ECS e AGA, il bit `PAL` di `BEAMCON0` scritto dal programma cambia le righe
+del fotogramma dal fotogramma dopo (un gioco NTSC che scrive 0 su una
+macchina PAL va a 60 Hz); l'orologio resta quello della macchina. Il tempo
+reale di un fotogramma segue: cicli del fotogramma diviso il clock.
+
+**I modi a 31 kHz.** Con `VARBEAMEN` in `BEAMCON0`, `HTOTAL` e `VTOTAL`
+fanno la riga e il fotogramma: il productivity (`BEAMCON0` $1B88) ha 114
+colour clock a riga e 525 righe, 31 kHz e circa 59 Hz. Con meno di 150
+colour clock a riga l'immagine passa al super hires, una riga sullo schermo
+per ogni riga del pennello, e mostra la riga fra il blanking orizzontale
+(`HBSTOP`-`HBSTRT`) e le righe fra quello verticale (`VBSTOP`-`VBSTRT`, con
+`VARVBEN`): il productivity dà 672 x 497. La finestra cambia dimensione con
+il modo. `VPOSR` dà anche V9 e V10; il super hires (`SHRES`) c'è anche
+sull'ECS, come sulla Denise ECS.
+
+**Scan doubling (AGA).** `FMODE` `BSCAN2`: tutti i piani prendono `BPL1MOD`
+sulle righe con la parità della prima riga della finestra e `BPL2MOD` sulle
+altre, così ogni riga di dati si vede due volte; `SSCAN2`: ogni riga di
+dati di uno sprite dura due righe.
+
+**Sprite nel bordo.** `BRDSPRT` in `BPLCON3` (con `ECSENA` in `BPLCON0`)
+mostra gli sprite anche fuori dalla finestra; si decide pixel per pixel,
+come lo lascia il copper. Anche `BRDRBLNK` (il bordo nero) vale ora sull'ECS,
+sempre con `ECSENA`.
+
+**Il joypad CD32.** Un controller sull'host (o un joystick con almeno 4
+tasti) è un joypad CD32 sulla porta 1: A rosso, B blu, X giallo, Y verde,
+i dorsali reverse e forward, Start play. I sette tasti escono come li manda
+il joypad: con `POTGO` che porta basso il pin 5 (`OUTRX` acceso, `DATRX`
+spento) il joypad li ferma, e ogni fronte di salita della linea di fuoco,
+pilotata dal CIA-A (`DDRA` e `PRA` bit 7), fa uscire il successivo sul pin 9
+(`DATRY` in `POTGOR`, basso: premuto): blu, rosso, giallo, verde, forward,
+reverse, play, poi un bit alto e bit bassi, che è come i programmi
+(lowlevel.library, il `ReadJoypad.s` degli Slave CD32) distinguono un
+joypad da un joystick. `resload_ReadJoyPort` dà `RJP_TYPE_GAMECTRL` con
+tutti e sette i tasti; senza joypad, `RJP_TYPE_JOYSTK` come prima.
+
+Non fatti: i segnali di sincronismo (`HSSTRT`, `VSSTRT` e gli altri) non
+hanno effetto, non c'è un monitor; le righe NTSC sono tutte di 227 colour
+clock (sul chip si alternano 227 e 228).
+
+Test:
+
+- `tests/whd/delta.s` su file scritti da `tests/whddelta.py`: un delta con
+  tutti i comandi, le lunghezze lunghe e corte, confrontato con il
+  risultato atteso; poi un'intestazione rovinata, un'origine sbagliata, un
+  delta troncato e un CRC16 del risultato sbagliato, ognuno con il suo
+  motivo d'uscita e il suo messaggio;
+- `tests/whd/scan.s` (AGA): un piano con `BSCAN2` e i moduli −40 e 0, uno
+  sprite con `SSCAN2`, il copper che accende `BRDSPRT` a metà schermo;
+  pixel controllati;
+- `tests/whd/ntsc.s`: `VPOSR`, l'E clock e il monitor, le righe di un
+  fotogramma lette dal pennello, poi `BEAMCON0` con l'altro bit `PAL`; senza
+  opzioni, con `NTSC`, con `NTSC PAL`, e uno che si aspetta PAL su una
+  macchina NTSC (deve fermarsi); la dimensione dell'immagine;
+- `tests/whd/vga.s`: lo schermo productivity dell'ECS, 525 righe lette dal
+  pennello, un piano super hires a righe alterne; l'immagine di 672 x 497
+  controllata pixel per pixel;
+- `tests/whd/cd32pad.s`: la porta 1 letta come fanno gli Slave CD32 (10 bit
+  per riconoscere il joypad, poi i 7 tasti) e con `resload_ReadJoyPort`,
+  con un joypad che tiene premuti blu, giallo, forward e play, e con un
+  joystick.

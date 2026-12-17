@@ -25,7 +25,7 @@ int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga);
 int x86_emul_access(uint64_t *rip, uint64_t *const regs[16], uint32_t ga,
                     int (*acc)(uint32_t ga, uint8_t *b, int width, int write));
 
-void chip_whd_reset(int aga);
+void chip_whd_reset(int aga, int ntsc);
 int  chip_irq_level(void);
 void chip_intreq(uint16_t bits);                 /* INTREQ |= bits (an interrupt source) */
 extern uint32_t (*g_beam_hook)(void);

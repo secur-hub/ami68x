@@ -61,7 +61,9 @@ int     disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const 
 int     disp_save_bmp_rgb(const char *path, const uint32_t *rgb, int w, int h);
 void    disp_beep(void);
 /* the first game controller or joystick of the host, 0 if none */
-enum { DJ_RIGHT = 1, DJ_LEFT = 2, DJ_DOWN = 4, DJ_UP = 8, DJ_FIRE = 16, DJ_FIRE2 = 32, DJ_PLAY = 64 };
+enum { DJ_RIGHT = 1, DJ_LEFT = 2, DJ_DOWN = 4, DJ_UP = 8, DJ_FIRE = 16, DJ_FIRE2 = 32, DJ_PLAY = 64,
+       DJ_YELLOW = 128, DJ_GREEN = 256, DJ_FWD = 512, DJ_REV = 1024,   /* a CD32 pad's other buttons */
+       DJ_PAD = 0x8000 };                                               /* a pad with them is there */
 int     disp_joy(void);
 
 #endif
