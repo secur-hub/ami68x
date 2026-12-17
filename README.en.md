@@ -1275,7 +1275,10 @@ translated inline.
    do). Slaves that want the Kickstart
    (kickemu) use the user's ROM, from `~/.ami68x/Kickstarts`, from
    `AMI68X_KICKSTARTS` or from the Workbench's `DEVS:Kickstarts` (Amiga
-   Forever's encrypted ones with `rom.key` too): ami68x cannot provide it.
+   Forever's encrypted ones with `rom.key` too): ami68x cannot provide it. Scrolling
+   is smooth: with a 50 or 100 Hz display the emulation follows its vertical
+   sync, and on a 60 Hz display `F12` (or `Alt+Return`) goes to 50 Hz full
+   screen; in a window there is the `Blend` option.
 
 ## Structure
 

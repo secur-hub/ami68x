@@ -660,7 +660,7 @@ static void usage_whd(void)
         "usage: ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
-        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA] [ECS] [NTSC] [PAL]\n"
+        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -775,7 +775,7 @@ int whd_run(int argc, char **argv)
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
         if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("NTSC") && !KEY("PAL")) path = a;
+            && !KEY("JoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -792,6 +792,8 @@ int whd_run(int argc, char **argv)
         else if (KEY("JoyKeys")) w->joykeys = 1;
         else if (KEY("AGA")) chips = 1;
         else if (KEY("ECS")) chips = 0;
+        else if (KEY("FullScreen")) w->fullscreen = 1;
+        else if (KEY("Blend")) w->blend = 1;
         else if (KEY("NTSC")) w->ntsc = 1;
         else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }

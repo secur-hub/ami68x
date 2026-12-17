@@ -24,6 +24,11 @@ struct disp {
     int overlay;       /* 1: not shown yet, 2: shown */
     int resizable;     /* the host's frame can size it (else only disp_resize does) */
     int stale;         /* presents made while the surface still had the old size */
+    SDL_Renderer *ren; /* disp_vsync: drawn with a renderer, on the vertical blank */
+    SDL_Texture *tex;
+    int tw, th;        /* the texture's size */
+    int vsync;         /* presents wait for the vertical blank */
+    int fs;            /* 0 window, 1 full screen on the desktop, 2 in a mode of its own */
 };
 
 /* 1 = the window surface has the size of the canvas (or stopped catching up) */
@@ -178,6 +183,8 @@ void disp_position(disp_t *d, int *x, int *y)
 void disp_close(disp_t *d)
 {
     if (!d) return;
+    if (d->tex) SDL_DestroyTexture(d->tex);
+    if (d->ren) SDL_DestroyRenderer(d->ren);
     SDL_DestroyWindow(d->win);
     free(d);
 }
@@ -193,6 +200,7 @@ void disp_resize(disp_t *d, int w, int h)
 {
     if (!d) return;
     d->w = w; d->h = h;
+    if (d->ren && d->fs) return;                 /* full screen: the picture is scaled into it */
     SDL_SetWindowSize(d->win, w * g_disp_scale, h * g_disp_scale);
 }
 
@@ -261,6 +269,20 @@ int disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pa
 int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
     if (!d) return 1;
+    if (d->ren) {                                /* disp_vsync: a texture, scaled into the window */
+        if (!d->tex || d->tw != w || d->th != h) {
+            if (d->tex) SDL_DestroyTexture(d->tex);
+            d->tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
+            d->tw = w; d->th = h;
+            SDL_RenderSetLogicalSize(d->ren, w, h);
+        }
+        if (rgb && d->tex) SDL_UpdateTexture(d->tex, NULL, rgb, w * 4);
+        SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
+        SDL_RenderClear(d->ren);
+        if (d->tex) SDL_RenderCopy(d->ren, d->tex, NULL, NULL);
+        SDL_RenderPresent(d->ren);
+        return 1;
+    }
     if (d->overlay == 1) { SDL_ShowWindow(d->win); d->overlay = 2; }
     SDL_Surface *s = SDL_GetWindowSurface(d->win);
     if (!s) return 1;
@@ -293,6 +315,68 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
     SDL_UpdateWindowSurface(d->win);
     return fits;
 }
+
+/* the window draws with a renderer that waits for the vertical blank: no
+ * tearing, and the program can keep time with the display; it can be resized
+ * (the picture keeps its proportions, black bars around). 1 = the presents
+ * wait for the vertical blank */
+int disp_vsync(disp_t *d)
+{
+    if (!d) return 0;
+    if (d->ren) return d->vsync;
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    d->ren = SDL_CreateRenderer(d->win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!d->ren) d->ren = SDL_CreateRenderer(d->win, -1, SDL_RENDERER_PRESENTVSYNC);
+    if (!d->ren) d->ren = SDL_CreateRenderer(d->win, -1, 0);
+    if (!d->ren) return 0;
+    SDL_RendererInfo ri;
+    d->vsync = !SDL_GetRendererInfo(d->ren, &ri) && (ri.flags & SDL_RENDERER_PRESENTVSYNC);
+    SDL_SetWindowResizable(d->win, SDL_TRUE);
+    return d->vsync;
+}
+
+/* the display's refresh as the host gives it, in whole Hz (0: unknown) */
+int disp_refresh(disp_t *d)
+{
+    SDL_DisplayMode m;
+    int di = d ? SDL_GetWindowDisplayIndex(d->win) : 0;
+    if (di < 0) di = 0;
+    if (d && d->fs == 2 && !SDL_GetWindowDisplayMode(d->win, &m)) return m.refresh_rate;
+    return SDL_GetCurrentDisplayMode(di, &m) ? 0 : m.refresh_rate;
+}
+
+/* full screen (on) or back to the window. With hz, a display mode at that
+ * refresh is taken if the display has one (the desktop's size first, else
+ * the largest): a PAL game on a 50 Hz screen. 0 = not possible, 1 = full
+ * screen on the desktop as it is, 2 = in a mode at hz */
+int disp_fullscreen(disp_t *d, int on, int hz)
+{
+    if (!d) return 0;
+    if (!on) { SDL_SetWindowFullscreen(d->win, 0); d->fs = 0; return 1; }
+    int di = SDL_GetWindowDisplayIndex(d->win);
+    if (di < 0) di = 0;
+    SDL_DisplayMode desk, best, m;
+    int found = 0;
+    long long bscore = -1;
+    if (hz && !SDL_GetDesktopDisplayMode(di, &desk)) {
+        int n = SDL_GetNumDisplayModes(di);
+        for (int i = 0; i < n; i++) {
+            if (SDL_GetDisplayMode(di, i, &m) || m.refresh_rate != hz) continue;
+            long long score = (m.w == desk.w && m.h == desk.h) ? 1LL << 40 : (long long)m.w * m.h;
+            if (score > bscore) { best = m; bscore = score; found = 1; }
+        }
+        if (found && desk.refresh_rate == hz && best.w == desk.w && best.h == desk.h) found = 0;   /* the desktop already is */
+    }
+    if (found && !SDL_SetWindowDisplayMode(d->win, &best) && !SDL_SetWindowFullscreen(d->win, SDL_WINDOW_FULLSCREEN)) {
+        d->fs = 2;
+        return 2;
+    }
+    if (SDL_SetWindowFullscreen(d->win, SDL_WINDOW_FULLSCREEN_DESKTOP)) return 0;
+    d->fs = 1;
+    return 1;
+}
+
+int disp_is_fullscreen(disp_t *d) { return d ? d->fs : 0; }
 
 static disp_t *from_id(uint32_t id)
 {
@@ -426,6 +510,13 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             return 1;
         case SDL_KEYDOWN: case SDL_KEYUP:
             ev->type = DE_KEY; ev->d = from_id(e.key.windowID);
+            /* a window of disp_vsync: F12 or Alt+Return, full screen or back */
+            if (ev->d && ev->d->ren && (e.key.keysym.sym == SDLK_F12 ||
+                                        (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+                if (e.type == SDL_KEYUP || e.key.repeat) break;
+                ev->type = DE_FULLSCREEN;
+                return 1;
+            }
             ev->down = e.type == SDL_KEYDOWN;
             ev->rawkey = rawkey(e.key.keysym.scancode);
             if (e.key.keysym.sym >= 32 && e.key.keysym.sym < 127) ev->key = (int)e.key.keysym.sym;

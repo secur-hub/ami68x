@@ -276,10 +276,10 @@ static uint64_t frame_cyc(void) { return (uint64_t)g_whd_line_cc * 2u * g_whd_li
 static void host_sync(void)
 {
     int64_t frame_ns = (int64_t)(frame_cyc() * 1000000000u / whd_cpu_hz());
-    int64_t at = host_ns();
+    int64_t at = host_ns(), waited = whd_display_waited();
     st.n++;
-    if (st.wake) {                                /* the host's work for the frame just made */
-        int64_t w = at - st.wake;
+    if (st.wake) {                                /* the host's work for the frame just made (not the vertical blank) */
+        int64_t w = at - st.wake - waited;
         st.work_sum += w;
         if (w > st.work_max) st.work_max = w;
         if (w > frame_ns) st.over++;
@@ -287,14 +287,60 @@ static void host_sync(void)
     whd_paula_frame();
     if (st.n == 1) { st.t0 = at - frame_ns; st.cyc0 = cyc > frame_cyc() ? cyc - frame_cyc() : 0; }   /* the figures start here, not with the starting up */
     if (fast) { st.wake = host_ns(); return; }
+    int64_t vs = whd_display_paced();
+    if (vs) {                                     /* the display keeps time: the present waited for its refresh */
+        due_ns += vs;
+        if (at > due_ns + vs / 2 && st.n > 1) { st.late++; if (at - due_ns > st.late_max) st.late_max = at - due_ns; }
+        if (at > due_ns) due_ns = at;
+        else if (at < due_ns - vs) whd_sleep_until(due_ns - vs);   /* the presents are not waiting: keep the pace */
+        st.wake = host_ns();
+        return;
+    }
     due_ns += frame_ns;
     if (at > due_ns && st.n > 1) { st.late++; if (at - due_ns > st.late_max) st.late_max = at - due_ns; }
     if (at > due_ns + 200000000) { due_ns = at; st.wake = host_ns(); return; }   /* far behind: no catching up */
-    if (due_ns > at) {
-        struct timespec d = { (time_t)((due_ns - at) / 1000000000), (long)((due_ns - at) % 1000000000) };
+    if (due_ns > at && !whd_display_wait(due_ns)) whd_sleep_until(due_ns);   /* Blend: the display presents until then */
+    st.wake = host_ns();
+}
+
+int64_t whd_host_ns(void) { return host_ns(); }
+
+/* Waits until the host's clock reads t, to within a fraction of a
+ * millisecond: the pace of the frames. Windows' Sleep (and mingw's
+ * nanosleep on it) counts whole milliseconds, rounded down, so a high
+ * resolution waitable timer is used when the system has one (Windows 10
+ * 1803 and later), and else Sleep up to 2 ms before t, then giving the
+ * CPU away until t. */
+void whd_sleep_until(int64_t t)
+{
+#ifdef _WIN32
+    static HANDLE tm;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        tm = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    }
+    for (;;) {
+        int64_t rem = t - host_ns();
+        if (rem <= 0) return;
+        if (tm && rem > 100000) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(rem / 100);              /* relative, in 100 ns */
+            if (SetWaitableTimer(tm, &due, 0, NULL, NULL, FALSE)) { WaitForSingleObject(tm, INFINITE); continue; }
+            CloseHandle(tm);
+            tm = NULL;
+        }
+        if (rem > 2000000) Sleep((DWORD)((rem - 2000000) / 1000000));
+        else SwitchToThread();
+    }
+#else
+    for (;;) {
+        int64_t rem = t - host_ns();
+        if (rem <= 0) return;
+        struct timespec d = { (time_t)(rem / 1000000000), (long)(rem % 1000000000) };
         nanosleep(&d, NULL);
     }
-    st.wake = host_ns();
+#endif
 }
 
 /* AMI68X_WHDSTATS=1: at the end, how fast the host kept up */
@@ -317,6 +363,7 @@ void whd_stats_print(void)
     }
     if (!fast) fprintf(o, "  frames late: %llu, the worst by %.1f ms\n", (unsigned long long)st.late, st.late_max / 1e6);
     if (cpu >= 0 && wall) fprintf(o, "  host CPU: %.1f s, %.0f%% of one core\n", cpu, cpu * 1e11 / wall);
+    whd_display_stats(o);
     whd_paula_stats(o);
 }
 

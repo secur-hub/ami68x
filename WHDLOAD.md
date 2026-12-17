@@ -275,6 +275,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | `resload_Delta`; la macchina NTSC e il bit `PAL` di `BEAMCON0`; i modi a 31 kHz; lo scan doubling e gli sprite nel bordo; il joypad CD32 (§21) | `tests/whd/delta.s`, `ntsc.s`, `vga.s`, `scan.s`, `cd32pad.s` |
 | dopo M8 ✅ | il bit `d` dei file dell'host (attributo esteso o flusso NTFS); la cache di scrittura con `FCFLUSH`; i confini della memoria ombra (§22) | prove QA 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
 | dopo M8 ✅ | `AMI68X_WHDSTATS`: velocità, fotogrammi in ritardo, latenza e buchi dell'audio; l'audio senza buchi (pre-riempimento e frequenza che segue la scheda) (§23) | `display.s` con `AMI68X_WHDSTATS=1`; giochi e demo misurati a mano |
+| dopo M8 ✅ | lo scorrimento fluido: vsync, l'emulazione agganciata a un monitor a 50/100 Hz, schermo intero a 50 Hz (`F12`, `Alt+Invio`, `FullScreen`), `Blend` sui monitor a 60 Hz, attese precise su Windows (§24) | `display.s` su monitor simulati a 50, 100 e 60 Hz, con e senza `Blend` |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -410,7 +411,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` (§15), poi `AGA` ed `ECS` (§19). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
+`JoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -1184,7 +1185,7 @@ la scheda audio li chiede a blocchi (1024 campioni, 23 ms): con il ring
 quasi vuoto i due ritmi si incontravano e ne uscivano buchi, circa tre al
 secondo (85 in 30 s su Oscar). Ora il suono parte, e riparte dopo un buco,
 solo con tre blocchi in attesa, e la frequenza con cui il ring si riempie
-segue quanto è pieno, fino allo 0,5% in più o in meno: l'orologio della
+segue quanto è pieno, fino all'1% in più o in meno: l'orologio della
 scheda audio e quello con cui l'emulazione tiene il tempo non vanno mai
 esattamente insieme (il driver fittizio di SDL va lo 0,5% più veloce).
 Troppo avanti, l'eccesso si scarta. Il WAV di `AMI68X_WHDWAV` resta alla
@@ -1213,3 +1214,85 @@ stessi numeri (2,1 ms a fotogramma, 11% di CPU, nessun buco).
 Test: `tests/run_whd.sh` lancia `display.s` per 50 fotogrammi con
 `AMI68X_WHDSTATS=1` e controlla le righe stampate e che il tempo Amiga stia
 fra il 90% e il 110% di quello vero.
+
+## 24. Lo scorrimento fluido: vsync, l'aggancio al monitor, lo schermo intero a 50 Hz
+
+Codice: `src/whd_display.c` (`measure`, `plan`, `present`,
+`whd_display_wait`), `src/display_sdl.c` (`disp_vsync`, `disp_fullscreen`),
+`src/whd_chips.c` (`host_sync`, `whd_sleep_until`).
+
+**Il problema.** Un gioco PAL fa 50 fotogrammi al secondo (49,92 Hz), quasi
+tutti i monitor ne mostrano 60. Prima ami68x copiava il fotogramma nella
+finestra appena pronto, al ritmo del suo orologio, senza aspettare il
+monitor: ogni fotogramma restava a schermo per uno o due refresh (16,7 o
+33,3 ms) in un ordine che cambiava, e uno scorrimento a velocità costante
+avanzava a scatti, con in più lo strappo a metà immagine.
+
+**Ora.** La finestra usa un renderer SDL con la sincronia verticale
+(`SDL_RENDERER_PRESENTVSYNC`) e una texture, scalata mantenendo le
+proporzioni (bande nere ai lati). All'avvio ami68x misura il refresh vero
+del monitor (24 presentazioni, le prime 8 scartate, la media degli
+intervalli vicini alla mediana) e sceglie fra due modi:
+
+- **Il monitor tiene il tempo.** Se il refresh è un multiplo del ritmo del
+  gioco (50, 100, 150, 200 Hz per il PAL, 60 o 120 Hz per l'NTSC, entro lo
+  0,8%), ogni fotogramma si mostra 1, 2, 3 o 4 volte e l'emulazione segue la
+  sincronia verticale invece dell'orologio. Ogni fotogramma resta a schermo
+  esattamente lo stesso tempo: lo scorrimento è liscio come sull'Amiga. Il
+  gioco va allo 0,2% più veloce o più lento (50 Hz contro 49,92), come
+  WHDLoad su un monitor a 50 Hz, e l'audio segue (§23).
+- **L'orologio tiene il tempo.** Altrimenti (60 Hz con un gioco PAL, 75 Hz,
+  144 Hz...) l'emulazione va al suo orologio e il fotogramma si presenta con
+  la sincronia verticale: niente strappo, ma 50 fotogrammi su 60 refresh
+  restano per forza un po' irregolari.
+
+**Su un monitor a 60 Hz** ci sono tre vie:
+
+1. **Lo schermo intero a 50 Hz.** `F12` o `Alt+Invio` (o l'opzione
+   `FullScreen`) passano allo schermo intero e, se il monitor ha un modo a
+   50 Hz (quasi tutti i monitor e i televisori HDMI ce l'hanno, alla stessa
+   risoluzione del desktop), lo usano: si torna al primo caso, liscio. Senza
+   un modo a 50 Hz lo schermo intero resta quello del desktop. Il refresh si
+   misura di nuovo a ogni cambio.
+2. **`Blend`.** Con l'opzione `Blend` ami68x presenta a ogni refresh
+   l'immagine fra gli ultimi due fotogrammi, mescolati secondo dove cade il
+   refresh nel tempo del fotogramma: a ogni refresh l'immagine avanza di 5/6
+   di fotogramma, sempre uguale, invece di 1, 0, 1, 1, 1, 1... Il movimento è
+   uniforme, ma gli oggetti in moto hanno una leggera scia (due immagini
+   sovrapposte). Mescola in avanti, quindi non aggiunge ritardo. Il
+   fotogramma dopo si comincia subito dopo l'ultimo refresh che cade prima
+   della sua ora.
+3. **Un monitor a refresh variabile** (G-Sync, FreeSync, VRR) mostra ogni
+   fotogramma quando arriva: anche senza opzioni i fotogrammi restano a
+   schermo 20 ms ciascuno.
+
+Se le presentazioni smettono di aspettare (finestra ridotta a icona,
+coperta, un driver senza sincronia) ami68x se ne accorge dopo 10
+fotogrammi e torna all'orologio; ridà la misura quando la finestra torna
+visibile. `AMI68X_WHDVSYNC=0` toglie l'aggancio (resta l'orologio).
+
+**Le attese.** Su Windows `Sleep` (e il `nanosleep` di mingw che ci passa)
+conta i millisecondi interi arrotondati per difetto: ogni attesa del ritmo
+finiva fino a 1 ms prima. `whd_sleep_until` aspetta fino a un istante del
+clock dell'host con un timer ad alta risoluzione (Windows 10 1803 e dopo),
+altrimenti `Sleep` fino a 2 ms prima e poi cedendo la CPU.
+
+**Misure** con un monitor simulato (`AMI68X_WHDFAKEVSYNC`, sotto), Oscar
+per 2500 fotogrammi: a 50 Hz il gioco si aggancia, 0 refresh persi, ogni
+fotogramma 20,00 ms a schermo (deviazione standard 0,09 ms), audio senza
+buchi; a 100 Hz ogni fotogramma 2 refresh; a 60 Hz senza `Blend` i
+fotogrammi restano 16,7 o 33,3 ms (deviazione 6,7 ms), con `Blend`
+l'immagine avanza di 0,832 fotogrammi a ogni refresh (deviazione 0,008).
+
+**Per le prove** (non servono a giocare):
+`AMI68X_WHDFAKEVSYNC=hz` simula un monitor a quel refresh (anche senza
+finestra), `AMI68X_WHDPRESLOG=file` scrive una riga per presentazione
+(millisecondi, fotogramma, peso della miscela su 256). Con
+`AMI68X_WHDSTATS=1` (§23) le righe `display:` dicono il refresh misurato, il
+modo, quante volte si mostra ogni fotogramma e i refresh persi.
+
+Test: `tests/run_whd.sh` lancia `display.s` per 150 fotogrammi su un monitor
+simulato a 50 Hz (si aggancia, un fotogramma nuovo ogni 20 ms, uno per
+refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
+60 Hz con `Blend` (0,832 fotogrammi per refresh, regolare);
+`tests/whdpres.py` controlla il registro delle presentazioni.

@@ -276,6 +276,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | `resload_Delta`; the NTSC machine and `BEAMCON0`'s `PAL` bit; the 31 kHz modes; scan doubling and the sprites in the border; the CD32 pad (§21) | `tests/whd/delta.s`, `ntsc.s`, `vga.s`, `scan.s`, `cd32pad.s` |
 | after M8 ✅ | the `d` bit of host files (extended attribute or NTFS stream); the write cache with `FCFLUSH`; the shadow memory's borders (§22) | QA tests 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
 | after M8 ✅ | `AMI68X_WHDSTATS`: speed, late frames, audio latency and gaps; audio without gaps (prefill and a rate that follows the card) (§23) | `display.s` with `AMI68X_WHDSTATS=1`; games and demos measured by hand |
+| after M8 ✅ | smooth scrolling: vsync, the emulation locked to a 50/100 Hz display, 50 Hz full screen (`F12`, `Alt+Return`, `FullScreen`), `Blend` on 60 Hz displays, precise waits on Windows (§24) | `display.s` on simulated displays at 50, 100 and 60 Hz, with and without `Blend` |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -410,7 +411,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-(§15), then `AGA` and `ECS` (§19). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+(§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -1170,7 +1171,7 @@ the sound card asks for them in buffers (1024 samples, 23 ms): with the
 ring almost empty the two rhythms met and gaps came out, about three a
 second (85 in 30 s on Oscar). Now the sound starts, and starts again after
 a gap, only with three buffers waiting, and the rate the ring is filled at
-follows how full it is, up to 0.5% either way: the sound card's clock and
+follows how full it is, up to 1% either way: the sound card's clock and
 the one the emulation keeps time with never go exactly together (SDL's
 dummy driver runs 0.5% fast). Too far ahead, the excess is dropped. The WAV
 of `AMI68X_WHDWAV` stays at the exact rate. Audio latency: 40-50 ms on
@@ -1198,3 +1199,83 @@ gives the same figures (2.1 ms a frame, 11% CPU, no gaps).
 Test: `tests/run_whd.sh` runs `display.s` for 50 frames with
 `AMI68X_WHDSTATS=1` and checks the lines printed and that Amiga time is
 between 90% and 110% of real time.
+
+## 24. Smooth scrolling: vsync, locking to the display, 50 Hz full screen
+
+Code: `src/whd_display.c` (`measure`, `plan`, `present`,
+`whd_display_wait`), `src/display_sdl.c` (`disp_vsync`, `disp_fullscreen`),
+`src/whd_chips.c` (`host_sync`, `whd_sleep_until`).
+
+**The problem.** A PAL game makes 50 frames a second (49.92 Hz), and almost
+every display shows 60. Before, ami68x copied the frame to the window as
+soon as it was ready, at the pace of its clock, without waiting for the
+display: each frame stayed on screen for one or two refreshes (16.7 or
+33.3 ms) in a changing order, and a scroll at a constant speed moved in
+jerks, with tearing halfway down the picture as well.
+
+**Now.** The window uses an SDL renderer with vertical sync
+(`SDL_RENDERER_PRESENTVSYNC`) and a texture, scaled keeping the aspect
+ratio (black bars at the sides). At the start ami68x measures the
+display's real refresh (24 presents, the first 8 left out, the mean of the
+intervals near the median) and picks one of two modes:
+
+- **The display keeps time.** If the refresh is a multiple of the game's
+  rate (50, 100, 150, 200 Hz for PAL, 60 or 120 Hz for NTSC, within 0.8%),
+  each frame is shown 1, 2, 3 or 4 times and the emulation follows the
+  vertical sync instead of the clock. Every frame stays on screen exactly
+  as long: scrolling is as smooth as on the Amiga. The game runs 0.2% fast
+  or slow (50 Hz against 49.92), as WHDLoad does on a 50 Hz display, and
+  the audio follows (§23).
+- **The clock keeps time.** Otherwise (60 Hz with a PAL game, 75 Hz,
+  144 Hz...) the emulation runs to its clock and the frame is presented
+  with vertical sync: no tearing, but 50 frames over 60 refreshes cannot
+  help being a little uneven.
+
+**On a 60 Hz display** there are three ways:
+
+1. **50 Hz full screen.** `F12` or `Alt+Return` (or the `FullScreen`
+   option) go full screen and, if the display has a 50 Hz mode (almost
+   every HDMI monitor and TV has one, at the desktop's resolution), use it:
+   back to the first case, smooth. Without a 50 Hz mode the full screen is
+   the desktop's. The refresh is measured again at each change.
+2. **`Blend`.** With the `Blend` option ami68x presents at every refresh
+   the picture between the last two frames, mixed by where the refresh
+   falls in the frame's time: at every refresh the picture moves 5/6 of a
+   frame, always the same, instead of 1, 0, 1, 1, 1, 1... Motion is even,
+   but moving objects leave a slight trail (two pictures on top of each
+   other). It mixes forwards, so it adds no delay. The next frame is
+   started just after the last refresh before its time.
+3. **A variable refresh display** (G-Sync, FreeSync, VRR) shows each frame
+   when it comes: even with no options the frames stay on screen 20 ms
+   each.
+
+If the presents stop waiting (the window minimised, covered, a driver
+without sync) ami68x notices after 10 frames and goes back to the clock;
+it measures again when the window is visible again. `AMI68X_WHDVSYNC=0`
+turns the lock off (the clock stays).
+
+**The waits.** On Windows `Sleep` (and mingw's `nanosleep`, which goes
+through it) counts whole milliseconds rounded down: each wait of the pace
+ended up to 1 ms early. `whd_sleep_until` waits until an instant of the
+host's clock with a high resolution timer (Windows 10 1803 and later), and
+else with `Sleep` until 2 ms before, then giving the CPU away.
+
+**Measurements** with a simulated display (`AMI68X_WHDFAKEVSYNC`, below),
+Oscar for 2500 frames: at 50 Hz the game locks, 0 refreshes missed, every
+frame 20.00 ms on screen (standard deviation 0.09 ms), audio without
+gaps; at 100 Hz every frame 2 refreshes; at 60 Hz without `Blend` the
+frames stay 16.7 or 33.3 ms (deviation 6.7 ms), with `Blend` the picture
+moves 0.832 frames at every refresh (deviation 0.008).
+
+**For tests** (not needed to play):
+`AMI68X_WHDFAKEVSYNC=hz` simulates a display at that refresh (even with no
+window), `AMI68X_WHDPRESLOG=file` writes a line a present (milliseconds,
+frame, weight of the mix out of 256). With `AMI68X_WHDSTATS=1` (§23) the
+`display:` lines give the refresh measured, the mode, how many times each
+frame is shown and the refreshes missed.
+
+Test: `tests/run_whd.sh` runs `display.s` for 150 frames on a simulated
+display at 50 Hz (it locks, a new frame every 20 ms, one a refresh), at
+100 Hz (each frame 2 times), at 60 Hz (the clock) and at 60 Hz with
+`Blend` (0.832 frames a refresh, steady); `tests/whdpres.py` checks the
+log of the presents.

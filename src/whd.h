@@ -149,6 +149,8 @@ typedef struct {
     uint32_t joy[4];                 /* resload_ReadJoyPort: buttons and directions by port */
     uint16_t mouse;                  /* port 0's counters: vertical << 8 | horizontal */
     int      joykeys;                /* JoyKeys: cursor keys and Ctrl as the joystick */
+    int      fullscreen;             /* option FullScreen: full screen, in a mode at the game's rate if there is one */
+    int      blend;                  /* option Blend: on a display at another rate, frames blended at each refresh */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
@@ -201,7 +203,13 @@ void whd_paula_write(uint32_t reg, uint16_t v);              /* a register writt
 uint64_t whd_paula_next(void);                               /* the next audio interrupt (cycles) */
 void whd_paula_frame(void);                                  /* once a frame: the rate follows the host's audio clock */
 void whd_paula_stats(FILE *o);                               /* AMI68X_WHDSTATS: underruns, latency */
-void whd_stats_print(void);                                  /* AMI68X_WHDSTATS=1: printed at the end */
+void whd_stats_print(void);
+int64_t whd_host_ns(void);                                   /* the host's monotonic clock */
+void whd_sleep_until(int64_t t);                              /* waits until whd_host_ns() reads t */
+int64_t whd_display_paced(void);                             /* ns a frame when the display's refresh keeps time, else 0 */
+int whd_display_wait(int64_t until_ns);
+int64_t whd_display_waited(void);                            /* ns the presents waited since the last call */                      /* Blend: presents until then; 0 = not doing it */
+void whd_display_stats(FILE *o);                             /* AMI68X_WHDSTATS: the display */                                  /* AMI68X_WHDSTATS=1: printed at the end */
 double whd_host_cpu_seconds(void);                           /* the process's CPU time, -1 if unknown */
 int whd_cia_led(void);                                       /* the power LED on: Paula's low-pass filter too */
 void whd_input_setup(void);                                  /* M7: joystick and mouse */

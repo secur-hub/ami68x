@@ -268,6 +268,19 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
        && echo "$out" | grep -q "^  host work per frame: " && echo "$out" | grep -q "^  frames late: " \
        && echo "$out" | grep -q "^  audio: not to the host"; then echo "ok   whd AMI68X_WHDSTATS (50 frames in 1 s)"
     else echo "FAIL whd AMI68X_WHDSTATS (exit $rc)"; echo "$out"; status=1; fi
+    # the pace of the picture on displays made up by AMI68X_WHDFAKEVSYNC: locked to a 50 Hz
+    # or 100 Hz display (each frame 1 or 2 refreshes, a new one every 20 ms), the clock on a
+    # 60 Hz one, and Blend there (5/6 of a frame a refresh)
+    for t in "50||the display keeps time|hold 1 20.0" "100||each frame shown 2 times|hold 2 20.0" \
+             "60||the clock keeps time|" "60|Blend|frames blended|blend 0.832"; do
+        IFS='|'; set -- $t; unset IFS
+        rm -f "$W/pres.log"
+        out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSTATS=1 AMI68X_WHDFAKEVSYNC=$1 AMI68X_WHDPRESLOG=pres.log AMI68X_WHDKEYS=150:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload display.slave $2 2>&1); rc=$?
+        got=ok
+        if [ -n "$4" ]; then got=$(python3 -I tests/whdpres.py "$W/pres.log" $4 2>&1); fi
+        if [ $rc = 0 ] && echo "$out" | grep -q "$3" && [ "$got" = ok ]; then echo "ok   whd display pace, a $1 Hz display${2:+ $2}: $3"
+        else echo "FAIL whd display pace, a $1 Hz display${2:+ $2} (exit $rc): $got"; echo "$out"; status=1; fi
+    done
     # kickemu: kick.s on images by tests/whdkick.py (not a Kickstart); by name, by CRC16,
     # word-swapped, encrypted with rom.key; the cases that must stop it; then the
     # Workbench's DEVS:Kickstarts, on the host and on an HDF, given to the game

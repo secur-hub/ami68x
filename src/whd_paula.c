@@ -342,7 +342,8 @@ uint64_t whd_paula_next(void)
 /* once a frame: the host's audio clock and the clock the emulation keeps
  * time with drift apart (a sound card off by 0.1% drains or fills the ring
  * by 44 samples a second), so the rate the ring is filled at follows its
- * fill, up to 0.5% either way, around three host buffers; sound for a WAV
+ * fill, up to 1% either way (the display may keep time, whd_display.c),
+ * around three host buffers; sound for a WAV
  * stays at the exact rate. Also the fill for AMI68X_WHDSTATS */
 void whd_paula_frame(void)
 {
@@ -355,7 +356,7 @@ void whd_paula_frame(void)
     double target = 3.5 * host_n, err = (target - fill_avg) / target;
     if (err > 1) err = 1;
     if (err < -1) err = -1;
-    orate = (int)(rate * (1 + 0.005 * err) + 0.5);
+    orate = (int)(rate * (1 + 0.01 * err) + 0.5);
 }
 
 void whd_paula_stats(FILE *o)

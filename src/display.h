@@ -7,7 +7,8 @@
 
 typedef struct disp disp_t;
 
-enum { DE_NONE, DE_CLOSE, DE_MOTION, DE_BUTTON, DE_KEY, DE_TEXT, DE_FOCUS, DE_RESIZE, DE_EXPOSE };
+enum { DE_NONE, DE_CLOSE, DE_MOTION, DE_BUTTON, DE_KEY, DE_TEXT, DE_FOCUS, DE_RESIZE, DE_EXPOSE,
+       DE_FULLSCREEN };   /* DE_FULLSCREEN: F12 or Alt+Return on a window of disp_vsync */
 
 typedef struct {
     int type;
@@ -46,6 +47,14 @@ void    disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy);   /* des
 /* 0 = the window has not taken its new size yet: present again later */
 int     disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
 int     disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x00RRGGBB */
+/* WHDLoad's window: drawn with a renderer on the vertical blank, resizable
+ * (1 = the presents wait for the vertical blank); the display's refresh in
+ * whole Hz (0 unknown); full screen, in a mode at hz if the display has one
+ * (0 not possible, 1 on the desktop, 2 in a mode at hz) */
+int     disp_vsync(disp_t *d);
+int     disp_refresh(disp_t *d);
+int     disp_fullscreen(disp_t *d, int on, int hz);
+int     disp_is_fullscreen(disp_t *d);
 int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
 /* lets the host's window system run without taking input (it stays queued for
    disp_poll); 1 = some window must be drawn again (its exposures are consumed) */

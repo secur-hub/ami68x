@@ -1275,7 +1275,10 @@ tradotta inline.
    letto via hardware, come fanno gli Slave CD32). Gli Slave che vogliono il Kickstart (kickemu)
    usano la ROM dell'utente, da `~/.ami68x/Kickstarts`, da
    `AMI68X_KICKSTARTS` o dalla `DEVS:Kickstarts` del Workbench (anche quelle
-   cifrate di Amiga Forever con `rom.key`): ami68x non può darla.
+   cifrate di Amiga Forever con `rom.key`): ami68x non può darla. Lo
+   scorrimento è liscio: con un monitor a 50 o 100 Hz l'emulazione segue la
+   sua sincronia verticale, e su un monitor a 60 Hz `F12` (o `Alt+Invio`)
+   passa allo schermo intero a 50 Hz; in finestra c'è l'opzione `Blend`.
 
 ## Struttura
 

@@ -38,6 +38,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <time.h>
 
 #define FWMAX 1216
 #define FHMAX 1152
@@ -56,6 +58,52 @@ static int FW = 704, FH = 568;        /* the picture */
 static uint32_t fb[FWMAX * FHMAX];
 static disp_t *win;
 static int headless;
+
+/* the pace of the picture. The window waits for the vertical blank; its
+ * refresh is measured (measure). When it is the game's frame rate, or two to
+ * four times it (within 0.8%: 50 Hz for PAL, 60 Hz for NTSC, 100 Hz...), the
+ * display keeps time: each frame is shown lock_k times and the emulation
+ * follows the refresh, so every frame stays on the screen as long as the
+ * others and scrolling is smooth (the sound follows on its own, whd_paula.c).
+ * At another rate (a PAL game on a 60 Hz display) the clock keeps time and a
+ * frame goes to the next refresh: one in six is shown twice. With Blend, the
+ * two last frames are blended at each refresh by where it falls between them.
+ * Full screen (FullScreen, F12, Alt+Return) takes a display mode at the
+ * game's rate if the display has one: the real cure on a 60 Hz display. */
+static int vs_ok;                     /* the presents wait for the vertical blank */
+static double disp_hz;                /* the refresh, measured (0: unknown) */
+static int lock_k;                    /* the display keeps time, each frame shown lock_k times (0: the clock) */
+static double plan_emu;               /* the frame rate the plan was made for */
+static int nolock;                    /* AMI68X_WHDVSYNC=0, or the presents stopped waiting */
+static int nolock_auto;               /* the latter: measured again when the window comes back */
+static int quick;                     /* presents in a row that did not wait */
+static int64_t last_pres;
+static uint64_t vb_missed;            /* locked: refreshes the emulation was too slow for */
+static uint32_t *bl_prev, *bl_cur;    /* Blend: the two last frames */
+static int bl_w, bl_h;
+static uint32_t *bl_out;
+static int64_t waited;                /* ns spent in presents (the vertical blank), for AMI68X_WHDSTATS */
+
+int64_t whd_display_waited(void) { int64_t w = waited; waited = 0; return w; }
+
+/* tests: AMI68X_WHDFAKEVSYNC=hz, a display of that refresh without one (each
+ * present waits for its next refresh); AMI68X_WHDPRESLOG=file, a line a
+ * present: the host ms and the frame shown (with Blend, the newer frame and
+ * its weight) */
+static double fake_hz;
+static int64_t fake_t0;
+static FILE *pres_log;
+static int64_t pres_t0;
+
+static void show(const uint32_t *p, int w, int h, uint64_t frame, int weight)
+{
+    if (win) disp_present_rgb(win, p, w, h);
+    if (fake_hz > 0) {
+        int64_t per = (int64_t)(1e9 / fake_hz), now = whd_host_ns();
+        whd_sleep_until(fake_t0 + ((now - fake_t0) / per + 1) * per);
+    }
+    if (pres_log) fprintf(pres_log, "%.3f %llu %d\n", (whd_host_ns() - pres_t0) / 1e6, (unsigned long long)frame, weight);
+}
 static uint64_t frame_no;
 static int field;                     /* interlace: 0 long frame, 1 short */
 #define MAXSHOT 32
@@ -478,11 +526,148 @@ void whd_display_line(int line)
     else for (int i = 0; i < nev; i++) chip_write16(ev[i].reg, ev[i].val);   /* off the picture: the colours all the same */
 }
 
+static double emu_rate(void) { return (double)whd_cpu_hz() / ((double)g_whd_line_cc * 2 * g_whd_lines); }
+
+static void plan(void)
+{
+    plan_emu = emu_rate();
+    lock_k = 0;
+    if (nolock || disp_hz <= 0) return;
+    int k = (int)(disp_hz / plan_emu + 0.5);
+    if (k >= 1 && k <= 4 && fabs(disp_hz - k * plan_emu) <= 0.008 * k * plan_emu) lock_k = k;
+}
+
+static int cmp64(const void *a, const void *b)
+{
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* the refresh: 24 presents, the first 8 left out (a new mode settles), the
+ * average of the intervals near the median */
+static void measure(void)
+{
+    disp_hz = 0;
+    quick = 0;
+    if (vs_ok && !nolock) {
+        int64_t t[24], d[16], s[16];
+        for (int i = 0; i < 24; i++) { show(fb, FW, FH, 0, 256); t[i] = whd_host_ns(); }
+        for (int i = 0; i < 16; i++) d[i] = s[i] = t[i + 8] - t[i + 7];
+        qsort(s, 16, sizeof s[0], cmp64);
+        int64_t med = s[8], sum = 0;
+        int n = 0;
+        for (int i = 0; i < 16; i++) if (d[i] > med * 3 / 4 && d[i] < med * 5 / 4) { sum += d[i]; n++; }
+        if (med > 2000000 && n >= 8) disp_hz = 1e9 * n / (double)sum;   /* under 2 ms: not waiting */
+    }
+    plan();
+    last_pres = whd_host_ns();
+    if (g_whd.trace)
+        fprintf(stderr, "[whd] display: %s, refresh %.3f Hz (the host says %d), the game %.3f Hz: %s\n",
+                vs_ok ? "vertical blank" : "no vertical blank", disp_hz, disp_refresh(win), plan_emu,
+                lock_k ? "the display keeps time" : "the clock keeps time");
+}
+
+int64_t whd_display_paced(void)
+{
+    if (!lock_k || disp_hz <= 0) return 0;
+    return (int64_t)(lock_k * 1e9 / disp_hz);
+}
+
+static void toggle_fullscreen(void)
+{
+    if (disp_is_fullscreen(win)) disp_fullscreen(win, 0, 0);
+    else disp_fullscreen(win, 1, (int)(emu_rate() + 0.5));
+    nolock = nolock_auto = 0;
+    { const char *v = getenv("AMI68X_WHDVSYNC"); if (v && *v == '0') nolock = 1; }
+    measure();
+}
+
+/* Blend: a mix of the two last frames, w of 256 the newer one */
+static void blend_present(int w)
+{
+    size_t n = (size_t)bl_w * bl_h;
+    uint32_t a = (uint32_t)(256 - w), b = (uint32_t)w;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t p = bl_prev[i], q = bl_cur[i];
+        if (p == q) { bl_out[i] = p; continue; }
+        uint32_t rb = ((p & 0xFF00FF) * a + (q & 0xFF00FF) * b) >> 8 & 0xFF00FF;
+        uint32_t g = ((p & 0xFF00) * a + (q & 0xFF00) * b) >> 8 & 0xFF00;
+        bl_out[i] = rb | g;
+    }
+    show(bl_out, bl_w, bl_h, frame_no, w);
+}
+
+/* Blend, from host_sync, until the next frame is due: a present at each
+ * refresh, the two last frames mixed by where the refresh falls in the
+ * newer one's time (one frame later than without Blend). The next frame is
+ * started just after the last refresh before its time, a little early, so
+ * that it is made between two refreshes and none is missed */
+static int64_t vgrid;                 /* when a present last came back: a refresh */
+int whd_display_wait(int64_t until)
+{
+    if (!g_whd.blend || (!win && fake_hz <= 0) || !vs_ok || lock_k || disp_hz <= 0 || !bl_cur) return 0;
+    int64_t per = (int64_t)(1e9 / disp_hz), fr = (int64_t)(1e9 / emu_rate()), start = until - fr;
+    for (;;) {
+        int64_t now = whd_host_ns();
+        int64_t nv = vgrid && now - vgrid < 4 * per ? vgrid + ((now - vgrid) / per + 1) * per : now + per;
+        if (nv > until) break;                             /* that refresh is the next frame's */
+        int64_t at = nv - start;
+        int w = at <= 0 ? 0 : at >= fr ? 256 : (int)(at * 256 / fr);
+        blend_present(w);
+        vgrid = whd_host_ns();
+    }
+    return 1;
+}
+
+void whd_display_stats(FILE *o)
+{
+    if (!win && fake_hz <= 0) { fprintf(o, "  display: none\n"); return; }
+    fprintf(o, "  display: %s, refresh %.2f Hz, the game %.2f Hz: %s%s\n", vs_ok ? "vertical blank" : "no vertical blank",
+            disp_hz, emu_rate(), lock_k ? "the display keeps time" : "the clock keeps time",
+            !lock_k && g_whd.blend && vs_ok && disp_hz > 0 ? ", frames blended" : "");
+    if (lock_k) fprintf(o, "  display: each frame shown %d time%s, %llu refreshes missed\n", lock_k, lock_k > 1 ? "s" : "",
+                        (unsigned long long)vb_missed);
+}
+
+static void present(void)
+{
+    if (fabs(emu_rate() - plan_emu) > 0.01 * plan_emu) plan();   /* NTSC/PAL or another beam: plan again */
+    if (g_whd.blend && vs_ok && !lock_k && disp_hz > 0) {     /* whd_display_wait presents */
+        size_t n = (size_t)FW * FH;
+        if (!bl_cur || bl_w != FW || bl_h != FH) {
+            free(bl_prev); free(bl_cur); free(bl_out);
+            bl_prev = malloc(n * 4); bl_cur = malloc(n * 4); bl_out = malloc(n * 4);
+            if (!bl_prev || !bl_cur || !bl_out) { g_whd.blend = 0; show(fb, FW, FH, frame_no, 256); return; }
+            memcpy(bl_prev, fb, n * 4);
+            bl_w = FW; bl_h = FH;
+        } else { uint32_t *t = bl_prev; bl_prev = bl_cur; bl_cur = t; }
+        memcpy(bl_cur, fb, n * 4);
+        return;
+    }
+    int k = lock_k ? lock_k : 1;
+    int64_t t0 = whd_host_ns();
+    for (int i = 0; i < k; i++) show(i ? NULL : fb, FW, FH, frame_no, 256);
+    int64_t now = whd_host_ns(), pf = whd_display_paced();
+    waited += now - t0;
+    if (pf) {
+        if (last_pres && now - last_pres > pf * 3 / 2) vb_missed += (uint64_t)((now - last_pres + pf / 2) / pf - 1);
+        if (now - last_pres < pf / 2) {                         /* not waiting (a hidden window...): the clock */
+            if (++quick >= 10) { nolock = nolock_auto = 1; plan(); }
+        } else quick = 0;
+    }
+    last_pres = now;
+}
+
 static void poll_host(void)
 {
     disp_event_t e;
     while (disp_poll(&e, 0)) {
         if (e.type == DE_CLOSE) whd_finish(0);
+        if (e.type == DE_FULLSCREEN) { toggle_fullscreen(); continue; }
+        if (nolock_auto && ((e.type == DE_FOCUS && e.gained) || e.type == DE_EXPOSE)) {   /* back from hidden */
+            nolock = nolock_auto = 0;
+            measure();
+        }
         if (whd_input_event(&e)) continue;
         if (e.type == DE_KEY && e.rawkey >= 0) whd_key(e.rawkey, e.down);
     }
@@ -495,10 +680,8 @@ void whd_display_frame(void)
     for (int i = 0; i < nshot; i++)
         if (frame_no == shot_frame[i] && !disp_save_bmp_rgb(shot_path[i], fb, FW, FH))
             fprintf(stderr, "ami68x: cannot write %s\n", shot_path[i]);
-    if (win) {
-        disp_present_rgb(win, fb, FW, FH);
-        poll_host();
-    }
+    if (win || fake_hz > 0) present();
+    if (win) poll_host();
     whd_input_frame(frame_no);
 }
 
@@ -527,5 +710,17 @@ void whd_display_setup(void)
         char title[256];
         snprintf(title, sizeof title, "%s", g_whd.s.name && *g_whd.s.name ? g_whd.s.name : "WHDLoad");
         win = disp_open(title, -1, -1, FW, FH, 0);
+    }
+    const char *fv = getenv("AMI68X_WHDFAKEVSYNC"), *pl = getenv("AMI68X_WHDPRESLOG");
+    if (fv && *fv) { fake_hz = atof(fv); fake_t0 = whd_host_ns(); }
+    pres_t0 = whd_host_ns();
+    if (pl && *pl && !(pres_log = fopen(pl, "w"))) fprintf(stderr, "ami68x: cannot write %s\n", pl);
+    if (win || fake_hz > 0) {
+        const char *v = getenv("AMI68X_WHDVSYNC");
+        nolock = v && *v == '0';
+        vs_ok = win ? disp_vsync(win) : 0;
+        if (fake_hz > 0) vs_ok = 1;
+        if (g_whd.fullscreen) disp_fullscreen(win, 1, (int)(emu_rate() + 0.5));
+        measure();
     }
 }
