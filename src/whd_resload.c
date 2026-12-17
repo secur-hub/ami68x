@@ -652,7 +652,7 @@ static void usage_whd(void)
         "usage: ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
-        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA] [NTSC] [PAL]\n"
+        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA] [ECS] [NTSC] [PAL]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -726,6 +726,7 @@ int whd_run(int argc, char **argv)
 {
     whd_t *w = &g_whd;
     const char *path = NULL, *data = NULL, *savepath = NULL, *savedir = NULL;
+    int chips = -1;                                   /* AGA or ECS option; -1: from the Slave */
     w->it = host_italian();
     whd_kick_init();
     /* an icon, as WHDLoad started from the Workbench: the current directory
@@ -766,7 +767,7 @@ int whd_run(int argc, char **argv)
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
         if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys") && !KEY("AGA") && !KEY("NTSC") && !KEY("PAL")) path = a;
+            && !KEY("JoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("NTSC") && !KEY("PAL")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -781,7 +782,8 @@ int whd_run(int argc, char **argv)
         else if (KEY("NoVBRMove")) w->novbrmove = 1;
         else if (KEY("FullChip")) w->fullchip = 1;
         else if (KEY("JoyKeys")) w->joykeys = 1;
-        else if (KEY("AGA")) w->aga = 1;
+        else if (KEY("AGA")) chips = 1;
+        else if (KEY("ECS")) chips = 0;
         else if (KEY("NTSC")) w->ntsc = 1;
         else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
@@ -813,7 +815,22 @@ int whd_run(int argc, char **argv)
                               : "%s: the Slave asks for WHDLoad %u, ami68x knows up to %u\n", path, s->version, WHD_MAX_VERSION);
         return 10;
     }
-    if (s->flags & WHDLF_ReqAGA) w->aga = 1;        /* the machine has the AGA chips */
+    /* the chips: AGA when the Slave asks for them; Slaves older than
+     * WHDLF_ReqAGA (ws_Version 13) only say it in their name ("OscarAGA",
+     * "Game AGA"), so an "AGA" in capitals in the file's name or in ws_Name
+     * counts too: WHDLoad itself runs them on an A1200. The AGA and ECS
+     * options decide over both */
+    if (chips >= 0) w->aga = chips;
+    else {
+        const char *b = strrchr(full, '/');
+#ifdef _WIN32
+        const char *b2 = strrchr(full, '\\');
+        if (b2 > b) b = b2;
+#endif
+        b = b ? b + 1 : full;
+        w->aga = (s->flags & WHDLF_ReqAGA) || strstr(b, "AGA") || (s->name && strstr(s->name, "AGA"));
+        if (w->aga && !(s->flags & WHDLF_ReqAGA) && w->trace) fprintf(stderr, "[whd] AGA from the Slave's name\n");
+    }
     if (s->nkick) {
         uint32_t kexp = s->has_expmem ? (uint32_t)(s->expmem < 0 ? -s->expmem : s->expmem) : 0;
         if (!whd_kick_base(s->kicksize)) {         /* WHDLoad's images are 1.2, 1.3 and 3.1: 256 or 512 KB */

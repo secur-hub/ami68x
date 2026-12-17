@@ -238,6 +238,17 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,52=112233 100,112=ADBECF 100,172=FF0000 40,232=445566 100,232=FC5566 100,292=00FF00 10,292=000000 100,352=0000FF 202,412=FFFF00 212,412=FFFF00 100,412=000000 2>&1)
         if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd aga.s (AGA: FMODE, palette, HAM8, BPLAM, PF2OF, sprites)"
         else echo "FAIL whd aga.s (exit $rc): $got"; echo "$out"; status=1; fi
+        # without ReqAGA, as old Slaves: the "AGA" in its name gives the AGA chips; ECS takes them away
+        if (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -DNOREQ=1 -o noreq.slave aga.s >/dev/null); then
+            rm -f "$W/shot.bmp"
+            out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload noreq.slave 2>&1); rc=$?
+            got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,52=112233 100,232=FC5566 2>&1)
+            if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd aga.s without ReqAGA: AGA from the Slave's name"
+            else echo "FAIL whd aga.s without ReqAGA (exit $rc): $got"; echo "$out"; status=1; fi
+            out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload noreq.slave ECS 2>&1); rc=$?
+            if [ $rc = 143 ]; then echo "ok   whd aga.s without ReqAGA, ECS: no AGA chips"
+            else echo "FAIL whd aga.s without ReqAGA, ECS (exit $rc, want 143)"; echo "$out"; status=1; fi
+        else echo "FAIL whd aga.s -DNOREQ: vasm"; status=1; fi
     fi
     for t in "0|44,52=FFFF00 434,52=FF0000 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
              "1|44,52=7F0000 434,52=FF0000" \

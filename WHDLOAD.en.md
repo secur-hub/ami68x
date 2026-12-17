@@ -141,7 +141,7 @@ what ami68x's WHDLoad mode will have to set up:
 | Host window, keyboard, mouse | **supported** | `display_sdl.c`: `disp_present`/`disp_present_rgb` suit one frame at a time |
 | Quit (QuitKey) and restore | **supported** | QuitKey and DebugKey; the game runs in a process of its own (§13) |
 | Kickstart / kickemu | **supported** | with the user's ROM, at its original address, without `.RTB` (§20) |
-| AGA | **supported** | with `WHDLF_ReqAGA` or the `AGA` option (§19) |
+| AGA | **supported** | with `WHDLF_ReqAGA`, "AGA" in the Slave's name or the `AGA` option (§19) |
 
 ## 4. Proposed architecture
 
@@ -406,7 +406,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-(§15), then `AGA` (§19). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+(§15), then `AGA` and `ECS` (§19). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -794,6 +794,9 @@ data from Aminet (neither is in this repository):
 | Sanity, "Elysium" | runs: the first time it decrunches and saves the file, then zooming pictures and music |
 | TSL, "Announcetro" | no: `TDREASON_WRONGVER`, Aminet's file is not the version of the install |
 | TBL, "Captured Dreams" | no: it needs AGA (`TDREASON_REQAGA`); runs after §19 |
+| Ocean, "The Addams Family" (Slave 1.3, disk image) | runs: titles, Ocean logo, menu, the scrolling game, the music |
+| Flair, "Oscar" AGA (Slave 1.8) | runs after §19: logo, controls, loading, the scrolling game, the music; AGA from the Slave's name |
+| Infogrames, "North & South"; Delphine, "Another World" | to be tried: they need the original Kickstart 1.3 (`kick34005.A500`, CRC16 $F9E3) |
 
 Tests:
 
@@ -908,7 +911,11 @@ line or in the tool types, finds an A1200: Alice in `VPOSR` ($23), Lisa in
 registers as after reset (`BPLCON3` = $0C00, `BPLCON4` = $0011). Without
 it the machine stays ECS and OCS/ECS pictures don't change (`display.s`
 gives the same pixels on both chip sets, except half-brite: on AGA it is
-exactly half of the 24-bit colour).
+exactly half of the 24-bit colour). Slaves older than `WHDLF_ReqAGA`
+(before version 13) only say it in their name: for them an "AGA" in
+capitals in the Slave's file name or in `ws_Name` counts too
+(`OscarAGA.Slave`), since WHDLoad runs them on an A1200. The `ECS` option
+takes AGA away from these too, `AGA` gives it to all.
 
 **The bitplanes.** Up to 8 planes (`BPU3`), lores, hires and super hires
 (`SHRES`); `FMODE` fetches 1, 2 or 4 words a plane. The fetch goes in
@@ -945,6 +952,8 @@ Tests:
   to dual playfield with `PF2OF` and to sprite bank 3, a 32-pixel-wide
   sprite, `DENISEID` checked; frame 50 checked pixel by pixel;
 - `tests/whd/display.s` with the `AGA` option: the same picture;
+- `aga.s` without `WHDLF_ReqAGA` (`-DNOREQ=1`): AGA from the Slave's name;
+  with `ECS` the Slave finds an ECS Denise and stops;
 - by hand (Aminet, not in this repository): TBL, "Captured Dreams" (A1200,
   1997): the HAM8 and 256-colour pictures, the titles, the music.
 

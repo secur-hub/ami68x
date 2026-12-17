@@ -15,7 +15,9 @@
 ;  120-149  index 37 with BPLAM $C8: 237         $00FF00
 ;  150-179  dual playfield, playfield 2 colour 3 at PF2OF 16: 19  $0000FF
 ;  180-209  index 0, sprite 0 from lores $C1, 32 pixels: 49  $FFFF00
-; A wrong DENISEID ends it with TDREASON_FAILMSG.
+; A wrong DENISEID ends it with TDREASON_FAILMSG. Built with -DNOREQ=1 it
+; has no ReqAGA, as Slaves older than ws_Version 13: the "AGA" in its name
+; is what gives it the AGA chips.
 
 resload_Abort		= 4
 
@@ -34,7 +36,11 @@ base	moveq	#-1,d0			; ws_Security
 	rts
 	dc.b	"WHDLOADS"		; ws_ID
 	dc.w	19			; ws_Version
+	ifd	NOREQ
+	dc.w	(1<<1)			; ws_Flags: NoError; AGA from "AGA" in ws_name
+	else
 	dc.w	(1<<1)|(1<<5)		; ws_Flags: NoError ReqAGA
+	endc
 	dc.l	BASEMEM			; ws_BaseMemSize
 	dc.l	0			; ws_ExecInstall
 	dc.w	start-base		; ws_GameLoader
