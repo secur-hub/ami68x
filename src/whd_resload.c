@@ -660,7 +660,7 @@ static void usage_whd(void)
         "usage: ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
-        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
+        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -768,6 +768,9 @@ int whd_run(int argc, char **argv)
         break;
     }
     w->quitkey = -1;
+#ifdef _WIN32
+    w->joykeys = 1;                         /* Windows: the keyboard is a joystick too, NoJoyKeys takes it away */
+#endif
     const char *tr = getenv("AMI68X_WHDTRACE");
     w->trace = tr && *tr == '1';
     for (int i = 0; i < argc; i++) {
@@ -778,7 +781,7 @@ int whd_run(int argc, char **argv)
         int tt = i < from_icon;               /* a tool type: only keywords (Slave=, not a name alone) */
         if (!tt && !eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL")) path = a;
+            && !KEY("JoyKeys") && !KEY("NoJoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -793,6 +796,7 @@ int whd_run(int argc, char **argv)
         else if (KEY("NoVBRMove")) w->novbrmove = 1;
         else if (KEY("FullChip")) w->fullchip = 1;
         else if (KEY("JoyKeys")) w->joykeys = 1;
+        else if (KEY("NoJoyKeys")) w->joykeys = 0;
         else if (KEY("AGA")) chips = 1;
         else if (KEY("ECS")) chips = 0;
         else if (KEY("FullScreen")) w->fullscreen = 1;

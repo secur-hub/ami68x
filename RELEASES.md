@@ -6,6 +6,9 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 
 ### Italiano
 
+Novità:
+- WHDLoad su Windows: i tasti cursore, Ctrl (fuoco) e Alt destro (secondo pulsante) fanno da joystick senza bisogno dell'opzione `JoyKeys`; `NoJoyKeys` (opzione o tooltype) li rende di nuovo tasti
+
 Correzioni:
 - WHDLoad: l'icona di un gioco trova lo Slave anche se il tooltype `Slave=` lo scrive con altre maiuscole del file (`North&South.slave` per `North&South.Slave`), come AmigaDOS; prima su Linux il gioco non partiva
 - WHDLoad: i tooltype che non sono per WHDLoad, come le immagini delle icone NewIcons (`IM1=`, `IM2=`), non vengono più stampati come opzioni ignorate
@@ -14,6 +17,9 @@ Correzioni:
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
 ### English
+
+New:
+- WHDLoad on Windows: the cursor keys, Ctrl (fire) and right Alt (second button) work as the joystick without the `JoyKeys` option; `NoJoyKeys` (option or tool type) makes them keys again
 
 Fixes:
 - WHDLoad: a game's icon finds the Slave even when the `Slave=` tool type writes it in other capitals than the file (`North&South.slave` for `North&South.Slave`), as AmigaDOS does; before, on Linux, the game did not start

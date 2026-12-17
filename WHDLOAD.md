@@ -411,7 +411,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
+`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -728,7 +728,10 @@ un pixel lowres o una riga per volta; tasto sinistro sul bit 6 della porta
 A del CIA-A, destro e centrale su `POTGOR`). Porta 1: il primo gamepad o
 joystick dell'host (levetta o croce, A fuoco, B secondo pulsante, Start),
 e con l'opzione `JoyKeys` i tasti cursore, Ctrl come fuoco e Alt destro
-come secondo pulsante (quei tasti allora non arrivano alla tastiera);
+come secondo pulsante (quei tasti allora non arrivano alla tastiera).
+Su Windows la tastiera fa da joystick già senza l'opzione; per i giochi
+che vogliono i tasti cursore, Ctrl o Alt come tasti c'è `NoJoyKeys`
+(anche come tooltype dell'icona);
 `JOY1DAT` codificato come l'hardware, fuoco sul bit 7 della porta A del
 CIA-A, secondo pulsante su `POTGOR`. `resload_ReadJoyPort` legge gli
 stessi, con i contatori del mouse per `RJPF_WANTMOUSE`, e `resload_Delay`

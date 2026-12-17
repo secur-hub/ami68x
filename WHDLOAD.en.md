@@ -411,7 +411,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-(§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -721,7 +721,9 @@ lowres pixel or one line at a time; left button on bit 6 of CIA-A port A,
 right and middle on `POTGOR`). Port 1: the host's first gamepad or joystick
 (stick or d-pad, A fire, B second button, Start), and with the `JoyKeys`
 option the cursor keys, Ctrl as fire and right Alt as the second button
-(those keys then do not reach the keyboard); `JOY1DAT` encoded as the
+(those keys then do not reach the keyboard). On Windows the keyboard is a
+joystick even without the option; for games that want the cursor keys,
+Ctrl or Alt as keys there is `NoJoyKeys` (also as a tool type of the icon); `JOY1DAT` encoded as the
 hardware does, fire on bit 7 of CIA-A port A, the second button on
 `POTGOR`. `resload_ReadJoyPort` reads the same, with the mouse counters for
 `RJPF_WANTMOUSE`, and `resload_Delay` also ends on a button press. For
