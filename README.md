@@ -1259,7 +1259,7 @@ tradotta inline.
    finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), il
    blitter con i suoi tempi, il suono della Paula (anche la modulazione di
    `ADKCON` e il filtro del LED), joystick, gamepad e
-   mouse, sui cicli di un 68000 vero: 307 prove della suite QA di WHDLoad
+   mouse, sui cicli di un 68000 vero: tutte le 324 prove della suite QA di WHDLoad
    passate, e alcune demo di Aminet girano. L'icona di un gioco installato
    si apre dal Workbench (doppio clic) o con `ami68x --whdload Gioco.info`:
    i suoi tooltype sono le opzioni, e il gioco parte in un altro ami68x,

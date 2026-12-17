@@ -10,8 +10,8 @@ and passes when the exit code is the reason's (0 = OK, 100 + TDREASON_x)
 and every pattern is in the output.
 
 Checks numbered 10000 and above need a 68030-68060 MMU, as in qa.pl; the
-ones listed in NOT_YET wait for a later milestone of WHDLOAD.md, with the
-reason printed. The package's files are copied to a temporary directory
+ones that need the 'd' protection bit are not run where the filesystem
+cannot keep it (NOT_YET, with the reason printed). The package's files are copied to a temporary directory
 first: the checks write files.
 
 usage: whdqa.py <ami68x> <qa directory> [number...]
@@ -29,9 +29,23 @@ def later(nums, why):
     for n in nums:
         NOT_YET[n] = why
 
-later([5611, 5612, 5613, 5614, 5631, 5632, 5633, 5634], "WHDLoad's shadow memory (Private8/9): not in ami68x")
-later([5710, 5711, 5720, 5721, 5722, 5723, 5724, 5725, 5726],
-      "the 'd' protection bit and WHDLoad's write cache flush (FCFLUSH): nothing like them on the host")
+D_BIT = [5710, 5711, 5720, 5721, 5722, 5723, 5724, 5725, 5726]   # need data/protected_delete without 'd'
+
+def protect_d(path):
+    """qa.pl's 'protect data/protected_delete d sub': ami68x keeps the 'd'
+    bit in the extended attribute user.amiga.protection (fib_Protection in
+    eight hex digits, bit 0 set: not deletable). False if the filesystem or
+    the platform cannot keep it."""
+    try:
+        os.setxattr(path, "user.amiga.protection", b"00000001")
+        return True
+    except (AttributeError, OSError):
+        pass
+    if sys.platform == "darwin":
+        r = subprocess.run(["xattr", "-w", "user.amiga.protection", "00000001", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return r.returncode == 0
+    return False
 
 REASONS = {}
 
@@ -67,6 +81,8 @@ def run(ami, qa, work, only):
     os.makedirs(os.path.join(work, "data", "dir"), exist_ok=True)       # an empty directory, as in data.lha
     pw = os.path.join(work, "data", "protected_write")                  # qa.pl: protect ... w sub
     os.chmod(pw, os.stat(pw).st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    if not protect_d(os.path.join(work, "data", "protected_delete")):   # qa.pl: protect ... d sub
+        later(D_BIT, "the 'd' protection bit: no extended attributes on this filesystem")
     tmp = os.path.join(work, "tmp")
     os.makedirs(tmp)
     env = dict(os.environ, TMPDIR=tmp, AMI68X_LANG="en")
@@ -118,8 +134,11 @@ def run(ami, qa, work, only):
     if only:
         print("whd QA: %d ok, %d failed" % (ok, fail))
     else:
-        print("whd QA: %d ok, %d failed, %d for later milestones (%s)"
-              % (ok, fail, skipped, "; ".join(sorted(set(NOT_YET.values())))))
+        if skipped:
+            print("whd QA: %d ok, %d failed, %d not run (%s)"
+                  % (ok, fail, skipped, "; ".join(sorted(set(NOT_YET.values())))))
+        else:
+            print("whd QA: %d ok, %d failed" % (ok, fail))
     return 1 if fail else 0
 
 if __name__ == "__main__":

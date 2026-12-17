@@ -600,9 +600,12 @@ static void write_ds(uint32_t ds, time_t t, long usec)
 /* ------------------------------------------------------------------ */
 /* FileInfoBlock                                                       */
 
-static uint32_t prot_bits(mode_t m)
+/* the protection bits: R and W from the host's permissions, the others
+ * (D, and H S P A) kept with the file (host_prot_get) */
+static uint32_t prot_bits(const char *path, mode_t m)
 {
     uint32_t p = 0;   /* Amiga RWED bits are "set = forbidden" */
+    if (path && host_prot_get(path, &p)) p &= ~((1u << 3) | (1u << 2));
     if (!(m & S_IRUSR)) p |= 1u << 3;
     if (!(m & S_IWUSR)) p |= (1u << 2) | (1u << 0);
     return p;
@@ -631,7 +634,7 @@ static void fill_fib(uint32_t fib, const char *path, const char *name, const str
         snprintf(nm, sizeof nm, "%s", name);
     }
     guest_strncpy(fib + 8, nm, 108);
-    wr32(fib + 116, prot_bits(st->st_mode));
+    wr32(fib + 116, prot_bits(path, st->st_mode));
     wr32(fib + 120, (uint32_t)type);
     wr32(fib + 124, dir ? 0 : (uint32_t)st->st_size);
     wr32(fib + 128, dir ? 0 : (uint32_t)((st->st_size + 511) / 512));
@@ -1231,7 +1234,7 @@ NATIVE(dos_ExAll)
         wr32(pos + 4, name);
         if (type >= 2) wr32(pos + 8, S_ISDIR(st.st_mode) ? 2 : (uint32_t)-3);
         if (type >= 3) wr32(pos + 12, S_ISDIR(st.st_mode) ? 0 : (uint32_t)st.st_size);
-        if (type >= 4) wr32(pos + 16, prot_bits(st.st_mode));
+        if (type >= 4) wr32(pos + 16, prot_bits(full, st.st_mode));
         if (type >= 5) write_ds(pos + 20, st.st_mtime, 0);
         if (type >= 6) wr32(pos + 32, name + (uint32_t)strlen(nm));   /* empty comment */
         if (prev) wr32(prev, pos);
@@ -1347,6 +1350,8 @@ NATIVE(dos_DeleteFile)
     char *path = resolve(D(1));
     if (!path) { D(0) = 0; return 0; }
     struct stat st;
+    uint32_t pb;
+    if (host_prot_get(path, &pb) && (pb & 1)) { dos_ioerr_set(ERROR_DELETE_PROTECTED); free(path); D(0) = 0; return 0; }
     int r = lstat(path, &st) == 0 && S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
     if (r != 0) { dos_ioerr_set(errno_to_dos(errno)); free(path); D(0) = 0; return 0; }
     notify_changed(path);
@@ -1377,6 +1382,7 @@ NATIVE(dos_SetProtection)
     if (D(2) & (1u << 3)) m &= ~(mode_t)S_IRUSR; else m |= S_IRUSR;
     if (D(2) & (1u << 2)) m &= ~(mode_t)S_IWUSR; else m |= S_IWUSR;
     chmod(path, m);
+    host_prot_set(path, D(2) & ~((1u << 3) | (1u << 2)));   /* D and the others: kept with the file */
     free(path);
     D(0) = DOSTRUE;
     return 0;

@@ -249,3 +249,77 @@ void host_rm_tree(const char *p)
         remove(p);
     }
 }
+
+/* ---- the Amiga protection bits kept with a host file ----
+ * The host has nothing like the Amiga's 'd' bit (and the H, S, P, A ones):
+ * they are kept in an extended attribute, user.amiga.protection, eight hex
+ * digits of the FileInfoBlock's fib_Protection; on Windows in an NTFS
+ * stream of the same name. Filesystems without either keep nothing. */
+#define PROT_ATTR "user.amiga.protection"
+#if defined(_WIN32)
+int host_prot_get(const char *path, uint32_t *bits)
+{
+    char p[8300], buf[16] = { 0 };
+    snprintf(p, sizeof p, "%s:" PROT_ATTR, path);
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    char *e;
+    unsigned long v = strtoul(buf, &e, 16);
+    if (e == buf) return 0;
+    *bits = (uint32_t)v;
+    return 1;
+}
+int host_prot_set(const char *path, uint32_t bits)
+{
+    char p[8300];
+    snprintf(p, sizeof p, "%s:" PROT_ATTR, path);
+    if (!bits) { remove(p); return 1; }
+    FILE *f = fopen(p, "wb");
+    if (!f) return 0;
+    fprintf(f, "%08x", (unsigned)bits);
+    return fclose(f) == 0;
+}
+#else
+#include <sys/xattr.h>
+#include <errno.h>
+#ifndef ENODATA
+#define ENODATA ENOATTR
+#endif
+int host_prot_get(const char *path, uint32_t *bits)
+{
+    char buf[16] = { 0 };
+#ifdef __APPLE__
+    ssize_t n = getxattr(path, PROT_ATTR, buf, sizeof buf - 1, 0, 0);
+#else
+    ssize_t n = getxattr(path, PROT_ATTR, buf, sizeof buf - 1);
+#endif
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    char *e;
+    unsigned long v = strtoul(buf, &e, 16);
+    if (e == buf) return 0;
+    *bits = (uint32_t)v;
+    return 1;
+}
+int host_prot_set(const char *path, uint32_t bits)
+{
+    char buf[16];
+    if (!bits) {
+#ifdef __APPLE__
+        int r = removexattr(path, PROT_ATTR, 0);
+#else
+        int r = removexattr(path, PROT_ATTR);
+#endif
+        return r == 0 || errno == ENODATA || errno == ENOTSUP;
+    }
+    snprintf(buf, sizeof buf, "%08x", (unsigned)bits);
+#ifdef __APPLE__
+    return setxattr(path, PROT_ATTR, buf, 8, 0, 0) == 0;
+#else
+    return setxattr(path, PROT_ATTR, buf, 8, 0) == 0;
+#endif
+}
+#endif

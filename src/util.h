@@ -30,6 +30,11 @@ int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t 
 int host_spawn_ended(intptr_t h, int *code);
 /* a host directory and everything in it removed */
 void host_rm_tree(const char *path);
+/* the Amiga protection bits (fib_Protection) kept with a host file, which
+ * has nothing like the 'd' bit: 1 = kept / done, 0 = none or not possible
+ * (an extended attribute; on Windows an NTFS stream); setting 0 removes them */
+int host_prot_get(const char *path, uint32_t *bits);
+int host_prot_set(const char *path, uint32_t bits);
 /* change a page's access, keeping what it holds: 0 none, 1 read, 2 read and write */
 int host_mem_protect(void *p, size_t n, int mode);
 

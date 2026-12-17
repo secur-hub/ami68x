@@ -1259,7 +1259,7 @@ translated inline.
    in a window (copper, bitplanes, sprites, EHB, HAM, dual playfield), the
    blitter with its timing, Paula's sound (with `ADKCON` modulation and the
    LED's filter), joystick, gamepad and mouse, on
-   a real 68000's cycles: 307 tests of the WHDLoad QA suite pass, and some
+   a real 68000's cycles: all 324 tests of the WHDLoad QA suite pass, and some
    demos from Aminet run. An installed game's icon opens from the Workbench
    (double click) or with `ami68x --whdload Game.info`: its tool types are
    the options, and the game starts in another ami68x, also from an HDF or

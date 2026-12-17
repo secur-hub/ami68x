@@ -273,6 +273,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | AGA: 8 piani, `FMODE`, la palette a 24 bit, HAM8, dual playfield a 4+4 piani, sprite larghi e i loro banchi (§19) | `tests/whd/aga.s`; `display.s` di nuovo sull'AGA |
 | dopo M8 ✅ | kickemu: il Kickstart dell'utente da `DEVS:Kickstarts`, all'indirizzo della ROM; `resload_LoadKick` (§20) | `tests/whd/kick.s` su immagini di `tests/whdkick.py` (non un Kickstart) |
 | dopo M8 ✅ | `resload_Delta`; la macchina NTSC e il bit `PAL` di `BEAMCON0`; i modi a 31 kHz; lo scan doubling e gli sprite nel bordo; il joypad CD32 (§21) | `tests/whd/delta.s`, `ntsc.s`, `vga.s`, `scan.s`, `cd32pad.s` |
+| dopo M8 ✅ | il bit `d` dei file dell'host (attributo esteso o flusso NTFS); la cache di scrittura con `FCFLUSH`; i confini della memoria ombra (§22) | prove QA 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -1103,3 +1104,49 @@ Test:
   per riconoscere il joypad, poi i 7 tasti) e con `resload_ReadJoyPort`,
   con un joypad che tiene premuti blu, giallo, forward e play, e con un
   joystick.
+
+## 22. Dopo M8: il bit `d`, la cache di scrittura, la memoria ombra
+
+Codice: `src/util.c` (`host_prot_get`/`host_prot_set`), `src/os_dos.c`,
+`src/whd_files.c`, `src/whd_resload.c` (`resload_Control`).
+
+**Il bit `d`.** I bit di protezione di AmigaDOS che l'host non ha (prima di
+tutti `d`, "non cancellabile") restano accanto al file: nell'attributo
+esteso `user.amiga.protection` su Linux e macOS, nel flusso NTFS
+`file:user.amiga.protection` su Windows, come `fib_Protection` in otto cifre
+esadecimali (bit 0 acceso: non cancellabile). `R` e `W` vengono sempre dai
+permessi dell'host. `SetProtection` lo scrive (con 0 lo toglie), `Examine`,
+`ExNext`, `ExAll` e `resload_Examine` lo mostrano, `DeleteFile` e
+`resload_DeleteFile` rifiutano con `ERROR_DELETE_PROTECTED` (222), e
+`resload_SaveFile` su un file protetto anche. Su un filesystem senza
+attributi estesi il bit non si salva e `SetProtection` lo dice.
+
+**La cache di scrittura.** Con `PreLoad` (e senza `NoWriteCache`) WHDLoad
+tiene le scritture in memoria e le mette sul disco quando il gioco esce: un
+errore si vede solo lì. ami68x scrive sempre subito; una scrittura o una
+cancellazione che l'host rifiuta, con la cache accesa, non ferma il gioco:
+il dato va in una copia nella cartella temporanea dell'host (che le letture
+dopo trovano al posto del file, o il file manca se era una cancellazione), e
+all'uscita ami68x lo dice come WHDLoad, `TDREASON_FCFLUSH` con il numero
+dell'errore DOS, codice d'uscita 167. Senza cache l'errore torna al gioco
+subito, come prima.
+
+**La memoria ombra.** WHDLoad tiene una copia della parte bassa e di quella
+alta di BaseMem, scambiata con quella del sistema operativo, e con
+`WHDLTAG_Private8` e `Private9` dice dove finiscono; la sua suite QA salva
+file a cavallo di quei confini. Qui BaseMem è un solo blocco di memoria
+dell'host e niente cambia ai confini: `Private8` e `Private9` danno un
+quarto e tre quarti di BaseMem (allineati a 4 KB), `Private6` e `Private7`
+0, e le scritture a cavallo funzionano come le altre.
+
+Test:
+
+- la suite QA: 324 passate, 0 fallite, nessuna rimandata; le 17 nuove sono
+  le prove 5611-5634 (salvataggi a cavallo dei confini della memoria ombra)
+  e 5710-5726 (`data/protected_delete` con il bit `d` tolto, che `qa.pl`
+  protegge: le cancellazioni rifiutate subito o, con `PreLoad`, alla fine
+  con `FCFLUSH`). Su un filesystem senza attributi estesi le 9 del bit `d`
+  sono saltate, con il motivo;
+- `tests/vbcc/protezione.c` (in `tests/run_gui.sh`): `SetProtection` con
+  `FIBF_DELETE` su un file dell'host, `Examine` che lo mostra, `DeleteFile`
+  che fallisce con 222, poi il bit tolto e il file cancellato.

@@ -10,7 +10,18 @@
  *
  * Protection bits: a file the host does not let its owner write is an Amiga
  * file without 'w' (ERROR_WRITE_PROTECTED), one the owner cannot read has
- * no 'r'; there is nothing on the host like the 'd' bit. */
+ * no 'r'; the 'd' bit (and the others) are kept with the file
+ * (host_prot_get: an extended attribute): without 'd' a file cannot be
+ * deleted nor written anew (ERROR_DELETE_PROTECTED).
+ *
+ * The write cache: with PreLoad (and without NoWriteCache) WHDLoad keeps
+ * what the program writes and deletes in its cache and does it on the disk
+ * when the program ends; an error then ends it with TDREASON_FCFLUSH. ami68x
+ * writes at once, but what the host refuses is kept here (the data in a
+ * host temp file), the program goes on as if it had worked and reads it
+ * back, and the error comes at the end (whd_files_flush). With SavePath, a
+ * file to delete that is not in an existing save directory is such an
+ * error (ERROR_OBJECT_NOT_FOUND), as in WHDLoad's QA suite. */
 #define _GNU_SOURCE
 #include "whd.h"
 #include "decrunch.h"
@@ -78,9 +89,69 @@ static int resolve(const char *dir, const char *name, char *out, size_t n)
     return found;
 }
 
+/* ---- the write cache's leftovers: what the host refused ---- */
+static struct { char *name, *shadow; int deleted; } ov[64];
+static int nov;
+static uint32_t fc_err;                          /* the first refusal, for the end */
+static char *fc_name;
+static char ovdir[4096];
+
+static int wcache(void) { return g_whd.preload && !g_whd.nowritecache; }
+
+static int ov_find(const char *name)
+{
+    for (int i = 0; i < nov; i++) if (!strcasecmp(ov[i].name, name)) return i;
+    return -1;
+}
+
+/* the entry for name, made if missing (-1: no room); its shadow file's path */
+static int ov_entry(const char *name)
+{
+    int k = ov_find(name);
+    if (k >= 0) return k;
+    if (nov == (int)(sizeof ov / sizeof ov[0])) return -1;
+    if (!ovdir[0]) {
+        const char *td = getenv("TMPDIR");
+        snprintf(ovdir, sizeof ovdir, "%s/ami68x-whdcache-%ld", td && *td ? td : "/tmp", (long)getpid());
+        mkdir(ovdir, 0700);
+    }
+    char p[8192];
+    snprintf(p, sizeof p, "%s/%d", ovdir, nov);
+    ov[nov].name = strdup(name);
+    ov[nov].shadow = strdup(p);
+    ov[nov].deleted = 1;
+    return nov++;
+}
+
+static void defer(uint32_t err, const char *name)
+{
+    if (!fc_err) { fc_err = err; fc_name = strdup(name); }
+}
+
+int whd_files_flush(void)
+{
+    if (ovdir[0]) { host_rm_tree(ovdir); ovdir[0] = 0; }
+    if (!fc_err) return 0;
+    fprintf(stderr, g_whd.it ? "WHDLoad: TDREASON_FCFLUSH: errore DOS #%u su \"%s\" scrivendo la cache\n"
+                             : "WHDLoad: TDREASON_FCFLUSH: DOS error #%u on \"%s\" flushing the cache\n", fc_err, fc_name);
+    return 1;
+}
+
+static int del_protected(const char *host)
+{
+    uint32_t b;
+    return host_prot_get(host, &b) && (b & 1);
+}
+
 /* where a file is read from: the save directory first, then the data directory */
 static int find_read(const char *name, char *out, size_t n)
 {
+    int k = ov_find(name);
+    if (k >= 0) {                                /* kept by the write cache */
+        if (ov[k].deleted) return 0;
+        snprintf(out, n, "%s", ov[k].shadow);
+        return 1;
+    }
     if (*g_whd.save) {
         int r = resolve(g_whd.save, name, out, n);
         if (r == 1) return 1;
@@ -344,9 +415,21 @@ int whd_SaveFile(cpu_t *c)
     char *name = whd_gstr(na), host[8192];
     name_check(name);
     whd_chk(c, src, size, "A1", "D0", 0);
-    int exists = 0;
-    uint32_t err = write_path(name, host, sizeof host, &exists);
-    if (!err) err = write_part(host, exists, 0, size, src, 1);
+    int exists = 0, k = wcache() ? ov_find(name) : -1;
+    uint32_t err;
+    if (k >= 0) {                                 /* already refused once: kept here */
+        ov[k].deleted = 0;
+        err = write_part(ov[k].shadow, 0, 0, size, src, 1);
+    } else {
+        err = write_path(name, host, sizeof host, &exists);
+        if (!err && exists && del_protected(host)) err = WERR_DELETE_PROTECTED;   /* written anew: deleted first */
+        if (!err) err = write_part(host, exists, 0, size, src, 1);
+        if (err && wcache() && (k = ov_entry(name)) >= 0) {
+            defer(err, name);
+            ov[k].deleted = 0;
+            err = write_part(ov[k].shadow, 0, 0, size, src, 1);
+        }
+    }
     free(name);
     return done(c, 0xFFFFFFFFu, err, TDREASON_DOSWRITE, na);
 }
@@ -371,14 +454,26 @@ int whd_SaveFileOffset(cpu_t *c)
     char *name = whd_gstr(na), host[8192], orig[8192];
     name_check(name);
     whd_chk(c, src, size, "A1", "D0", 0);
-    int exists = 0;
-    uint32_t err = write_path(name, host, sizeof host, &exists);
-    /* SavePath: a file still only in the data directory is copied first */
-    if (!err && !exists && *g_whd.save && resolve(g_whd.data, name, orig, sizeof orig) == 1) {
-        err = copy_file(orig, host);
-        exists = !err;
+    int exists = 0, k = wcache() ? ov_find(name) : -1;
+    uint32_t err;
+    if (k >= 0) {                                 /* already refused once: kept here */
+        err = write_part(ov[k].shadow, !ov[k].deleted, off, size, src, 0);
+        ov[k].deleted = 0;
+    } else {
+        err = write_path(name, host, sizeof host, &exists);
+        /* SavePath: a file still only in the data directory is copied first */
+        if (!err && !exists && *g_whd.save && resolve(g_whd.data, name, orig, sizeof orig) == 1) {
+            err = copy_file(orig, host);
+            exists = !err;
+        }
+        if (!err) err = write_part(host, exists, off, size, src, 0);
+        if (err && wcache() && (k = ov_entry(name)) >= 0) {
+            defer(err, name);
+            int had = find_read(name, orig, sizeof orig) == 1 && copy_file(orig, ov[k].shadow) == 0;
+            ov[k].deleted = 0;
+            err = write_part(ov[k].shadow, had, off, size, src, 0);
+        }
     }
-    if (!err) err = write_part(host, exists, off, size, src, 0);
     free(name);
     return done(c, 0xFFFFFFFFu, err, TDREASON_DOSWRITE, na);
 }
@@ -390,14 +485,32 @@ int whd_DeleteFile(cpu_t *c)
     name_check(name);
     uint32_t err;
     struct stat st;
+    int k = wcache() ? ov_find(name) : -1;
+    if (k >= 0) {                                 /* kept by the write cache */
+        err = ov[k].deleted ? WERR_OBJECT_NOT_FOUND : 0;
+        ov[k].deleted = 1;
+        if (err) defer(err, name);
+        free(name);
+        return done(c, 0xFFFFFFFFu, 0, TDREASON_DELETEFILE, na);
+    }
     int r = resolve(*g_whd.save ? g_whd.save : g_whd.data, name, host, sizeof host);
     if (!*g_whd.save && g_whd.data_ro) err = WERR_DISK_WRITE_PROT;
-    else if (r != 1 || stat(host, &st) != 0) err = *g_whd.save ? 0 : WERR_OBJECT_NOT_FOUND;   /* SavePath: nothing to delete is fine */
+    else if (r != 1 || stat(host, &st) != 0) {
+        /* SavePath: nothing to delete is fine, but for the write cache when
+         * the save directory is there */
+        err = !*g_whd.save ? WERR_OBJECT_NOT_FOUND : wcache() && stat(g_whd.save, &st) == 0 ? WERR_OBJECT_NOT_FOUND : 0;
+    }
     else if (S_ISDIR(st.st_mode))
         /* directories are not deleted; the error is the one WHDLoad's QA
          * suite expects, with the directory cache of WHDLF_Examine or without */
         err = g_whd.s.flags & WHDLF_Examine ? WERR_DIR_NOT_EMPTY : WERR_OBJECT_WRONG_TYPE;
+    else if (del_protected(host)) err = WERR_DELETE_PROTECTED;
     else err = unlink(host) == 0 ? 0 : dos_err(errno, 1);
+    if (err && wcache() && (k = ov_entry(name)) >= 0) {   /* the error at the end; the file gone for the program */
+        defer(err, name);
+        ov[k].deleted = 1;
+        err = 0;
+    }
     free(name);
     return done(c, 0xFFFFFFFFu, err, TDREASON_DELETEFILE, na);
 }
@@ -418,7 +531,8 @@ static void fib_fill(uint32_t fib, const char *host, const char *name, const str
     size_t l = strlen(name);
     if (l > 107) l = 107;
     for (size_t i = 0; i < l; i++) wr8(fib + 8 + (uint32_t)i, (uint8_t)name[i]);
-    uint32_t prot = 0;                               /* RWED, a set bit forbids */
+    uint32_t prot = 0;                               /* RWED, a set bit forbids; D and HSPA kept with the file */
+    if (host_prot_get(host, &prot)) prot &= ~12u;
     if (!(st->st_mode & S_IRUSR)) prot |= 8;
     if (!(st->st_mode & S_IWUSR)) prot |= 4;
     wr32(fib + 116, prot);

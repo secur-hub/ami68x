@@ -79,6 +79,7 @@ char *whd_gstr(uint32_t a)
 void whd_finish(int code)
 {
     if (whd_fullchip_check()) code = 100 + TDREASON_FULLCHIP;
+    if (whd_files_flush() && code == 0) code = 100 + TDREASON_FCFLUSH;   /* the write cache could not be written */
     fflush(stdout);
     fflush(stderr);
     exit(code);
@@ -264,6 +265,14 @@ static int r_Control(cpu_t *c)
         case T_KEYTRANS:     v = g_whd.priv + PRIV_KEYS; break;
         case T_LANG:         v = g_whd.it ? 6 : 2; break;   /* lowlevel.library: LANG_ITALIAN, LANG_ENGLISH */
         case T_EXPMEMSIZE:   v = g_whd.expsize; break;
+        /* WHDLoad's private borders between the shadow memory (the low and
+         * the high part of BaseMem, swapped with the OS's) and the memory it
+         * gives directly; its QA suite saves files across them. BaseMem is
+         * one block of host memory here: the borders said are a quarter and
+         * three quarters of it, nothing changes at them */
+        case T_P6: case T_P7: v = 0; break;           /* other private ones, known to WHDLoad: nothing here */
+        case T_P8:           v = (g_whd.basemem / 4) & ~0xFFFu; break;
+        case T_P9:           v = (g_whd.basemem / 4 * 3) & ~0xFFFu; break;
         case T_CBSWITCH:     g_whd.cbswitch = data; get = 0; break;   /* never called: no switch to the OS here */
         case T_CBAF:         g_whd.cbaf = data; get = 0; break;
         case T_DBGADR:       g_whd.dbgadr = data; get = 0; break;

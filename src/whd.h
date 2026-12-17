@@ -97,6 +97,7 @@ int whd_run(int argc, char **argv);
 #define TDREASON_ILLEGALARGS    21
 #define TDREASON_ACCESSFAULT    24
 #define TDREASON_DELETEFILE     27
+#define TDREASON_FCFLUSH        67
 #define TDREASON_DECRUNCH       30
 #define TDREASON_LOADKICKLOAD   33
 #define TDREASON_LOADKICKCRC    34
@@ -189,6 +190,7 @@ void whd_display_setup(void);                                /* M6: copper, bitp
 void whd_display_line(int line);                             /* a line has gone by (0-312 PAL) */
 void whd_display_frame(void);                                /* the end of a frame */
 uint32_t whd_cpu_hz(void);
+int whd_files_flush(void);                                   /* the end: the write cache's error, if any (whd_files.c) */
 void whd_input_potgo(uint16_t v);                            /* the CD32 pad (whd_input.c): POTGO written */
 void whd_input_ciaa(uint8_t pra, uint8_t ddra);              /* CIA-A port A written */                                   /* the 68000's clock: PAL 7093790, NTSC 7159090 */
 extern uint32_t g_whd_line_cc, g_whd_lines;                  /* the beam: colour clocks a line, lines this frame */
