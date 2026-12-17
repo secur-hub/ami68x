@@ -285,6 +285,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | `AMI68X_WHDSTATS`: speed, late frames, audio latency and gaps; audio without gaps (prefill and a rate that follows the card) (§23) | `display.s` with `AMI68X_WHDSTATS=1`; games and demos measured by hand |
 | after M8 ✅ | smooth scrolling: vsync, the emulation locked to a 50/100 Hz display, 50 Hz full screen (`F12`, `Alt+Return`, `FullScreen`), `Blend` on 60 Hz displays, precise waits on Windows (§24) | `display.s` on simulated displays at 50, 100 and 60 Hz, with and without `Blend` |
 | after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
+| after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; a button on the bar (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -419,7 +420,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo` (§26). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -1314,8 +1315,9 @@ log of the presents.
 
 ## 25. The window's toolbar and saved states
 
-At the top of the game's window there is a bar with three buttons:
-**Save state**, **Load state** and **Full screen (F12)**. In full screen
+At the top of the game's window there is a bar with four buttons:
+**Save state**, **Load state**, **Full screen (F12)** and the CPU's
+speed, **CPU: A500** or **CPU: x4 (Turbo)** (§26). In full screen
 the bar is not there: `F12` (or `Alt+Return`) goes back to the window. A
 click on the bar does not go to the game and does not take the mouse; if
 the game has the mouse already, `F11` frees it to reach the buttons. At
@@ -1365,3 +1367,41 @@ without the state. A state missing, truncated, of another version or of
 another Slave changes nothing. By hand, with real games: a state saved in
 one run and loaded in another gives, 150 frames later, a picture identical
 byte for byte (Oscar AGA, North & South, The Addams Family).
+
+## 26. `Turbo`: a faster 68000
+
+In the WHDLoad mode the CPU is a 68000 at 7.09 MHz with the manual's
+timings (§23, `src/cputime.c`), as on an A500. Some games are jerky on an
+A500 because the CPU cannot keep up: The Secret of Monkey Island draws
+each picture with the CPU (chunky to planar) and on an A500 makes about 6
+a second, while its animation is made for up to about 15. On a faster
+Amiga (an A1200, an accelerator board) the same games are smooth.
+
+**The option `Turbo`** (tool type or command line) makes the CPU 4 times
+as fast, `Turbo=2` ... `Turbo=8` as many times as wanted; `Turbo=1` is the
+A500. The chips keep their time, as with an accelerator board: frames
+last 20 ms, the CIA timers, the blitter, the audio and the beam do not
+change; the 68000 runs more instructions in that time. In `whd_tick`
+(`src/whd_chips.c`) the instructions' cycles are divided by the factor
+before they become emulated time (the remainder is kept for the next
+block, so nothing is lost).
+
+**The button** `CPU: A500` / `CPU: x4 (Turbo)` on the bar (§25) switches
+between the two while playing, without starting again: with `Turbo=N` it
+goes back to N. A message on the bar says the speed chosen. A saved state
+does not hold the speed.
+
+Measures on Monkey Island (different pictures a second, in the same part
+of the introduction): A500 5.8; `Turbo=2` 12.3; `Turbo=3` 15.6; `Turbo`
+15.3 (the game makes no more). The host's work grows little: from 2.1 to
+3 ms a frame on average, of 20.
+
+A game that counts time with the CPU's cycles instead of the VBL or the
+CIAs (few: Slaves usually fix that) runs too fast with `Turbo`; that is
+why it is not the default.
+
+Test: `tests/whd/turbo.s` counts the turns of a loop in 10 frames with
+the interrupts off (41787 on an A500: 34 cycles a turn) and checks that
+with `Custom1=N` they are N times as many, within 5 %: without the
+option, `Turbo` (4), `Turbo=2`, `Turbo=8`, `Turbo=1`; `Turbo` without
+`Custom1=4` must fail, `Turbo=9` is refused.

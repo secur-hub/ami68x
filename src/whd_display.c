@@ -577,6 +577,30 @@ int64_t whd_display_paced(void)
     return (int64_t)(lock_k * 1e9 / disp_hz);
 }
 
+/* the toolbar: save, load, full screen, the CPU's speed */
+static void toolbar(void)
+{
+    char cpu[32];
+    if (g_whd.turbo > 1) snprintf(cpu, sizeof cpu, "CPU: x%d (Turbo)", g_whd.turbo);
+    else snprintf(cpu, sizeof cpu, "CPU: A500");
+    const char *it[4] = { "Salva stato", "Carica stato", "Schermo intero (F12)", cpu };
+    const char *en[4] = { "Save state", "Load state", "Full screen (F12)", cpu };
+    disp_toolbar(win, g_whd.it ? it : en, 4);
+}
+
+/* the CPU button: an A500's 68000, or Turbo (the option's speed, else 4) */
+static void toggle_turbo(void)
+{
+    char t[120];
+    if (!g_whd.turbo_on) g_whd.turbo_on = g_whd.turbo > 1 ? g_whd.turbo : 4;
+    g_whd.turbo = g_whd.turbo > 1 ? 1 : g_whd.turbo_on;
+    toolbar();
+    if (g_whd.turbo > 1)
+        snprintf(t, sizeof t, g_whd.it ? "CPU %d volte più veloce di un A500" : "CPU %d times as fast as an A500's", g_whd.turbo);
+    else snprintf(t, sizeof t, g_whd.it ? "CPU di un A500 (7 MHz)" : "an A500's CPU (7 MHz)");
+    whd_display_msg(t);
+}
+
 static void toggle_fullscreen(void)
 {
     if (disp_is_fullscreen(win)) disp_fullscreen(win, 0, 0);
@@ -701,6 +725,7 @@ static void poll_host(void)
         if (e.type == DE_TOOL) {                        /* the toolbar: save, load, full screen */
             if (e.button == 0 || e.button == 1) whd_state_request(e.button + 1);
             else if (e.button == 2) toggle_fullscreen();
+            else if (e.button == 3) toggle_turbo();
             continue;
         }
         if (e.type == DE_BUTTON && e.down && !g_whd.grab) { set_grab(1); eaten = e.button; continue; }
@@ -770,11 +795,7 @@ void whd_display_setup(void)
         const char *v = getenv("AMI68X_WHDVSYNC");
         nolock = v && *v == '0';
         vs_ok = win ? disp_vsync(win) : 0;
-        if (win) {
-            static const char *const it[3] = { "Salva stato", "Carica stato", "Schermo intero (F12)" };
-            static const char *const en[3] = { "Save state", "Load state", "Full screen (F12)" };
-            disp_toolbar(win, g_whd.it ? it : en, 3);
-        }
+        if (win) toolbar();
         if (fake_hz > 0) vs_ok = 1;
         if (g_whd.fullscreen) disp_fullscreen(win, 1, (int)(emu_rate() + 0.5));
         measure();

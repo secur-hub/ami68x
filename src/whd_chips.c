@@ -3,8 +3,9 @@
  *
  * The clock. The emulated time is the 68000 cycles of the instructions
  * the interpreter has run (the timing tables of the M68000 manual, worked
- * out per instruction in cputime.c) on a 7.09 MHz PAL 68000, and it moves
- * ahead at once to the next event while the CPU is
+ * out per instruction in cputime.c) on a 7.09 MHz PAL 68000 (with the
+ * option Turbo, a 68000 that many times faster: the chips keep their time,
+ * as with an accelerator board), and it moves ahead at once to the next event while the CPU is
  * stopped (STOP) or WHDLoad waits (resload_Delay). At every frame the
  * emulated time is held back to the host's clock: a frame is 20 ms of real
  * time, unless AMI68X_WHDFAST=1 (tests).
@@ -453,8 +454,11 @@ static void advance(void)
 /* the run hook's clock: called before each block */
 void whd_tick(cpu_t *c)
 {
-    cyc += c->cycles - seen_cycles;
+    static uint64_t rest;                    /* Turbo: the cycles not counted yet */
+    uint64_t d = c->cycles - seen_cycles;
     seen_cycles = c->cycles;
+    if (g_whd.turbo > 1) { d += rest; rest = d % (unsigned)g_whd.turbo; d /= (unsigned)g_whd.turbo; }
+    cyc += d;
     advance();
 }
 

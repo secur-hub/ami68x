@@ -152,6 +152,8 @@ typedef struct {
     int      grab;                   /* the window has the mouse (a click in it; F11 frees it) */
     int      fullscreen;             /* option FullScreen: full screen, in a mode at the game's rate if there is one */
     int      blend;                  /* option Blend: on a display at another rate, frames blended at each refresh */
+    int      turbo;                  /* option Turbo: the 68000 this many times faster (0 or 1: an A500's) */
+    int      turbo_on;               /* the toolbar's CPU button: the speed Turbo goes to (4 without the option) */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */

@@ -22,6 +22,7 @@
 #     tests/whd/delta.s for resload_Delta, on files made by tests/whddelta.py,
 #     tests/whd/scan.s for AGA's scan doubling and the sprites in the border,
 #     tests/whd/ntsc.s for the PAL and NTSC machines (the NTSC and PAL options),
+#     tests/whd/turbo.s for the option Turbo (a faster 68000),
 #     tests/whd/vga.s for the 31 kHz modes (productivity),
 #     tests/whd/cd32pad.s for the CD32 pad,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
@@ -369,6 +370,20 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             got=""; [ -z "$size" ] || got=$(python3 -I -c 'import struct,sys; d=open(sys.argv[1],"rb").read(26); w,h=struct.unpack("<ii",d[18:26]); print("%dx%d"%(w,abs(h)))' "$W/shot.bmp" 2>&1)
             if [ $rc = "$want" ] && [ "$got" = "$size" ]; then echo "ok   whd ntsc.s $name (exit $rc${size:+, $size})"
             else echo "FAIL whd ntsc.s $name (exit $rc, expected $want; picture $got, expected $size)"; echo "$out"; status=1; fi
+        done
+    fi
+    # Turbo: the 68000 faster, the chips at their time (the turns of a loop in 10 frames)
+    cp tests/whd/turbo.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o turbo.slave turbo.s >/dev/null); then
+        echo "FAIL whd turbo.s: vasm"; status=1
+    else
+        for k in "A500||0" "Turbo|Custom1=4 Turbo|0" "Turbo=2|Custom1=2 Turbo=2|0" "Turbo=8|Custom1=8 Turbo=8|0" \
+                 "Turbo=1|Turbo=1|0" "Turbo unexpected|Turbo|143" "Turbo=9 refused|Turbo=9|20"; do
+            IFS='|'; set -- $k; unset IFS
+            name=$1; opts=$2; want=$3
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload turbo.slave $opts 2>&1); rc=$?
+            if [ $rc = "$want" ]; then echo "ok   whd turbo.s $name (exit $rc)"
+            else echo "FAIL whd turbo.s $name (exit $rc, expected $want)"; echo "$out"; status=1; fi
         done
     fi
     # the 31 kHz modes: BEAMCON0 VARBEAMEN, HTOTAL/VTOTAL, the blanking, ECS super hires

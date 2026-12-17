@@ -88,6 +88,8 @@ emulated for them.
   At the top of the game's window there are Save state, Load state and
   Full screen: the state goes to a file next to the Slave
   (OscarAGA.state), one per game, and stays from one game to the next.
+  The CPU button switches from A500 to x4 (Turbo): a 68000 four times as
+  fast, for games that are jerky at 7 MHz (Monkey Island).
   F12 or Alt+Return: full screen and back (the bar goes away).
   F11: frees the mouse the game has taken, to reach the buttons; a
   click in the window takes it again.
@@ -96,7 +98,8 @@ emulated for them.
   Joystick: the gamepad, or the arrow keys with Ctrl as fire and right Alt
   as second button (NoJoyKeys leaves them to the keyboard).
   Options (tool types or command line): AGA, ECS, NTSC, PAL, FullScreen,
-  Blend, JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
+  Blend, Turbo (or Turbo=2..8), JoyKeys, NoJoyKeys, QuitKey=,
+  Custom1=..Custom5=, Data=.
   Slaves that want the Kickstart (as North & South or Another World) use
   the ROM you own (from Amiga Forever, for instance), put in
   %USERPROFILE%\.ami68x\Kickstarts
