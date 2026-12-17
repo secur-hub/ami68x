@@ -91,7 +91,7 @@ none.
 
 **Tried**: The Addams Family, Oscar AGA, North & South, Another World (the
 Italian one asks for the code wheel: the Slave removes it only from the
-French and English versions), the demos "Announce" by Lemon, "Electrons at
+French and English versions), Cannon Fodder CD32, the demos "Announce" by Lemon, "Electrons at
 Work" by TEK, "Coma" by Rebels, "Elysium" by Sanity, "Captured Dreams" by
 TBL (AGA). The machine: OCS, ECS and AGA (8 planes, 256 colors in 24 bits,
 HAM8, wide sprites, scan doubling), PAL and NTSC, 31 kHz modes; RNC,
@@ -1283,7 +1283,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, strings | checksums identical to Python, to vamos/Musashi and to native x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | the `vc` frontend launches the compiler, assembler and linker by itself, as child processes, and deletes the temporary files; the resulting executable runs under ami68x | output identical to the one computed in Python; the whole compilation takes about 35 ms |
 | **vbcc + C library** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | an ordinary C program with `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` and `double` (via `-lmieee`) compiled by `vc` for 68000 | correct output; floating-point calculations go through `mathieeedoubbas`/`mathieeedoubtrans`, that is, through the native `libm` |
-| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states), checked on the frames and the WAV | 324/324 QA tests; 153 checks |
+| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states, patch lists), checked on the frames and the WAV | 324/324 QA tests; 154 checks |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | original Amiga binary: creates, lists, verifies and extracts archives | archives read correctly by Linux's `lha`, files identical byte for byte; 290 KB compressed in 63 ms |
 
 ```sh

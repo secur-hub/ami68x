@@ -9,12 +9,18 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 Novità:
 - Documentazione: il README ha una sezione sui giochi e le demo WHDLoad, con gli screenshot (Oscar AGA con la barra, The Addams Family, North & South, Another World, i giochi del Workbench), i tasti, le opzioni e dove mettere il Kickstart; i LEGGIMI/README negli zip spiegano come lanciarli
 
+Correzioni:
+- WHDLoad: Cannon Fodder CD32 parte e si gioca. Si fermava subito con `TDREASON_PATCHALIGN` ("PLCMD_L a un indirizzo dispari"): il controllo dell'allineamento delle patch list vale ora, come in WHDLoad, solo per gli Slave fatti per WHDLoad 17 o successivi. Poi un `PL_S` che salta 2 byte scrive un `NOP`, come fa WHDLoad, e non un `BRA.W` che finiva su un'istruzione illegale
+
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
 ### English
 
 New:
 - Documentation: the README has a section on WHDLoad games and demos, with screenshots (Oscar AGA with the bar, The Addams Family, North & South, Another World, the Workbench games), the keys, the options and where to put the Kickstart; the LEGGIMI/README files in the zips explain how to start them
+
+Fixes:
+- WHDLoad: Cannon Fodder CD32 starts and plays. It stopped at once with `TDREASON_PATCHALIGN` ("PLCMD_L at an odd address"): patch lists' alignment is now checked, as in WHDLoad, only for Slaves made for WHDLoad 17 or later. Then a `PL_S` skipping 2 bytes writes a `NOP`, as WHDLoad does, not a `BRA.W` that ended on an illegal instruction
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 

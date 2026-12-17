@@ -821,6 +821,7 @@ data from Aminet (neither is in this repository):
 | Flair, "Oscar" AGA (Slave 1.8) | runs after §19: logo, controls, loading, the scrolling game, the music; AGA from the Slave's name |
 | Infogrames, "North & South" (Slave 1.5, Kickstart 1.3) | runs: logo, credits with the music, the language chosen with the mouse, the title and the menu |
 | Delphine, "Another World" Italian (Slave 2.4, Kickstart 1.3) | runs up to the code wheel (the Slave removes it only from the French and English versions); it used to stop with `TDREASON_DOSREAD` 103, because `resload_Examine` wrote the FIB's 32 reserved bytes over `kickfs.s`'s lock |
+| Sensible, "Cannon Fodder" CD32 (Slave 1.2, for WHDLoad 13) | works: intro, mission 1 and the game; it used to stop with `TDREASON_PATCHALIGN` (a `PL_L` at an odd address: WHDLoad checks the alignment only for Slaves made for 17 or later) and then with an illegal instruction (a 2-byte `PL_S`: WHDLoad writes a `NOP` there, not a `BRA.W`) |
 
 Tests:
 

@@ -7,7 +7,11 @@
  * the list and must point into the Slave. The checks are the ones WHDLoad's
  * QA suite (Src/qa/qa.asm) expects, with its reasons:
  *  - a command not known: PATCHCMD; a list at an odd address, a word or
- *    long written at an odd address: PATCHALIGN;
+ *    long written at an odd address: PATCHALIGN. WHDLoad checks the
+ *    alignment since 17.2 ("to avoid problems on 68000/10"), so only for
+ *    Slaves made for WHDLoad 17 or later: an older one may write at an odd
+ *    address, as a 68020 can (Cannon Fodder CD32 1.2, ws_Version 13, puts
+ *    "DISK" with PL_L at an odd offset);
  *  - a write outside the memory the destination is in (BaseMem or ExpMem):
  *    PATCHDEST; with PatchSeg, an offset past the segments: PATCHSEGOFF;
  *  - an address written by PL_A outside that memory (its end included), a
@@ -82,9 +86,12 @@ static uint32_t slave_ref(uint32_t list, int16_t rel, uint32_t n)
     return a;
 }
 
+/* the alignment is checked for Slaves made for WHDLoad 17 or later */
+static int strict_align(void) { return g_whd.s.version >= 17; }
+
 static void align(uint32_t a, uint32_t cmd)
 {
-    if (a & 1) whd_fail(TDREASON_PATCHALIGN, g_whd.it ? "PLCMD_%s a un indirizzo dispari $%X" : "PLCMD_%s at an odd address $%X", plnames[cmd], a);
+    if ((a & 1) && strict_align()) whd_fail(TDREASON_PATCHALIGN, g_whd.it ? "PLCMD_%s a un indirizzo dispari $%X" : "PLCMD_%s at an odd address $%X", plnames[cmd], a);
 }
 
 static void put(uint32_t a, uint32_t n, uint32_t v)
@@ -106,7 +113,7 @@ static void run_list(uint32_t list, target_t *t)
     uint32_t stack = 0;            /* one bit per IF level: 1 = the block runs */
     uint32_t elsed = 0;            /* one bit per IF level: ELSE seen */
     int depth = 0, active = 1;
-    if (list & 1) whd_fail(TDREASON_PATCHALIGN, g_whd.it ? "patch list a un indirizzo dispari $%X" : "patch list at an odd address $%X", list);
+    if ((list & 1) && strict_align()) whd_fail(TDREASON_PATCHALIGN, g_whd.it ? "patch list a un indirizzo dispari $%X" : "patch list at an odd address $%X", list);
     for (;;) {
         if (!mem_valid(pc, 2)) whd_fail(TDREASON_PATCHCMD, g_whd.it ? "patch list fuori memoria a $%X" : "patch list outside memory at $%X", pc);
         uint32_t w = rd16(pc), at_pc = pc;
@@ -203,7 +210,7 @@ static void run_list(uint32_t list, target_t *t)
             if (depth) whd_fail(TDREASON_PATCHIF, "command PLCMD_NEXT");
             list = slave_ref(list, (int16_t)arg, 2);
             if (++lists > 10000) whd_fail(TDREASON_PATCHCMD, g_whd.it ? "PLCMD_NEXT in un giro senza fine" : "PLCMD_NEXT in an endless loop");
-            if (list & 1) whd_fail(TDREASON_PATCHALIGN, g_whd.it ? "patch list a un indirizzo dispari $%X" : "patch list at an odd address $%X", list);
+            if ((list & 1) && strict_align()) whd_fail(TDREASON_PATCHALIGN, g_whd.it ? "patch list a un indirizzo dispari $%X" : "patch list at an odd address $%X", list);
             pc = list;
             continue;
         }
@@ -228,6 +235,10 @@ static void run_list(uint32_t list, target_t *t)
             break;
         }
         case PL_S: {
+            /* a skip of 2 bytes has no room for a BRA.W: WHDLoad writes a
+             * NOP there (13.0: "bug removed in resload_Patch and command Skip
+             * when using a distance of 2"); Cannon Fodder CD32 uses it */
+            if (arg == 0) { a = at(t, off, 2, NULL); align(a, cmd); put(a, 2, 0x4e71); break; }
             a = at(t, off, 4, &seg); align(a, cmd);
             uint32_t to = a + 2 + (uint32_t)(int32_t)(int16_t)arg;
             uint32_t lo = t->seg ? t->sa[seg] : t->start, hi = t->seg ? t->sa[seg] + t->sl[seg] : t->end;

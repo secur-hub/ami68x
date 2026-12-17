@@ -16,6 +16,7 @@
 #     with tests/whdicon.py and tests/whd/shellcmd.s),
 #     tests/whd/audio.s for Paula's ADKCON and filter (tests/wavmod.py),
 #     tests/whd/protect.s for resload_Protect* (the host's pages as the MMU),
+#     tests/whd/patch13.s for the patch list of a Slave made for WHDLoad 13,
 #     tests/whd/aga.s for the AGA chips (and display.s again with AGA),
 #     tests/whd/kick.s for kickemu, on images made by tests/whdkick.py,
 #     tests/whd/delta.s for resload_Delta, on files made by tests/whddelta.py,
@@ -229,6 +230,15 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd protect.s Custom1=$n (exit $rc)"
             else echo "FAIL whd protect.s Custom1=$n (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
         done
+    fi
+    # a Slave made for WHDLoad 13 (like Cannon Fodder CD32): PL_S of 2 bytes, PL_L at an odd address
+    cp tests/whd/patch13.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o patch13.slave patch13.s >/dev/null); then
+        echo "FAIL whd patch13.s: vasm"; status=1
+    else
+        out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload patch13.slave 2>&1); rc=$?
+        if [ $rc = 0 ]; then echo "ok   whd patch13.s (patch list of a WHDLoad 13 Slave)"
+        else echo "FAIL whd patch13.s (exit $rc)"; echo "$out"; status=1; fi
     fi
     # AGA: aga.s (8 planes, FMODE, the 24-bit palette, HAM8, BPLAM, PF2OF, sprite banks
     # and 32 pixels, BPLCON1 within a fetch unit), then display.s on the AGA chips: its OCS picture unchanged
