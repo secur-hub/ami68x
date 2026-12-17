@@ -95,6 +95,7 @@ int whd_run(int argc, char **argv);
 #define TDREASON_BADEXE         16
 #define TDREASON_ILLEGALARGS    21
 #define TDREASON_DELETEFILE     27
+#define TDREASON_DECRUNCH       30
 #define TDREASON_FAILMSG        43
 #define TDREASON_PATCHCMD       50
 #define TDREASON_PATCHDEST      51
@@ -154,6 +155,7 @@ void whd_wrote(uint32_t a, uint32_t n);                       /* written by nati
 char *whd_gstr(uint32_t a);                                  /* a guest C string (malloc'd, bounded) */
 
 int whd_LoadFile(struct cpu *c), whd_LoadFileOffset(struct cpu *c), whd_GetFileSize(struct cpu *c),
+    whd_Decrunch(struct cpu *c), whd_LoadFileDecrunch(struct cpu *c), whd_GetFileSizeDec(struct cpu *c),
     whd_SaveFile(struct cpu *c), whd_SaveFileOffset(struct cpu *c), whd_DeleteFile(struct cpu *c),
     whd_Examine(struct cpu *c), whd_ExNext(struct cpu *c), whd_ListFiles(struct cpu *c),
     whd_DiskLoad(struct cpu *c), whd_DiskLoadDev(struct cpu *c);

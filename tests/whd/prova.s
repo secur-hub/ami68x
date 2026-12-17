@@ -4,13 +4,17 @@
 ; vasm (vasmm68k_mot -Fhunkexe -nosym). Every failed check ends the program
 ; with TDREASON_FAILMSG and a text that says which one; all good: TDREASON_OK.
 ; Expects the data directory made by run_whd.sh: sub/a.txt ("ciao\n"),
-; sub/B.txt, sub/dir/, disk.1 (1024 bytes, byte n = n & 255); options
-; Custom2=77 FileLog.
+; sub/B.txt, sub/dir/, disk.1 (1024 bytes, byte n = n & 255), pack.tpwm
+; ("Amiga! " 40 times, TPWM-packed), bad.rnc (RNC1 with a wrong CRC);
+; options Custom2=77 FileLog. With Custom3=1 it loads bad.rnc, and WHDLoad
+; must stop it with TDREASON_DECRUNCH.
 
 resload_Abort		= 4
 resload_LoadFile	= 8
 resload_SaveFile	= 12
 resload_ListFiles	= 20
+resload_Decrunch	= 24
+resload_LoadFileDecrunch = 28
 resload_GetFileSize	= 36
 resload_DiskLoad	= 40
 resload_CRC16		= 48
@@ -19,6 +23,7 @@ resload_SaveFileOffset	= 56
 resload_LoadFileOffset	= 76
 resload_Relocate	= 80
 resload_DeleteFile	= 88
+resload_GetFileSizeDec	= 112
 resload_PatchSeg	= 116
 resload_Examine		= 120
 resload_ExNext		= 124
@@ -30,6 +35,7 @@ TDREASON_FAILMSG	= 43
 WHDLTAG			= $88000000
 WHDLTAG_BUTTONWAIT_GET	= WHDLTAG+6
 WHDLTAG_CUSTOM2_GET	= WHDLTAG+8
+WHDLTAG_CUSTOM3_GET	= WHDLTAG+9
 WHDLTAG_IOERR_GET	= WHDLTAG+14
 WHDLTAG_VERSION_GET	= WHDLTAG+17
 WHDLTAG_TIME_GET	= WHDLTAG+20
@@ -290,6 +296,52 @@ start	move.l	a0,a5			; A5 = resload
 	beq	.diskok
 	BAD	t_disk
 .diskok
+; --- packed files: bad.rnc with Custom3=1 (never comes back)
+	clr.l	-(a7)
+	clr.l	-(a7)
+	pea	WHDLTAG_CUSTOM3_GET
+	move.l	a7,a0
+	jsr	(resload_Control,a5)
+	move.l	(4,a7),d0
+	lea	(12,a7),a7
+	tst.l	d0
+	beq	.nobadrnc
+	lea	(n_badrnc,pc),a0
+	lea	$6100.w,a1
+	jsr	(resload_LoadFileDecrunch,a5)
+	BAD	t_badrnc
+.nobadrnc
+; --- pack.tpwm: GetFileSizeDec, LoadFileDecrunch, Decrunch in place
+	lea	(n_pack,pc),a0
+	jsr	(resload_GetFileSizeDec,a5)
+	cmp.l	#280,d0
+	bne	.packbad
+	lea	(n_pack,pc),a0
+	lea	$6100.w,a1
+	jsr	(resload_LoadFileDecrunch,a5)
+	cmp.l	#280,d0
+	bne	.packbad
+	cmp.l	#"Amig",$6100.w
+	bne	.packbad
+	cmp.l	#"ga! ",$6100+276.w
+	bne	.packbad
+	lea	(n_pack,pc),a0
+	lea	$6400.w,a1
+	jsr	(resload_LoadFile,a5)
+	lea	$6400.w,a0
+	move.l	a0,a1
+	jsr	(resload_Decrunch,a5)
+	cmp.l	#280,d0
+	bne	.packbad
+	cmp.l	#"ga! ",$6400+276.w
+	bne	.packbad
+	lea	(digits,pc),a0		; not packed: 0
+	lea	$6800.w,a1
+	jsr	(resload_Decrunch,a5)
+	tst.l	d0
+	beq	.packok
+.packbad BAD	t_pack
+.packok
 ; --- resload_Relocate with WHDLTAG_LOADSEG into ExpMem, run it, PatchSeg it
 	move.l	(expmem,pc),a3
 	add.w	#$100,a3		; A3 = the executable
@@ -382,4 +434,8 @@ t_examine dc.b	"resload_Examine/ExNext",0
 t_delete dc.b	"resload_DeleteFile",0
 t_disk	dc.b	"resload_DiskLoad",0
 t_reloc	dc.b	"resload_Relocate/PatchSeg",0
+t_pack	dc.b	"resload_Decrunch/LoadFileDecrunch/GetFileSizeDec",0
+t_badrnc dc.b	"bad.rnc unpacked without complaint",0
+n_pack	dc.b	"pack.tpwm",0
+n_badrnc dc.b	"bad.rnc",0
 	even

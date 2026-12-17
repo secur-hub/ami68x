@@ -49,6 +49,7 @@ tools/fetch-newicons.sh "$OUT"                  # the icon set for -I, intact
 cp dist/logo/ami68x-sfondo.png "$OUT/"         # the Workbench wallpaper crea-hdf-wb31.py puts in the HDF
 sed 's/$/\r/' dist/windows/LEGGIMI.txt > "$OUT/LEGGIMI.txt"
 sed 's/$/\r/' dist/windows/README.txt > "$OUT/README.txt"
+sed 's/$/\r/' dist/NOTICES.txt > "$OUT/NOTICES.txt"
 rm -f ami68x-windows.zip
 (cd "$PWD/build-win-deps/zip" && python3 -c "
 import zipfile, os

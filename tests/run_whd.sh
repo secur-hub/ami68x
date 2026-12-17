@@ -49,6 +49,21 @@ else
     mkdir -p "$W/data/sub/dir"
     printf 'ciao\n' > "$W/data/sub/a.txt"; printf 'x' > "$W/data/sub/B.txt"
     python3 -I -c "import sys; sys.stdout.buffer.write(bytes(i & 255 for i in range(1024)))" > "$W/data/disk.1"
+    # TPWM: 7 literals, then 16 matches at distance 7; a flag byte (MSB first) before each 8 items
+    python3 -I -c "
+import struct, sys
+items = [(0, bytes([b])) for b in b'Amiga! ']
+left = 280 - 7
+while left:
+    c = min(18, left); left -= c
+    items.append((1, bytes([c - 3, 7])))
+out = b'TPWM' + struct.pack('>I', 280)
+for g in range(0, len(items), 8):
+    grp = items[g:g + 8]
+    out += bytes([sum(f << (7 - i) for i, (f, _) in enumerate(grp))]) + b''.join(d for _, d in grp)
+sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
+    # RNC1 (new format) whose packed-data CRC is wrong
+    python3 -I -c "import sys; sys.stdout.buffer.write(b'RNC\x01' + (100).to_bytes(4, 'big') + (4).to_bytes(4, 'big') + bytes(6) + b'\x01\x02\x03\x04')" > "$W/data/bad.rnc"
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o prova.slave prova.s >/dev/null); then
         echo "FAIL whd prova.s: vasm"; status=1
     else
@@ -59,6 +74,10 @@ else
         out=$(cd "$W" && AMI68X_LANG=en "$OLDPWD/ami68x" --whdload prova.slave Data=data 2>&1); rc=$?
         case "$rc:$out" in 143:*"FAILMSG: resload_Control"*) echo "ok   whd prova.s (a failed check is reported)" ;;
             *) echo "FAIL whd prova.s without Custom2 (exit $rc)"; echo "$out"; status=1 ;; esac
+        # damaged packed data: WHDLoad stops the program (TDREASON_DECRUNCH = 30)
+        out=$(cd "$W" && AMI68X_LANG=en "$OLDPWD/ami68x" --whdload prova.slave Data=data Custom2=77 Custom3=1 2>&1); rc=$?
+        case "$rc:$out" in 130:*"RNC1: damaged packed data"*) echo "ok   whd prova.s (damaged packed data stops it)" ;;
+            *) echo "FAIL whd prova.s with bad.rnc (exit $rc)"; echo "$out"; status=1 ;; esac
     fi
     rm -rf "$W"
 fi

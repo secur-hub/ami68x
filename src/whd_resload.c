@@ -471,7 +471,6 @@ static int r_Install(cpu_t *c)
 static int r_later(cpu_t *c)
 {
     static const struct { const char *fn, *ms; } m[] = {
-        { "Decrunch", "M3" }, { "LoadFileDecrunch", "M3" }, { "GetFileSizeDec", "M3" },
         { "ReadJoyPort", "M5" }, { "ProtectRead", "MMU" }, { "ProtectReadWrite", "MMU" }, { "ProtectWrite", "MMU" },
         { "ProtectRemove", "MMU" }, { "ProtectSMC", "MMU" }, { "LoadKick", "Kickstart" }, { "Delta", "WDelta" },
     };
@@ -484,10 +483,10 @@ static int r_later(cpu_t *c)
 
 typedef int (*rfn)(cpu_t *);
 static const rfn fns[T_COUNT] = {
-    r_Install, r_Abort, whd_LoadFile, whd_SaveFile, r_SetCACR, whd_ListFiles, r_later, r_later,
+    r_Install, r_Abort, whd_LoadFile, whd_SaveFile, r_SetCACR, whd_ListFiles, whd_Decrunch, whd_LoadFileDecrunch,
     r_FlushCache, whd_GetFileSize, whd_DiskLoad, whd_DiskLoadDev, r_CRC16, r_Control, whd_SaveFileOffset,
     r_later, r_later, r_later, r_later, whd_LoadFileOffset, whd_Relocate,
-    r_Delay, whd_DeleteFile, r_later, r_SetCPU, whd_Patch, r_later, r_later, r_later,
+    r_Delay, whd_DeleteFile, r_later, r_SetCPU, whd_Patch, r_later, r_later, whd_GetFileSizeDec,
     whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_later,
 };
 /* functions that keep every register (autodoc NOTEs) */

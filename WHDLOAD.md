@@ -261,7 +261,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 |---|---|---|
 | **M1** ✅ | `whd_slave.c`: parser e convalida; `ami68x --whdinfo Gioco.slave` stampa versione, flag, BaseMem, ExpMem, entry point, nomi, tasti | `QA.Slave` e `readjoyport.slave` dal pacchetto DEV; file troncati, ID sbagliato, offset fuori dal file, BaseMem assurda, più hunk, rilocazioni |
 | **M2** ✅ | modo `--whdload` senza chip: memoria, torre resload, dispatcher con traccia (`AMI68X_WHDTRACE`), funzioni della tabella sopra | prove QA di file, patch, CRC16, Relocate, Examine; risultati confrontati con quelli attesi in `qa.asm` |
-| **M3** | decompressori | file `good.*`, `bad.*`, `100.*`, `alien.*` della suite QA |
+| **M3** ✅ | decompressori: RNC1/RNC2 (vecchi e nuovi), Imploder (`IMP!`, `ATN!`), TPWM, Crunch-Mania (`CrM!`/`CrM2`, anche "sampled") | file `good.*`, `bad.*`, `100.*`, `alien.*` della suite QA |
 | **M4** | CPU: SSP/USP, interrupt e autovettori, STOP, eccezioni alla tabella, flag `WHDLF_Emul*`, 24 bit | test CPU nuovi in `tests/cputest.c` |
 | **M5** | `custom.c` + `cia.c`: interrupt VBL a 50 Hz, timer CIA, tastiera, QuitKey, `ReadJoyPort` | Slave di prova scritti da noi (vasm gira già sotto ami68x) |
 | **M6** | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM), sprite, fotogramma SDL | `readjoyport.slave` visibile; screenshot confrontati |
@@ -375,7 +375,8 @@ controllato come fa WHDLoad (aree fuori dalla memoria, aree scritte sopra
 lo stack, nomi di file non validi), con gli stessi motivi d'uscita e gli
 stessi messaggi. I file sono cercati senza distinguere maiuscole e
 minuscole; la protezione Amiga è emulata coi permessi dell'host.
-Non ancora: Decrunch, LoadFileDecrunch, GetFileSizeDec (M3), ReadJoyPort
+Con M3 (§11) anche Decrunch, LoadFileDecrunch e GetFileSizeDec.
+Non ancora: ReadJoyPort
 (M5), le funzioni Protect* (servono l'MMU), LoadKick e Delta. Uno Slave che
 le chiama si ferma con un messaggio che dice in quale milestone arriveranno.
 
@@ -399,7 +400,7 @@ Test (`tests/run_whd.sh`, dentro `make check`):
 - la suite QA ufficiale del pacchetto DEV (`QA.Slave` e `qa.asm`, scaricati
   da whdload.de con lo SHA-256 controllato e mai inclusi nel repository):
   `tests/whdqa.py` legge le prove di `qa.asm` come fa `qa.pl` e controlla
-  il motivo d'uscita e il messaggio atteso di ognuna. Risultato: 112 prove
+  il motivo d'uscita e il messaggio atteso di ognuna. Risultato con M2: 112 prove
   passate, 0 fallite; 212 saltate, ognuna con la milestone o il motivo
   (decompressori M3, FullChip ed eccezioni M4, interrupt M5, archivi come
   cartella dei dati, la memoria ombra di WHDLoad e il bit `d`, che sull'host
@@ -413,3 +414,44 @@ Test (`tests/run_whd.sh`, dentro `make check`):
 
 Per fare la prova, una mutazione voluta (il polinomio del CRC16 cambiato)
 fa fallire la prova QA corrispondente.
+
+## 11. M3: i decompressori
+
+`resload_Decrunch`, `resload_LoadFileDecrunch` e `resload_GetFileSizeDec`
+riconoscono e scompattano i formati che WHDLoad conosce:
+
+| Formato | ID | Controlli |
+|---|---|---|
+| Rob Northen RNC1, vecchio e nuovo | `RNC` 1 | CRC dei dati compressi e scompattati (nuovo) |
+| Rob Northen RNC2 | `RNC` 2 | CRC dei dati compressi e scompattati |
+| Imploder e cloni | `IMP!`, `ATN!` | somma di controllo dell'intestazione |
+| TPWM | `TPWM` | |
+| Crunch-Mania, normale e "sampled" (delta) | `CrM!`, `CrM2`, `Crm!`, `Crm2` | |
+
+Per tutti, il flusso deve finire esattamente alla dimensione scompattata
+scritta nell'intestazione. Come fa WHDLoad: dati non compressi lasciano la
+memoria com'è e danno 0; dati compressi ma rovinati fermano lo Slave con
+`TDREASON_DECRUNCH` (codice d'uscita 130) e un messaggio che dice il
+formato e il file. I dati sono scompattati in un buffer dell'host e poi
+copiati, quindi sorgente e destinazione possono sovrapporsi in qualunque
+modo (`Decrunch` sul posto, come fanno quasi tutti gli Slave).
+
+Gli algoritmi (`src/decrunch.c`) sono portati in C dalla libreria
+[ancient](https://github.com/temisu/ancient) di Teemu Suutari, licenza
+BSD a 2 clausole: il testo della licenza è in testa al file.
+
+Test:
+
+- la suite QA: le prove dei file `good.*`, `bad.*`, `100.*` e `alien.*`
+  ora passano (249 passate, 0 fallite; 75 rimandate a M4/M5 o senza
+  equivalente, più gli archivi LhA/Zip come cartella dei dati, che restano
+  per dopo);
+- `tests/whd/prova.s`: un file TPWM generato dal test (`GetFileSizeDec`,
+  `LoadFileDecrunch`, `Decrunch` sul posto, `Decrunch` di dati non
+  compressi) e un file RNC1 con il CRC sbagliato, che deve fermare lo Slave;
+- scompattati tutti i 25 file d'esempio della suite e confrontati con gli
+  originali; 39.000 file rovinati a caso passati sotto AddressSanitizer e
+  UBSan senza errori né perdite di memoria.
+
+Per fare la prova, una mutazione voluta (la somma di controllo
+dell'Imploder cambiata) fa fallire 16 prove QA.

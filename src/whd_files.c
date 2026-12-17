@@ -13,6 +13,7 @@
  * no 'r'; there is nothing on the host like the 'd' bit. */
 #define _GNU_SOURCE
 #include "whd.h"
+#include "decrunch.h"
 #include "cpu.h"
 #include "util.h"
 #include <dirent.h>
@@ -155,6 +156,106 @@ int whd_LoadFile(cpu_t *c)
     }
     free(name);
     return done(c, size, err, TDREASON_DOSREAD, na);
+}
+
+/* ---- packed files (decrunch.c) ---- */
+
+/* the whole file into a host buffer; 0 or a DOS error */
+static uint32_t slurp(const char *host, uint8_t **buf, uint32_t *len)
+{
+    struct stat st;
+    *buf = NULL; *len = 0;
+    if (stat(host, &st) != 0) return dos_err(errno, 0);
+    if (S_ISDIR(st.st_mode)) return WERR_OBJECT_WRONG_TYPE;
+    if (!(st.st_mode & S_IRUSR)) return WERR_READ_PROTECTED;
+    FILE *f = fopen(host, "rb");
+    if (!f) return dos_err(errno, 0);
+    uint8_t *b = malloc(st.st_size ? (size_t)st.st_size : 1);
+    if (!b) { fclose(f); return WERR_NO_FREE_STORE; }
+    uint32_t err = fread(b, 1, (size_t)st.st_size, f) == (size_t)st.st_size ? 0 : WERR_SEEK;
+    fclose(f);
+    if (err) { free(b); return err; }
+    *buf = b; *len = (uint32_t)st.st_size;
+    return 0;
+}
+
+/* unpacked data into guest memory, or the end: WHDLoad checks every format
+ * and stops the program on damaged data */
+static uint32_t unpack_to(cpu_t *c, const uint8_t *p, size_t n, uint32_t dest, const char *areg, int *packed)
+{
+    uint8_t *o;
+    const char *why;
+    long r = dc_unpack(p, n, &o, &why);
+    *packed = r != 0;
+    if (r < 0) whd_fail(TDREASON_DECRUNCH, g_whd.it ? "%s: dati compressi rovinati (%s)" : "%s: damaged packed data (%s)",
+                        dc_format(p, n), why);
+    if (!r) return 0;
+    whd_chk(c, dest, (uint32_t)r, areg, g_whd.it ? "lunghezza decompressa" : "unpacked length", 1);
+    to_guest(dest, o, (uint32_t)r);
+    free(o);
+    return (uint32_t)r;
+}
+
+/* resload_Decrunch(source a0, destination a1): the unpacked size, 0 if
+ * the data is not packed; source and destination may overlap in any way
+ * (the data is unpacked on the host, then copied) */
+int whd_Decrunch(cpu_t *c)
+{
+    uint32_t src = c->a[0], dest = c->a[1], s, e;
+    whd_chk(c, src, 4, "A0", "A0", 0);
+    whd_area(src, &s, &e);
+    size_t n = e - src;
+    uint8_t *copy = malloc(n ? n : 1);
+    memcpy(copy, H(src), n);
+    size_t packed = dc_packedsize(copy, n);
+    int was;
+    uint32_t r = unpack_to(c, copy, packed ? packed : n, dest, "A1", &was);
+    free(copy);
+    c->d[0] = r;
+    return 0;
+}
+
+/* resload_LoadFileDecrunch(name a0, address a1): a file, unpacked if it is */
+int whd_LoadFileDecrunch(cpu_t *c)
+{
+    uint32_t na = c->a[0], dest = c->a[1];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    uint32_t err = WERR_OBJECT_NOT_FOUND, size = 0;
+    uint8_t *buf;
+    if (find_read(name, host, sizeof host) == 1 && !(err = slurp(host, &buf, &size))) {
+        int packed;
+        uint32_t r = unpack_to(c, buf, size, dest, "A1", &packed);
+        if (packed) size = r;
+        else {
+            whd_chk(c, dest, size, "A1", g_whd.it ? "lunghezza del file" : "file size", 1);
+            to_guest(dest, buf, size);
+        }
+        free(buf);
+    }
+    free(name);
+    return done(c, size, err, TDREASON_DOSREAD, na);
+}
+
+/* resload_GetFileSizeDec(name a0): the unpacked size of a file, 0 if missing */
+int whd_GetFileSizeDec(cpu_t *c)
+{
+    uint32_t na = c->a[0];
+    char *name = whd_gstr(na), host[8192];
+    name_check(name);
+    uint32_t size = 0, err = WERR_OBJECT_NOT_FOUND;
+    uint8_t *buf;
+    if (find_read(name, host, sizeof host) == 1 && !(err = slurp(host, &buf, &size))) {
+        uint32_t raw = dc_rawsize(buf, size);
+        if (raw) size = raw;
+        free(buf);
+    }
+    if (err) size = 0;
+    free(name);
+    g_whd.ioerr = err;
+    c->d[0] = size;
+    c->d[1] = err;
+    return 0;
 }
 
 int whd_LoadFileOffset(cpu_t *c)

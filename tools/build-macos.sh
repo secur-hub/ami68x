@@ -61,6 +61,7 @@ tools/fetch-newicons.sh "$OUT"                  # the icon set for -I, intact
 cp dist/logo/ami68x-sfondo.png "$OUT/"         # the Workbench wallpaper crea-hdf-wb31.py puts in the HDF
 cp dist/macos/LEGGIMI.txt "$OUT/LEGGIMI.txt"
 cp dist/macos/README.txt "$OUT/README.txt"
+cp dist/NOTICES.txt "$OUT/NOTICES.txt"
 cp dist/logo/ami68x.png "$OUT/"                # the logo, for Finder (Get Info)
 rm -f ami68x-macos.zip
 (cd "$DEPS/zip" && zip -qry ../../ami68x-macos.zip ami68x-macos)
