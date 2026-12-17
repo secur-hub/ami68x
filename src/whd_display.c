@@ -188,6 +188,7 @@ static void spr_dma(int line)
     int on = (dmacon() & (DMACON_EN | SPREN)) == (DMACON_EN | SPREN);
     int fm = g_whd.aga ? (REG(0x1FC) >> 2) & 3 : 0;    /* AGA FMODE: sprites 16, 32 or 64 pixels wide */
     int bytes = fm == 0 ? 2 : fm == 3 ? 8 : 4;          /* a fetch */
+    int sscan2 = g_whd.aga && (REG(0x1FC) & 0x8000);  /* FMODE SSCAN2: each line of data on two lines */
     for (int n = 0; n < 8; n++) {
         spr_t *s = &spr[n];
         s->shown = 0;
@@ -206,6 +207,7 @@ static void spr_dma(int line)
         if (s->state == 1 && line == s->vstart) s->state = 2;
         if (s->state == 2) {
             if (line >= s->vstop) { s->state = 0; continue; }   /* the next control words, next line */
+            if (sscan2 && ((line - s->vstart) & 1)) { s->shown = 1; continue; }   /* AGA: the same data again */
             p = sprpt(n);
             if (p >= CHIP_SIZE - 2 * (uint32_t)bytes) { s->state = 3; continue; }
             s->da = rdw(p, bytes); s->db = rdw(p + (uint32_t)bytes, bytes);
@@ -250,7 +252,8 @@ static void render_line(int line)
 {
     int aga = g_whd.aga;
     uint16_t con0 = REG(0x100), con1 = REG(0x102), con2 = REG(0x104);
-    uint16_t con3 = aga ? REG(0x106) : 0x0C00, con4 = aga ? REG(0x10C) : 0x0011;
+    uint16_t con3 = REG(0x106), con4 = aga ? REG(0x10C) : 0x0011;   /* BPLCON3: ECS Denise has it too */
+    int ecsena = con0 & 1;                              /* BPLCON3's border bits count with ECSENA */
     int bpu = (con0 >> 12) & 7, hires = (con0 >> 15) & 1, ham = (con0 >> 11) & 1, dpf = (con0 >> 10) & 1;
     int shres = aga && (con0 & 0x40);
     if (aga && (con0 & 0x10)) bpu = 8;                  /* BPU3 */
@@ -273,6 +276,7 @@ static void render_line(int line)
         int ddfstrt = REG(0x092) & 0xFC, ddfstop = REG(0x094) & 0xFC;
         if (ddfstop < ddfstrt) ddfstop = ddfstrt;
         int fm = aga ? REG(0x1FC) & 3 : 0, fw = fm == 0 ? 1 : fm == 3 ? 4 : 2;
+        int bscan2 = aga && (REG(0x1FC) & 0x4000);      /* FMODE BSCAN2: BPL1MOD and BPL2MOD by line, all planes */
         int res = shres ? 2 : hires;                    /* pixels a colour clock: 2, 4, 8 */
         /* a fetch block lasts 8 colour clocks a fetch word (lores 1, 2, 4), at
          * least 8, and the fetch runs a block past the one in which DDFSTOP
@@ -299,6 +303,7 @@ static void render_line(int line)
                 }
             }
             int16_t mod = (int16_t)REG((p & 1) ? 0x10A : 0x108);
+            if (bscan2) mod = (int16_t)REG(((diwstrt >> 8) ^ line) & 1 ? 0x10A : 0x108);   /* scan doubling: by line */
             pt += (uint32_t)words * 2 + (uint32_t)(int32_t)mod;
             R[(0x0E0 + p * 4) / 2] = (uint16_t)(pt >> 16);
             R[(0x0E2 + p * 4) / 2] = (uint16_t)pt;
@@ -340,7 +345,7 @@ static void render_line(int line)
                 }
                 int hx = (t->hstart + 1 - X0) * 2 + t->hfine + b * sw;
                 for (int q = 0; q < sw; q++)
-                    if (hx + q >= 0 && hx + q < FW && hx + q >= wl && hx + q < wr) { spc[hx + q] = (uint8_t)col; spp[hx + q] = (int8_t)pair; }
+                    if (hx + q >= 0 && hx + q < FW) { spc[hx + q] = (uint8_t)col; spp[hx + q] = (int8_t)pair; }
             }
         }
     }
@@ -397,8 +402,10 @@ static void render_line(int line)
             front_pf = v ? pf2p : 8;
         }
         if (border && !ham) c = cpal[0];               /* the border: COLOR00 (no BPLAM there) */
-        if (border && aga && (con3 & 0x20)) c = 0;     /* BRDRBLNK: the border black */
-        if (spp[x] >= 0 && (front_pf == 8 || spp[x] < front_pf)) c = cpal[spc[x]];
+        if (border && ecsena && (con3 & 0x20)) c = 0;  /* BRDRBLNK: the border black */
+        /* sprites: in the border only with BRDSPRT (and ECSENA), as the copper has them now */
+        if (spp[x] >= 0 && (!border || ((R[0x100 / 2] & 1) && (R[0x106 / 2] & 2))) && (front_pf == 8 || spp[x] < front_pf))
+            c = cpal[spc[x]];
         out[x] = c;
         if (rows == 2) out[x + FW] = c;
     }

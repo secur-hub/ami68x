@@ -305,6 +305,75 @@ static int r_Abort(cpu_t *c)
     whd_abort(rd32(sp), sp + 8 <= e ? rd32(sp + 4) : 0, sp + 12 <= e ? rd32(sp + 8) : 0);
 }
 
+static uint16_t crc16_at(uint32_t a, uint32_t n)
+{
+    uint16_t crc = 0;                             /* CRC-16/ARC: polynomial $8005, reflected */
+    for (uint32_t i = 0; i < n; i++) {
+        crc ^= (uint16_t)rd8(a + i);
+        for (int b = 0; b < 8; b++) crc = (crc & 1) ? (uint16_t)((crc >> 1) ^ 0xA001) : (uint16_t)(crc >> 1);
+    }
+    return crc;
+}
+
+/* resload_Delta(src A0, dest A1, delta A2): a WDelta file (Bert Jahn's
+ * WDelta, Aminet util/cli/WDelta.lha) turns src into dest. The header:
+ * "WDLT", the lengths of input, output and commands, their CRC16s and
+ * the header's (bytes 4-$15); then commands, a byte each: bits 6-5 the
+ * kind (0 copy from src, 1 replace: skip src and copy from the delta,
+ * 2 insert from the delta, 3 skip src), bits 4-0 the count - 1, or with
+ * bit 7 set those 5 bits and the next byte, + 32 */
+static int r_Delta(cpu_t *c)
+{
+    whd_t *w = &g_whd;
+    uint32_t src = c->a[0], dst = c->a[1], d = c->a[2];
+    whd_chk(c, d, 0x18, "A2", "A2", 0);
+    uint32_t lin = rd32(d + 4), lout = rd32(d + 8), lwd = rd32(d + 12);
+    if (rd32(d) != 0x57444C54u || crc16_at(d + 4, 0x12) != rd16(d + 0x16))
+        whd_fail(TDREASON_WDLTWD, w->it ? "A2 = $%X non è un file WDelta (o la sua intestazione è rovinata)"
+                                        : "A2 = $%X is not a WDelta file (or its header is damaged)", d);
+    whd_chk(c, d + 0x18, lwd, "A2", "A2", 0);
+    if (crc16_at(d + 0x18, lwd) != rd16(d + 0x14))
+        whd_fail(TDREASON_WDLTWD, w->it ? "il CRC16 dei dati WDelta a $%X è sbagliato" : "the CRC16 of the WDelta data at $%X is wrong", d);
+    whd_chk(c, src, lin, "A0", "A0", 0);
+    whd_chk(c, dst, lout, "A1", "A1", 1);
+    uint16_t cin = crc16_at(src, lin);
+    if (cin != rd16(d + 0x10))
+        whd_fail(TDREASON_WDLTIN, w->it ? "i dati a $%X (CRC16 $%04X) non sono quelli per cui è fatto il file WDelta ($%04X)"
+                                        : "the data at $%X (CRC16 $%04X) are not those the WDelta file is for ($%04X)", src, cin, rd16(d + 0x10));
+    uint8_t *out = malloc(lout ? lout : 1);
+    uint32_t o = 0, i = 0, p = d + 0x18, pe = p + lwd;
+    int bad = 0;
+    while (o < lout && !bad) {
+        if (p >= pe) { bad = 1; break; }
+        uint32_t b = rd8(p++), n = b & 0x1F;
+        if (b & 0x80) { if (p >= pe) { bad = 1; break; } n = (n << 8 | rd8(p++)) + 32; }
+        n++;
+        uint32_t k = (b >> 5) & 3;
+        if (k == 3) { i += n; continue; }                        /* skip input */
+        if (o + n > lout) { bad = 1; break; }
+        if (k == 0) {                                            /* copy input */
+            if ((uint64_t)i + n > lin) { bad = 1; break; }
+            for (uint32_t j = 0; j < n; j++) out[o++] = rd8(src + i++);
+        } else {                                                 /* 1 replace, 2 insert: from the delta */
+            if ((uint64_t)p + n > pe) { bad = 1; break; }
+            if (k == 1) i += n;
+            for (uint32_t j = 0; j < n; j++) out[o++] = rd8(p++);
+        }
+    }
+    if (bad || o != lout || p != pe) {
+        free(out);
+        whd_fail(TDREASON_WDLTAPPLY, w->it ? "il file WDelta a $%X non si applica: i comandi escono dai dati"
+                                           : "the WDelta file at $%X does not apply: its commands run out of the data", d);
+    }
+    for (uint32_t j = 0; j < lout; j++) wr8(dst + j, out[j]);
+    free(out);
+    whd_wrote(dst, lout);
+    if (crc16_at(dst, lout) != rd16(d + 0x12))
+        whd_fail(TDREASON_WDLTOUT, w->it ? "il risultato a $%X non ha il CRC16 atteso ($%04X)"
+                                         : "the result at $%X does not have the CRC16 expected ($%04X)", dst, rd16(d + 0x12));
+    return 0;
+}
+
 static int r_CRC16(cpu_t *c)
 {
     uint32_t n = c->d[0], a = c->a[0];
@@ -501,18 +570,6 @@ static int r_Install(cpu_t *c)
     whd_finish(20);
 }
 
-static int r_later(cpu_t *c)
-{
-    static const struct { const char *fn, *ms; } m[] = {
-        { "Delta", "WDelta" },
-    };
-    char what[64];
-    snprintf(what, sizeof what, "resload_%s", g_whd.fn);
-    for (size_t i = 0; i < sizeof m / sizeof *m; i++)
-        if (!strcmp(m[i].fn, g_whd.fn)) not_yet(what, m[i].ms);
-    not_yet(what, "?");
-}
-
 /* resload_LoadKick: ExpMem moves to the Kickstart's address, its contents
  * with it; the old place is no longer accessible */
 void whd_move_expmem(uint32_t base)
@@ -536,7 +593,7 @@ static const rfn fns[T_COUNT] = {
     r_Install, r_Abort, whd_LoadFile, whd_SaveFile, r_SetCACR, whd_ListFiles, whd_Decrunch, whd_LoadFileDecrunch,
     r_FlushCache, whd_GetFileSize, whd_DiskLoad, whd_DiskLoadDev, r_CRC16, r_Control, whd_SaveFileOffset,
     r_ProtectRead, r_ProtectReadWrite, r_ProtectWrite, whd_ProtectRemove, whd_LoadFileOffset, whd_Relocate,
-    r_Delay, whd_DeleteFile, r_ProtectSMC, r_SetCPU, whd_Patch, whd_LoadKick, r_later, whd_GetFileSizeDec,
+    r_Delay, whd_DeleteFile, r_ProtectSMC, r_SetCPU, whd_Patch, whd_LoadKick, r_Delta, whd_GetFileSizeDec,
     whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_ReadJoyPort,
 };
 /* functions that keep every register (autodoc NOTEs) */

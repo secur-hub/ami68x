@@ -100,6 +100,10 @@ int whd_run(int argc, char **argv);
 #define TDREASON_DECRUNCH       30
 #define TDREASON_LOADKICKLOAD   33
 #define TDREASON_LOADKICKCRC    34
+#define TDREASON_WDLTWD         37
+#define TDREASON_WDLTIN         38
+#define TDREASON_WDLTAPPLY      39
+#define TDREASON_WDLTOUT        40
 #define TDREASON_FAILMSG        43
 #define TDREASON_PATCHCMD       50
 #define TDREASON_PATCHDEST      51

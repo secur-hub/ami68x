@@ -18,6 +18,8 @@
 #     tests/whd/protect.s for resload_Protect* (the host's pages as the MMU),
 #     tests/whd/aga.s for the AGA chips (and display.s again with AGA),
 #     tests/whd/kick.s for kickemu, on images made by tests/whdkick.py,
+#     tests/whd/delta.s for resload_Delta, on files made by tests/whddelta.py,
+#     tests/whd/scan.s for AGA's scan doubling and the sprites in the border,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -280,6 +282,32 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = 0 ] && [ $ok = 1 ]; then echo "ok   whd kick.s from the Shell, DEVS:Kickstarts (${opts%% *} ...)"
             else echo "FAIL whd kick.s from the Shell, DEVS:Kickstarts ($opts, exit $rc)"; echo "$out"; status=1; fi
         done
+    fi
+    # resload_Delta: delta.s on WDelta files by tests/whddelta.py; the damaged ones stop it
+    cp tests/whd/delta.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o delta.slave delta.s >/dev/null); then
+        echo "FAIL whd delta.s: vasm"; status=1
+    else
+        for t in "good|0|" "header|137|is not a WDelta file" "input|138|are not those the WDelta file is for" \
+                 "short|139|does not apply" "output|140|does not have the CRC16 expected"; do
+            k=${t%%|*}; r=${t#*|}; want=${r%%|*}; pat=${r#*|}
+            python3 -I tests/whddelta.py "$k" "$W"
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload delta.slave 2>&1); rc=$?
+            ok=1; [ -z "$pat" ] || case "$out" in *"$pat"*) ;; *) ok=0 ;; esac
+            if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd delta.s $k (exit $rc)"
+            else echo "FAIL whd delta.s $k (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
+        done
+    fi
+    # AGA scan doubling (FMODE BSCAN2, SSCAN2) and sprites in the border (BPLCON3 BRDSPRT)
+    cp tests/whd/scan.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o scan.slave scan.s >/dev/null); then
+        echo "FAIL whd scan.s: vasm"; status=1
+    else
+        rm -f "$W/shot.bmp"
+        out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload scan.slave 2>&1); rc=$?
+        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,32=000033 100,34=000033 100,36=00FF00 100,38=00FF00 100,40=000033 12,86=000033 12,88=FF0000 12,90=FF0000 12,92=0000FF 12,94=0000FF 2>&1)
+        if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd scan.s (BSCAN2, SSCAN2, BRDSPRT)"
+        else echo "FAIL whd scan.s (exit $rc): $got"; echo "$out"; status=1; fi
     fi
     rm -rf "$W"
 fi
