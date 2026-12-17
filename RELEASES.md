@@ -12,6 +12,7 @@ Novità:
 Correzioni:
 - WHDLoad: l'icona di un gioco trova lo Slave anche se il tooltype `Slave=` lo scrive con altre maiuscole del file (`North&South.slave` per `North&South.Slave`), come AmigaDOS; prima su Linux il gioco non partiva
 - WHDLoad: i tooltype che non sono per WHDLoad, come le immagini delle icone NewIcons (`IM1=`, `IM2=`), non vengono più stampati come opzioni ignorate
+- Workbench: dopo aver avviato un gioco con il doppio clic, il clic smetteva di aprire icone e cassetti e portava solo la finestra in primo piano. La finestra del gioco si prendeva il rilascio del tasto e ami68x mandava i clic seguenti alla finestra dell'icona; ora quel rilascio perso arriva alla sua finestra appena il puntatore si muove senza tasti o al clic dopo
 - WHDLoad, AGA: lo scorrimento di `BPLCON1` non va oltre un blocco di prelievo di `FMODE`, come sul chip; in Oscar AGA una fascia a sinistra mostrava lo sfondo al posto del livello
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
@@ -24,6 +25,7 @@ New:
 Fixes:
 - WHDLoad: a game's icon finds the Slave even when the `Slave=` tool type writes it in other capitals than the file (`North&South.slave` for `North&South.Slave`), as AmigaDOS does; before, on Linux, the game did not start
 - WHDLoad: tool types that are not for WHDLoad, as the images of NewIcons icons (`IM1=`, `IM2=`), are no longer printed as ignored options
+- Workbench: after starting a game with a double click, clicks stopped opening icons and drawers and only brought the window to the front. The game's window took the button's release and ami68x sent the following clicks to the icon's window; now that lost release reaches its window as soon as the pointer moves with no button or at the next click
 - WHDLoad, AGA: `BPLCON1`'s scroll goes no further than an `FMODE` fetch block, as on the chip; in Oscar AGA a strip on the left showed the background instead of the level
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically

@@ -219,6 +219,17 @@ void disp_lower(disp_t *d)
 #endif
 }
 
+/* the buttons down now for the system, not only as this program's windows
+ * saw them go (a release over another program's window); without a real
+ * pointer, as SDL saw them */
+int disp_buttons_global(void)
+{
+    const char *drv = SDL_GetCurrentVideoDriver();
+    Uint32 b = drv && strcmp(drv, "dummy") && strcmp(drv, "offscreen") ? SDL_GetGlobalMouseState(NULL, NULL)
+                                                                      : SDL_GetMouseState(NULL, NULL);
+    return (b & SDL_BUTTON_LMASK ? 1 : 0) | (b & SDL_BUTTON_RMASK ? 2 : 0) | (b & SDL_BUTTON_MMASK ? 4 : 0);
+}
+
 /* where a point of the window is on the desktop: the pointer itself while it is
  * over the desktop (dragging a window), or the window position plus the point
  * without a real pointer (the dummy driver of the tests) */
@@ -501,6 +512,10 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
         case SDL_MOUSEMOTION:
             ev->type = DE_MOTION; ev->d = from_id(e.motion.windowID);
             ev->x = e.motion.x / s; ev->y = e.motion.y / s;
+            ev->qual &= ~0x7000;                       /* the buttons as they were when it moved, not now */
+            if (e.motion.state & SDL_BUTTON_MMASK) ev->qual |= 0x1000;
+            if (e.motion.state & SDL_BUTTON_RMASK) ev->qual |= 0x2000;
+            if (e.motion.state & SDL_BUTTON_LMASK) ev->qual |= 0x4000;
             return 1;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
             ev->type = DE_BUTTON; ev->d = from_id(e.button.windowID);

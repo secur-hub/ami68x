@@ -3364,6 +3364,8 @@ static void handle(const disp_event_t *ev)
 }
 
 static iwin_t *hold_iw;     /* the window that took the press of the button held down */
+static int lb_held;         /* the left button is down for Intuition: its release has not come */
+static disp_event_t lb_last;    /* the last mouse event while it was held */
 
 static int win_open(const iwin_t *iw)
 {
@@ -3437,7 +3439,28 @@ static void handle_event(const disp_event_t *ev)
                 break;
             }
         }
-    if (ev->type == DE_MOTION && !(ev->qual & 0x7000)) hold_iw = NULL;   /* a release went astray */
+    /* a release that went astray: another program's window took the mouse
+       while the left button was down (the game a double click started, on
+       Windows), so this one never saw it go up. Now the pointer moves with
+       no button, the host says the button is up, or a new press comes: the
+       window that took the press gets its release, where it last saw the
+       pointer, as if the button had gone up there, and the new press goes to
+       the window under the pointer */
+    if (lb_held && ((ev->type == DE_MOTION && !(ev->qual & 0x4000))
+                    || (ev->type == DE_BUTTON && ev->button == 1 && ev->down)
+                    || (ev->type == DE_FOCUS && ev->gained && !(disp_buttons_global() & 1)))) {
+        lb_held = 0;
+        if (hold_iw && win_open(hold_iw)) {
+            disp_event_t up = lb_last;
+            up.type = DE_BUTTON; up.button = 1; up.down = 0; up.qual &= ~0x4000; up.age_ms = 0;
+            handle_event(&up);
+            iw = win_for_disp(ev->d, ev->x, ev->y, &wx, &wy);
+        }
+        hold_iw = NULL;
+    }
+    if (ev->type == DE_BUTTON && ev->button == 1) lb_held = ev->down;
+    if (lb_held && (ev->type == DE_BUTTON || ev->type == DE_MOTION)) lb_last = *ev;
+    if (ev->type == DE_MOTION && !(ev->qual & 0x7000)) hold_iw = NULL;   /* no button held any more */
     if (ev->type == DE_BUTTON || (ev->type == DE_MOTION && hold_iw)) {
         /* while a button is held the window that took the press keeps the
            mouse, as the active window does on the Amiga: moves and the
@@ -3677,7 +3700,7 @@ static void handle_event(const disp_event_t *ev)
 static void scripted(void)
 {
     static const char *p;
-    static int started, busy;
+    static int started, busy, held;   /* held: the scripted buttons down, as qualifier bits */
     if (!started) { p = getenv("AMI68X_EVENTS"); started = 1; }
     if (busy) return;              /* a gadget dispatcher drawing re-enters the pump: events stay in order */
     busy = 1;
@@ -3709,11 +3732,18 @@ static void scripted(void)
             ev.type = DE_MOTION; ev.x = ax; ev.y = ay; disp_warp(ev.d, ax, ay); handle(&ev);
             ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = 1; handle(&ev);
             ev.down = 0; handle(&ev);
+        } else if (!strcmp(f[1], "lost")) {             /* the left button went up over another program's window */
+            held &= ~0x4000;
         } else if (!strcmp(f[1], "move")) {
+            ev.qual |= held;
             ev.type = DE_MOTION; ev.x = ax; ev.y = ay; disp_warp(ev.d, ax, ay); handle(&ev);
         } else if (!strcmp(f[1], "down") || !strcmp(f[1], "up") || !strcmp(f[1], "rdown") || !strcmp(f[1], "rup")) {
+            int b = f[1][0] == 'r' ? 0x2000 : 0x4000, dn = f[1][f[1][0] == 'r'] == 'd';
+            ev.qual |= held;
             ev.type = DE_MOTION; ev.x = ax; ev.y = ay; disp_warp(ev.d, ax, ay); handle(&ev);
-            ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = f[1][f[1][0] == 'r'] == 'd'; handle(&ev);
+            held = dn ? held | b : held & ~b;
+            ev.qual = (ev.qual & ~0x7000) | held;
+            ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = dn; handle(&ev);
         } else if (!strcmp(f[1], "amiga") && nf > 2) {          /* Right-Amiga + key */
             ev.type = DE_KEY; ev.down = 1; ev.qual = 0x80; ev.key = (unsigned char)f[2][0]; handle(&ev);
             ev.down = 0; handle(&ev);

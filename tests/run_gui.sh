@@ -37,6 +37,13 @@ check finestra "clic in 60,125" "$EV1"
 check finestra "tasto 'x'" "$EV1"
 check finestra "bottone premuto (2)" "$EV1"
 check finestra "fine" "$EV1"
+# a release that went astray (over another program's window, as the game a
+# double click starts): the window gets it when the pointer moves with no
+# button or at the next press, where the pointer last was
+EVL="300:down:60:125;400:lost;500:move:90:125;600:down:70:110;700:lost;800:down:80:100;900:up:80:100;1100:close"
+got=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_REQUEST=0 AMI68X_EVENTS="$EVL" timeout 30 "$A" finestra 2>/dev/null | grep -E "^(clic|rilascio) in" | tr '\n' ';')
+want="clic in 60,125;rilascio in 60,125;clic in 70,110;rilascio in 70,110;clic in 80,100;rilascio in 80,100;"
+if [ "$got" = "$want" ]; then echo "ok    finestra: rilascio perso consegnato alla finestra"; else echo "FAIL  finestra: rilascio perso: $got"; status=1; fi
 EV2="1800:click:141:222;1900:key:bs;2000:key:O;2100:key:K;2200:key:return;2400:click:200:150"
 check schermo "animazione finita" "$EV2"
 check schermo "testo inserito: \"OKscrivi qui\"" "$EV2"

@@ -44,6 +44,7 @@ void    disp_position(disp_t *d, int *x, int *y);   /* desktop position, in Amig
 disp_t *disp_overlay(int x, int y, int w, int h);
 int     disp_overlay_keyed(void);                       /* 1 = DISP_KEY is transparent */
 void    disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy);   /* desktop position of a point of d */
+int     disp_buttons_global(void);      /* the mouse buttons down now, wherever the pointer is: 1 left, 2 right, 4 middle */
 /* 0 = the window has not taken its new size yet: present again later */
 int     disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);
 int     disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x00RRGGBB */

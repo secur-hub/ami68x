@@ -299,7 +299,8 @@ Options: `-z N` chooses the scale (host pixels per Amiga pixel, default 2).
 For tests without a display: `SDL_VIDEODRIVER=dummy`, `AMI68X_EVENTS` (scripted
 events, e.g. `"300:click:40:30;600:key:a;900:close"`), `AMI68X_SNAPDIR`
 (saves the windows as BMP; also with the `snap:nome` event; `sclick` is a
-Shift-click), `AMI68X_REQUEST` (automatic answer to requesters).
+Shift-click; `lost` is the left button's release gone to another program's
+window), `AMI68X_REQUEST` (automatic answer to requesters).
 `tests/run_gui.sh` builds and tests the example programs.
 
 If no window can be opened (ami68x built without SDL2), the

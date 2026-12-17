@@ -299,7 +299,8 @@ Opzioni: `-z N` sceglie la scala (pixel host per pixel Amiga, default 2).
 Per i test senza display: `SDL_VIDEODRIVER=dummy`, `AMI68X_EVENTS` (eventi
 scriptati, es. `"300:click:40:30;600:key:a;900:close"`), `AMI68X_SNAPDIR`
 (salva le finestre in BMP; anche con l'evento `snap:nome`; `sclick` è un clic
-con Shift), `AMI68X_REQUEST` (risposta automatica ai requester).
+con Shift; `lost` è il rilascio del tasto sinistro andato alla finestra di
+un altro programma), `AMI68X_REQUEST` (risposta automatica ai requester).
 `tests/run_gui.sh` compila e prova i programmi di esempio.
 
 Se non si può aprire nessuna finestra (ami68x compilato senza SDL2), i

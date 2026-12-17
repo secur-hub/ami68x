@@ -110,7 +110,7 @@ int main(void)
                     printf("clic in %d,%d\n", mx, my);
                     SetAPen(w->RPort, 4);
                     DrawEllipse(w->RPort, mx, my, 6, 4);
-                }
+                } else if (code == SELECTUP) printf("rilascio in %d,%d\n", mx, my);
                 break;
             case IDCMP_VANILLAKEY:
                 printf("tasto '%c'\n", code);
