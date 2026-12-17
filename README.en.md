@@ -1265,7 +1265,9 @@ translated inline.
    the options, and the game starts in another ami68x, also from an HDF or
    an ADF. The data can be an archive (`Data=game.lha` or `.zip`). The
    `resload_Protect*` and `ProtectSMC` functions, for install authors, use
-   the host's pages in place of the MMU.
+   the host's pages in place of the MMU. AGA games and demos
+   (`WHDLF_ReqAGA`, or the `AGA` option) find an A1200: 8 planes, `FMODE`,
+   256 24-bit colours, HAM8, wide sprites.
 
 ## Structure
 
@@ -1300,7 +1302,7 @@ src/whd_files.c      WHDLoad: resload file functions
 src/whd_patch.c      WHDLoad: Patch, PatchSeg and Relocate
 src/whd_cpu.c        WHDLoad: exceptions, interrupts, access faults, FullChip, Protect*
 src/whd_chips.c      WHDLoad: clock, VBL, CIAs, keyboard
-src/whd_display.c    WHDLoad: copper, bitplanes, sprites, window
+src/whd_display.c    WHDLoad: copper, bitplanes, sprites, window, AGA
 src/whd_paula.c      WHDLoad: Paula's audio DMA, ADKCON, filter
 src/whd_input.c      WHDLoad: joystick, gamepad and mouse
 src/decrunch.c       WHDLoad: RNC, Imploder, TPWM, Crunch-Mania decrunchers

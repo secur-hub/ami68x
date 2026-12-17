@@ -1266,7 +1266,9 @@ tradotta inline.
    anche da un HDF o un ADF. I dati possono essere un archivio
    (`Data=gioco.lha` o `.zip`). Le funzioni `resload_Protect*` e
    `ProtectSMC`, per chi scrive le installazioni, usano le pagine
-   dell'host al posto dell'MMU.
+   dell'host al posto dell'MMU. I giochi e le demo AGA (`WHDLF_ReqAGA`, o
+   l'opzione `AGA`) trovano un A1200: 8 piani, `FMODE`, 256 colori a 24
+   bit, HAM8, sprite larghi.
 
 ## Struttura
 
@@ -1301,7 +1303,7 @@ src/whd_files.c      WHDLoad: funzioni resload sui file
 src/whd_patch.c      WHDLoad: Patch, PatchSeg e Relocate
 src/whd_cpu.c        WHDLoad: eccezioni, interrupt, access fault, FullChip, Protect*
 src/whd_chips.c      WHDLoad: orologio, VBL, CIA, tastiera
-src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra
+src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra, AGA
 src/whd_paula.c      WHDLoad: audio DMA della Paula, ADKCON, filtro
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania

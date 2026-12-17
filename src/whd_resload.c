@@ -33,7 +33,7 @@
 whd_t g_whd;
 extern int g_sv_stacks;                      /* cpu.c: SR's S bit switches A7 */
 extern int (*g_hle_hook)(cpu_t *c, uint32_t id);
-void chip_whd_reset(void);
+void chip_whd_reset(int aga);
 
 #define T_FIRST 0x800                         /* line-A numbers of the tower */
 #define T_COUNT 36                            /* resload_Install .. resload_ReadJoyPort */
@@ -260,7 +260,7 @@ static int r_Control(cpu_t *c)
         case T_BUTTONWAIT:   v = g_whd.buttonwait ? 0xFFFFFFFFu : 0; break;
         case T_CUSTOM1: case T_CUSTOM2: case T_CUSTOM3: case T_CUSTOM4: case T_CUSTOM5:
             v = (uint32_t)g_whd.custom[tag - WHDLTAG - T_CUSTOM1]; break;
-        case T_CHIPREVBITS:  v = 0x03; break;        /* ECS (HR Agnus, HR Denise): the chips of the WHDLoad mode */
+        case T_CHIPREVBITS:  v = g_whd.aga ? 0x0F : 0x03; break;   /* HR Agnus, HR Denise; AGA: AA Alice, AA Lisa */
         case T_IOERR:        v = g_whd.ioerr; break;
         case T_VERSION:      v = WHD_MAX_VERSION; break;
         case T_REVISION:     v = 0; break;
@@ -578,7 +578,7 @@ static void usage_whd(void)
         "usage: ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
-        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys]\n"
+        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA]\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
 }
@@ -690,7 +690,7 @@ int whd_run(int argc, char **argv)
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
         if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys")) path = a;
+            && !KEY("JoyKeys") && !KEY("AGA")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -705,6 +705,7 @@ int whd_run(int argc, char **argv)
         else if (KEY("NoVBRMove")) w->novbrmove = 1;
         else if (KEY("FullChip")) w->fullchip = 1;
         else if (KEY("JoyKeys")) w->joykeys = 1;
+        else if (KEY("AGA")) w->aga = 1;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
         else if (v && KEY("SavePath")) savepath = v;
         else if (v && KEY("SaveDir")) savedir = v;
@@ -734,11 +735,7 @@ int whd_run(int argc, char **argv)
                               : "%s: the Slave asks for WHDLoad %u, ami68x knows up to %u\n", path, s->version, WHD_MAX_VERSION);
         return 10;
     }
-    if (s->flags & WHDLF_ReqAGA) {                  /* as WHDLoad on a machine without AGA */
-        fprintf(stderr, w->it ? "WHDLoad: TDREASON_REQAGA: lo Slave chiede il chipset AGA; ami68x emula i chip OCS/ECS\n"
-                              : "WHDLoad: TDREASON_REQAGA: the Slave needs the AGA chipset; ami68x emulates the OCS/ECS chips\n");
-        return 100 + 12;
-    }
+    if (s->flags & WHDLF_ReqAGA) w->aga = 1;        /* the machine has the AGA chips */
     if (s->nkick || s->kicksize) not_yet(w->it ? "l'emulazione del Kickstart (kickemu)" : "Kickstart emulation (kickemu)", "kickemu");
     snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
     *strrchr(w->slavedir, '/') = 0;
@@ -803,7 +800,7 @@ int whd_run(int argc, char **argv)
         for (uint32_t a = 0; a < expsize; a += 4) wr32_raw(w->exp + a, e);
         wr32_raw(w->slave + 32, w->exp);           /* ws_ExpMem: WHDLoad writes the address there */
     }
-    chip_whd_reset();
+    chip_whd_reset(w->aga);
     whd_cpu_setup();
     whd_chips_setup();
     whd_display_setup();

@@ -16,6 +16,7 @@
 #     with tests/whdicon.py and tests/whd/shellcmd.s),
 #     tests/whd/audio.s for Paula's ADKCON and filter (tests/wavmod.py),
 #     tests/whd/protect.s for resload_Protect* (the host's pages as the MMU),
+#     tests/whd/aga.s for the AGA chips (and display.s again with AGA),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -220,6 +221,29 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd protect.s Custom1=$n (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
         done
     fi
+    # AGA: aga.s (8 planes, FMODE, the 24-bit palette, HAM8, BPLAM, PF2OF, sprite banks
+    # and 32 pixels), then display.s on the AGA chips: its OCS picture unchanged
+    cp tests/whd/aga.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o aga.slave aga.s >/dev/null); then
+        echo "FAIL whd aga.s: vasm"; status=1
+    else
+        rm -f "$W/shot.bmp"
+        out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload aga.slave 2>&1); rc=$?
+        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,52=112233 100,112=ADBECF 100,172=FF0000 40,232=445566 100,232=FC5566 100,292=00FF00 10,292=000000 100,352=0000FF 202,412=FFFF00 212,412=FFFF00 100,412=000000 2>&1)
+        if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd aga.s (AGA: FMODE, palette, HAM8, BPLAM, PF2OF, sprites)"
+        else echo "FAIL whd aga.s (exit $rc): $got"; echo "$out"; status=1; fi
+    fi
+    for t in "0|44,52=FFFF00 434,52=FF0000 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
+             "1|44,52=7F0000 434,52=FF0000" \
+             "2|44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF" \
+             "3|44,52=FF0000 434,52=FF0011"; do
+        n=${t%%|*}; want=${t#*|}
+        rm -f "$W/shot.bmp"
+        out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload display.slave Custom1=$n AGA 2>&1); rc=$?
+        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" $want 2>&1)
+        if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd display.s Custom1=$n AGA (the OCS picture on AGA)"
+        else echo "FAIL whd display.s Custom1=$n AGA (exit $rc): $got"; echo "$out"; status=1; fi
+    done
     rm -rf "$W"
 fi
 exit $status

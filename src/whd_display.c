@@ -59,6 +59,8 @@ enum { DMACON_EN = 0x200, BPLEN = 0x100, COPEN = 0x80, SPREN = 0x20 };
 /* ---- the copper ---- */
 
 static void spr_written(int n, int which);
+static void pal_write(int n, uint16_t v);
+static int diwhigh_on;
 static uint32_t cop_pc;
 static int cop_run, cop_wait;
 static uint16_t cop_ir1, cop_ir2;
@@ -109,7 +111,7 @@ static void cop_line(int line)
             if (reg < 0x40 || (reg < 0x80 && !(REG(0x02E) & 2))) { cop_run = 0; break; }   /* not allowed: it stops */
             if (reg == 0x088) { cop_jump(1); h += 4; continue; }
             if (reg == 0x08A) { cop_jump(2); h += 4; continue; }
-            if (nev < MAXEV && (reg >= 0x180 && reg < 0x1C0)) {   /* colours: at their place in the line */
+            if (nev < MAXEV && ((reg >= 0x180 && reg < 0x1C0) || (reg == 0x106 && g_whd.aga))) {   /* colours (and AGA's bank): at their place */
                 ev[nev].h = h; ev[nev].reg = reg; ev[nev].val = cop_ir2; nev++;
             } else chip_write16(reg, cop_ir2);
             h += 4;
@@ -128,6 +130,9 @@ static void cop_line(int line)
 static void on_write(uint32_t reg, uint16_t v)
 {
     whd_paula_write(reg, v);
+    if (reg >= 0x180 && reg < 0x1C0) pal_write((int)(reg - 0x180) / 2, v);
+    else if (reg == 0x1E4) diwhigh_on = 1;
+    else if (reg == 0x08E || reg == 0x090) diwhigh_on = 0;
     if (reg == 0x088) cop_jump(1);
     else if (reg == 0x08A) cop_jump(2);
     else if (reg >= 0x140 && reg < 0x180) {            /* sprites written by hand */
@@ -139,8 +144,9 @@ static void on_write(uint32_t reg, uint16_t v)
 static void spr_written(int n, int which);
 
 typedef struct {
-    int vstart, vstop, hstart, attach;
-    uint16_t da, db;
+    int vstart, vstop, hstart, attach, hfine;
+    uint64_t da, db;                   /* the line's data, its width's bits (16, 32 or 64) */
+    int width;
     int state;                 /* 0: control words next, 1: waiting for vstart, 2: showing, 3: done */
     int armed;                 /* manual: SPRxDATA written */
     int shown;                 /* data for this line */
@@ -153,6 +159,7 @@ static void spr_ctl(int n, uint16_t pos, uint16_t ctl)
     s->vstart = (pos >> 8) | ((ctl & 4) << 6);
     s->vstop = (ctl >> 8) | ((ctl & 2) << 7);
     s->hstart = ((pos & 0xFF) << 1) | (ctl & 1);
+    s->hfine = g_whd.aga ? (ctl >> 4) & 1 : 0;        /* AGA: SH1, a hires pixel more */
     s->attach = (ctl >> 7) & 1;
 }
 
@@ -162,26 +169,35 @@ static void spr_written(int n, int which)
     uint16_t pos = REG(0x140 + n * 8), ctl = REG(0x142 + n * 8);
     spr_ctl(n, pos, ctl);
     if (which == 1) spr[n].armed = 0;                  /* CTL: off */
-    else if (which == 2) { spr[n].armed = 1; spr[n].da = REG(0x144 + n * 8); spr[n].db = REG(0x146 + n * 8); }
+    else if (which == 2) { spr[n].armed = 1; spr[n].width = 16; spr[n].da = REG(0x144 + n * 8); spr[n].db = REG(0x146 + n * 8); }
     else if (which == 3) spr[n].db = REG(0x146 + n * 8);
 }
 
 static uint32_t sprpt(int n) { return (uint32_t)REG(0x120 + n * 4) << 16 | (REG(0x122 + n * 4) & 0xFFFE); }
 static void set_sprpt(int n, uint32_t p) { R[(0x120 + n * 4) / 2] = (uint16_t)(p >> 16); R[(0x122 + n * 4) / 2] = (uint16_t)p; }
 
+static uint64_t rdw(uint32_t a, int bytes)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < bytes; i += 2) v = v << 16 | (uint16_t)rd16(a + (uint32_t)i);
+    return v;
+}
+
 static void spr_dma(int line)
 {
     int on = (dmacon() & (DMACON_EN | SPREN)) == (DMACON_EN | SPREN);
+    int fm = g_whd.aga ? (REG(0x1FC) >> 2) & 3 : 0;    /* AGA FMODE: sprites 16, 32 or 64 pixels wide */
+    int bytes = fm == 0 ? 2 : fm == 3 ? 8 : 4;          /* a fetch */
     for (int n = 0; n < 8; n++) {
         spr_t *s = &spr[n];
         s->shown = 0;
         if (!on) { if (s->armed) s->shown = 1; continue; }
         if (line < 0x19 || s->state == 3) continue;
         uint32_t p = sprpt(n);
-        if (s->state == 0) {                           /* control words */
-            if (p >= CHIP_SIZE - 4) { s->state = 3; continue; }
-            uint16_t pos = (uint16_t)rd16(p), ctl = (uint16_t)rd16(p + 2);
-            set_sprpt(n, p + 4);
+        if (s->state == 0) {                           /* control words: the first word of each fetch */
+            if (p >= CHIP_SIZE - 2 * (uint32_t)bytes) { s->state = 3; continue; }
+            uint16_t pos = (uint16_t)rd16(p), ctl = (uint16_t)rd16(p + (uint32_t)bytes);
+            set_sprpt(n, p + 2 * (uint32_t)bytes);
             R[(0x140 + n * 8) / 2] = pos; R[(0x142 + n * 8) / 2] = ctl;
             spr_ctl(n, pos, ctl);
             s->state = (pos == 0 && ctl == 0) ? 3 : 1;
@@ -191,15 +207,16 @@ static void spr_dma(int line)
         if (s->state == 2) {
             if (line >= s->vstop) { s->state = 0; continue; }   /* the next control words, next line */
             p = sprpt(n);
-            if (p >= CHIP_SIZE - 4) { s->state = 3; continue; }
-            s->da = (uint16_t)rd16(p); s->db = (uint16_t)rd16(p + 2);
-            set_sprpt(n, p + 4);
+            if (p >= CHIP_SIZE - 2 * (uint32_t)bytes) { s->state = 3; continue; }
+            s->da = rdw(p, bytes); s->db = rdw(p + (uint32_t)bytes, bytes);
+            s->width = bytes * 8;
+            set_sprpt(n, p + 2 * (uint32_t)bytes);
             s->shown = 1;
         }
     }
 }
 
-/* ---- Denise ---- */
+/* ---- Denise (Lisa with AGA) ---- */
 
 static inline uint32_t rgb12(uint16_t c)
 {
@@ -207,40 +224,78 @@ static inline uint32_t rgb12(uint16_t c)
     return (r * 0x11) << 16 | (g * 0x11) << 8 | (b * 0x11);
 }
 
+/* the palette, as the colour registers are written (on_write): 32 colours
+ * of 12 bits; with AGA 256 of 24 bits, in eight banks of 32 (BPLCON3
+ * BANK), LOCT writing the low four bits of each component */
+static uint32_t cpal[256];
+static uint16_t pal12[32];
+
+static void pal_write(int n, uint16_t v)
+{
+    if (!g_whd.aga) { pal12[n] = v; cpal[n] = rgb12(v); return; }
+    uint16_t c3 = REG(0x106);
+    int i = ((c3 >> 13) & 7) * 32 + n;
+    uint32_t r = (v >> 8) & 15, g = (v >> 4) & 15, b = v & 15;
+    if (c3 & 0x200) cpal[i] = (cpal[i] & 0xF0F0F0) | r << 16 | g << 8 | b;
+    else cpal[i] = rgb12(v);
+    if (i < 32 && !(c3 & 0x200)) pal12[i] = v;
+}
+
 static uint8_t pix[FW];                        /* playfield colour index by hires position */
 static uint8_t pf1v[FW], pf2v[FW];             /* dual playfield: each one's index */
-static uint8_t sp[FW];                         /* sprite colour (0: none), sprite pair << 5 */
+static uint8_t spc[FW];                        /* sprite colour index (0: none) */
+static int8_t spp[FW];                         /* its pair (priority), -1: none */
 
 static void render_line(int line)
 {
+    int aga = g_whd.aga;
     uint16_t con0 = REG(0x100), con1 = REG(0x102), con2 = REG(0x104);
+    uint16_t con3 = aga ? REG(0x106) : 0x0C00, con4 = aga ? REG(0x10C) : 0x0011;
     int bpu = (con0 >> 12) & 7, hires = (con0 >> 15) & 1, ham = (con0 >> 11) & 1, dpf = (con0 >> 10) & 1;
-    if (bpu > 6) bpu = 6;
-    uint16_t diwstrt = REG(0x08E), diwstop = REG(0x090);
+    int shres = aga && (con0 & 0x40);
+    if (aga && (con0 & 0x10)) bpu = 8;                  /* BPU3 */
+    if (!aga && bpu > 6) bpu = 6;
+    if (bpu > 8) bpu = 8;
+    uint16_t diwstrt = REG(0x08E), diwstop = REG(0x090), dh = REG(0x1E4);
     int vstart = diwstrt >> 8, vstop = (diwstop >> 8) | ((diwstop & 0x8000) ? 0 : 0x100);
     int hstart = diwstrt & 0xFF, hstop = (diwstop & 0xFF) | 0x100;
+    if (diwhigh_on) {                                  /* ECS/AGA: the high bits from DIWHIGH */
+        vstart = (diwstrt >> 8) | (dh & 7) << 8; vstop = (diwstop >> 8) | ((dh >> 8) & 7) << 8;
+        hstart = (diwstrt & 0xFF) | ((dh >> 5) & 1) << 8; hstop = (diwstop & 0xFF) | ((dh >> 13) & 1) << 8;
+    }
     int inwin = line >= vstart && line < vstop;
     memset(pix, 0, sizeof pix);
     memset(pf1v, 0, sizeof pf1v);
     memset(pf2v, 0, sizeof pf2v);
-    /* bitplane DMA */
+    /* bitplane DMA: from DDFSTRT, a block at a time; a fetch is 1, 2 or 4
+     * words a plane (AGA FMODE) */
     if (inwin && bpu && (dmacon() & (DMACON_EN | BPLEN)) == (DMACON_EN | BPLEN)) {
         int ddfstrt = REG(0x092) & 0xFC, ddfstop = REG(0x094) & 0xFC;
         if (ddfstop < ddfstrt) ddfstop = ddfstrt;
-        int words = hires ? (ddfstop - ddfstrt) / 4 + 2 : (ddfstop - ddfstrt) / 8 + 1;
-        if (words > 64) words = 64;
-        int first = hires ? ddfstrt * 2 + 9 : ddfstrt * 2 + 17;          /* lores position of the first pixel */
+        int fm = aga ? REG(0x1FC) & 3 : 0, fw = fm == 0 ? 1 : fm == 3 ? 4 : 2;
+        int res = shres ? 2 : hires;                    /* pixels a colour clock: 2, 4, 8 */
+        /* a fetch block lasts 8 colour clocks a fetch word (lores 1, 2, 4), at
+         * least 8, and the fetch runs a block past the one in which DDFSTOP
+         * falls: FMODE 3 lores from $38 to $D0 is 6 blocks of 64 pixels, so the
+         * programs use a modulo of -8 for 320 pixels */
+        int blk = 8 * fw >> res; if (blk < 8) blk = 8;
+        int words = ((ddfstop - ddfstrt + blk - 1) / blk + 1) * (blk * (2 << res) / 16);
+        if (words > 128) words = 128;
+        int first = res ? ddfstrt * 2 + 9 : ddfstrt * 2 + 17;          /* lores position of the first pixel */
         for (int p = 0; p < bpu; p++) {
             uint32_t pt = (uint32_t)REG(0x0E0 + p * 4) << 16 | (REG(0x0E2 + p * 4) & 0xFFFE);
-            int scroll = (p & 1) ? (con1 >> 4) & 15 : con1 & 15;           /* odd planes (1, 3, 5): PF1 */
+            int scroll = (p & 1) ? (con1 >> 4) & 15 : con1 & 15;           /* odd planes (1, 3, 5, 7): PF1 */
+            if (aga) scroll |= ((p & 1) ? (con1 >> 14) & 3 : (con1 >> 10) & 3) << 4;   /* AGA: 64 pixels */
             int x = (first + scroll - X0) * 2;                              /* hires position */
             for (int w = 0; w < words; w++) {
                 uint16_t d = pt + (uint32_t)w * 2 < CHIP_SIZE ? (uint16_t)rd16(pt + (uint32_t)w * 2) : 0;
+                if (!d) continue;
                 for (int b = 0; b < 16; b++) {
-                    if (d & (0x8000 >> b)) {
-                        if (hires) { int hx = x + w * 16 + b; if (hx >= 0 && hx < FW) pix[hx] |= (uint8_t)(1 << p); }
-                        else { int hx = x + (w * 16 + b) * 2; if (hx >= 0 && hx + 1 < FW) { pix[hx] |= (uint8_t)(1 << p); pix[hx + 1] |= (uint8_t)(1 << p); } }
-                    }
+                    if (!(d & (0x8000 >> b))) continue;
+                    int i = w * 16 + b;
+                    if (res == 1) { int hx = x + i; if (hx >= 0 && hx < FW) pix[hx] |= (uint8_t)(1 << p); }
+                    else if (res == 2) { int hx = x + i / 2; if (!(i & 1) && hx >= 0 && hx < FW) pix[hx] |= (uint8_t)(1 << p); }   /* super hires: one in two */
+                    else { int hx = x + i * 2; if (hx >= 0 && hx + 1 < FW) { pix[hx] |= (uint8_t)(1 << p); pix[hx + 1] |= (uint8_t)(1 << p); } }
                 }
             }
             int16_t mod = (int16_t)REG((p & 1) ? 0x10A : 0x108);
@@ -255,87 +310,95 @@ static void render_line(int line)
     for (int x = 0; x < FW; x++) if (x < wl || x >= wr) pix[x] = 0;
     if (dpf) for (int x = 0; x < FW; x++) {
         uint8_t v = pix[x];
-        pf1v[x] = (uint8_t)((v & 1) | ((v >> 1) & 2) | ((v >> 2) & 4));
-        pf2v[x] = (uint8_t)(((v >> 1) & 1) | ((v >> 2) & 2) | ((v >> 3) & 4));
+        pf1v[x] = (uint8_t)((v & 1) | ((v >> 1) & 2) | ((v >> 2) & 4) | ((v >> 3) & 8));
+        pf2v[x] = (uint8_t)(((v >> 1) & 1) | ((v >> 2) & 2) | ((v >> 3) & 4) | ((v >> 4) & 8));
     }
-    /* sprites */
-    memset(sp, 0, sizeof sp);
+    /* sprites: even ones' colours from BPLCON4 ESPRM, odd and attached ones' from OSPRM (16 and 16 but on AGA) */
+    memset(spc, 0, sizeof spc);
+    memset(spp, -1, sizeof spp);
     int pf1p = con2 & 7, pf2p = (con2 >> 3) & 7;
-    for (int n = 7; n >= 0; n--) {                     /* sprite 0 in front: drawn last */
-        spr_t *s = &spr[n];
-        if (!s->shown || (n & 1)) continue;
-        spr_t *o = &spr[n + 1];
-        int att = o->attach && o->shown;
-        for (int b = 0; b < 16; b++) {
-            int bit = 15 - b;
-            int c = ((s->da >> bit) & 1) | (((s->db >> bit) & 1) << 1);
-            int c2 = att ? ((o->da >> bit) & 1) | (((o->db >> bit) & 1) << 1) : 0;
-            int col = att ? (c | c2 << 2) : c;
-            if (!col && !att) {                         /* the odd sprite of the pair, on its own */
-                int cc = o->shown ? ((o->da >> bit) & 1) | (((o->db >> bit) & 1) << 1) : 0;
-                if (!cc) continue;
-                col = 16 + (n / 2) * 4 + cc;
-            } else if (!col) continue;
-            else col = att ? 16 + col : 16 + (n / 2) * 4 + col;
-            int hx = (s->hstart + 1 + b - X0) * 2;
-            for (int k = 0; k < 2; k++)
-                if (hx + k >= 0 && hx + k < FW && hx + k >= wl && hx + k < wr) sp[hx + k] = (uint8_t)(col | (n / 2) << 6);
-        }
-        if (!att && o->shown) {                         /* the odd sprite where the even one has nothing */
-            for (int b = 0; b < 16; b++) {
-                int bit = 15 - b;
-                int cc = ((o->da >> bit) & 1) | (((o->db >> bit) & 1) << 1);
-                int hx = (o->hstart + 1 + b - X0) * 2;
-                for (int k = 0; k < 2 && cc; k++)
-                    if (hx + k >= 0 && hx + k < FW && hx + k >= wl && hx + k < wr && !(sp[hx + k] & 0x3F))
-                        sp[hx + k] = (uint8_t)((16 + (n / 2) * 4 + cc) | (n / 2) << 6);
+    int ebank = ((con4 >> 4) & 15) * 16, obank = (con4 & 15) * 16;
+    int spres = aga ? (con3 >> 6) & 3 : 0, sw = spres >= 2 ? 1 : 2;   /* hires pixels a sprite pixel */
+    for (int n = 6; n >= 0; n -= 2) {                  /* sprite 0 in front: drawn last */
+        spr_t *s = &spr[n], *o = &spr[n + 1];
+        int pair = n / 2;
+        int att = o->attach && o->shown && s->shown;
+        for (int k = 1; k >= 0; k--) {                 /* the odd sprite behind the even one */
+            spr_t *t = k ? o : s;
+            if (!t->shown || (att && k)) continue;
+            int wid = t->width ? t->width : 16;
+            for (int b = 0; b < wid; b++) {
+                int bit = wid - 1 - b;
+                int c = (int)((t->da >> bit) & 1) | (int)((t->db >> bit) & 1) << 1, col;
+                if (att) {
+                    int c2 = (int)((o->da >> bit) & 1) | (int)((o->db >> bit) & 1) << 1;
+                    if (!(c | c2 << 2)) continue;
+                    col = obank + (c | c2 << 2);
+                } else {
+                    if (!c) continue;
+                    col = (k ? obank : ebank) + pair * 4 + c;
+                }
+                int hx = (t->hstart + 1 - X0) * 2 + t->hfine + b * sw;
+                for (int q = 0; q < sw; q++)
+                    if (hx + q >= 0 && hx + q < FW && hx + q >= wl && hx + q < wr) { spc[hx + q] = (uint8_t)col; spp[hx + q] = (int8_t)pair; }
             }
         }
     }
     /* colours, with the copper's writes at their place */
-    uint32_t pal[64];
-    uint16_t pal12[32];
-    for (int i = 0; i < 32; i++) { pal12[i] = REG(0x180 + i * 2); pal[i] = rgb12(pal12[i]); }
     int e = 0;
     int rows = 2, row0 = (line - Y0) * 2;
     if (con0 & 4) { rows = 1; row0 = (line - Y0) * 2 + field; }   /* interlace */
     uint32_t *out = row0 >= 0 && row0 < FH ? fb + (size_t)row0 * FW : NULL;
-    uint32_t hold = pal[0];
+    uint32_t hold = cpal[0];
+    int pf2of = 8, bplam = 0, killehb = 0;
+    if (aga) {
+        static const int off[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
+        pf2of = off[(con3 >> 10) & 7]; bplam = con4 >> 8; killehb = (con2 >> 9) & 1;
+    }
     for (int x = 0; x < FW; x++) {
         int hpos = (X0 * 2 + x) / 4;                    /* colour clock of this hires pixel */
-        while (e < nev && ev[e].h <= hpos) { chip_write16(ev[e].reg, ev[e].val); pal12[(ev[e].reg - 0x180) / 2] = ev[e].val; pal[(ev[e].reg - 0x180) / 2] = rgb12(ev[e].val); e++; }
+        while (e < nev && ev[e].h <= hpos) { chip_write16(ev[e].reg, ev[e].val); e++; }
         if (!out) continue;
         uint8_t v = pix[x];
         uint32_t c;
         int front_pf = 0;                              /* the playfield's priority code (where sprites go) */
+        int border = x < wl || x >= wr;
         if (dpf) {
             int a = pf1v[x], b = pf2v[x];
             int pf2first = (con2 >> 6) & 1;
-            if (a && (!b || !pf2first)) { c = pal[a]; front_pf = pf1p; }
-            else if (b) { c = pal[8 + b]; front_pf = pf2p; }
-            else c = pal[0];
+            if (a && (!b || !pf2first)) { c = cpal[a]; front_pf = pf1p; }
+            else if (b) { c = cpal[(b + pf2of) & 255]; front_pf = pf2p; }
+            else c = cpal[0];
             if (!a && !b) front_pf = 8;
+        } else if (ham && bpu == 8 && aga) {           /* HAM8: planes 1-2 the control, 3-8 six bits */
+            int ctl = v & 3, d = v >> 2;
+            if (border) hold = cpal[0];
+            if (ctl == 0) hold = cpal[d];
+            else if (ctl == 1) hold = (hold & 0xFFFF03) | (uint32_t)(d << 2);
+            else if (ctl == 2) hold = (hold & 0x03FFFF) | (uint32_t)(d << 2) << 16;
+            else hold = (hold & 0xFF03FF) | (uint32_t)(d << 2) << 8;
+            c = hold;
+            front_pf = v ? pf2p : 8;
         } else if (ham && bpu >= 5) {
             int ctl = (v >> 4) & 3, d = v & 15;
-            if (x < wl || x >= wr) hold = pal[0];
-            if (ctl == 0) hold = pal[d];
+            if (border) hold = cpal[0];
+            if (ctl == 0) hold = cpal[d];
             else if (ctl == 1) hold = (hold & 0xFFFF00) | (uint32_t)(d * 0x11);
             else if (ctl == 2) hold = (hold & 0x00FFFF) | (uint32_t)(d * 0x11) << 16;
             else hold = (hold & 0xFF00FF) | (uint32_t)(d * 0x11) << 8;
             c = hold;
             front_pf = v ? pf2p : 8;
-        } else if (bpu == 6 && v >= 32) {
-            c = rgb12((uint16_t)((pal12[v - 32] >> 1) & 0x777));   /* extra half-brite: each 4-bit level halved */
+        } else if (bpu == 6 && v >= 32 && !killehb) {
+            c = aga ? (cpal[(v ^ bplam) & 31] >> 1) & 0x7F7F7F
+                    : rgb12((uint16_t)((pal12[v - 32] >> 1) & 0x777));   /* extra half-brite: each level halved */
             front_pf = pf2p;
         } else {
-            c = pal[v & 31];
+            c = aga ? cpal[(v ^ bplam) & 255] : cpal[v & 31];
             front_pf = v ? pf2p : 8;
         }
-        uint8_t s = sp[x];
-        if (s & 0x3F) {
-            int pair = s >> 6;
-            if (front_pf == 8 || pair < front_pf) c = pal[s & 0x3F];
-        }
+        if (border && !ham) c = cpal[0];               /* the border: COLOR00 (no BPLAM there) */
+        if (border && aga && (con3 & 0x20)) c = 0;     /* BRDRBLNK: the border black */
+        if (spp[x] >= 0 && (front_pf == 8 || spp[x] < front_pf)) c = cpal[spc[x]];
         out[x] = c;
         if (rows == 2) out[x + FW] = c;
     }

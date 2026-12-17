@@ -141,6 +141,7 @@ typedef struct {
     uint32_t joy[4];                 /* resload_ReadJoyPort: buttons and directions by port */
     uint16_t mouse;                  /* port 0's counters: vertical << 8 | horizontal */
     int      joykeys;                /* JoyKeys: cursor keys and Ctrl as the joystick */
+    int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
     uint64_t delay_end;              /* resload_Delay waiting until (cycles), 0 = not */
     char    *custom_str;             /* Custom/K */

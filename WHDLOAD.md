@@ -140,7 +140,7 @@ quello che il modo WHDLoad di ami68x dovrà preparare:
 | Finestra host, tastiera, mouse | **supportato** | `display_sdl.c`: `disp_present`/`disp_present_rgb` vanno bene per un fotogramma per volta |
 | Uscita (QuitKey) e ripristino | mancante | facile se il gioco gira in un processo suo |
 | Kickstart / kickemu | mancante | serve una ROM Kickstart originale dell'utente |
-| AGA | mancante | da dopo |
+| AGA | **supportato** | con `WHDLF_ReqAGA` o l'opzione `AGA` (§19) |
 
 ## 4. Architettura proposta
 
@@ -270,7 +270,8 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | **M8** ✅ | demo vere da Aminet; i cicli del 68000; matrice di compatibilità; icone `WHDLoad` dal Workbench e dalla Shell (§16) | `blitpaula.s` misura i cicli; un'icona con i tooltype lanciata dall'host, dal Workbench e dalla Shell |
 | dopo M8 ✅ | `Data=` come archivio LhA/Zip; giochi installati su immagini disco (§17) | prove QA 6300-6448, 6600, 6610; un HDF di `tools/mkadf.py` |
 | dopo M8 ✅ | `resload_Protect*` e `ProtectSMC` con le pagine dell'host; modulazione di `ADKCON` e filtro del LED (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` con il WAV misurato |
-| poi | AGA, JIT nel modo WHDLoad, kickemu con la ROM dell'utente | |
+| dopo M8 ✅ | AGA: 8 piani, `FMODE`, la palette a 24 bit, HAM8, dual playfield a 4+4 piani, sprite larghi e i loro banchi (§19) | `tests/whd/aga.s`; `display.s` di nuovo sull'AGA |
+| poi | JIT nel modo WHDLoad, kickemu con la ROM dell'utente | |
 
 M1-M3 non hanno bisogno dei chip custom e danno già un sottosistema
 provato. M4-M7 sono il grosso. Propongo di cominciare da M1.
@@ -391,7 +392,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` (§15).
+`JoyKeys` (§15), poi `AGA` (§19).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -622,8 +623,8 @@ in una finestra SDL.
 **La macchina.** ami68x si presenta come un Amiga ECS PAL: Agnus ECS
 (`VPOSR` con l'identificativo $20 e il bit LOF), Denise ECS (`DENISEID` =
 $FC), `WHDLTAG_CHIPREVBITS_GET` = 3. Uno Slave che chiede AGA
-(`WHDLF_ReqAGA`) si ferma con `TDREASON_REQAGA`, come su un A500 con
-WHDLoad.
+(`WHDLF_ReqAGA`) si fermava con `TDREASON_REQAGA`, come su un A500 con
+WHDLoad; ora trova i chip AGA (§19).
 
 **Il copper.** `MOVE` (4 colour clock ciascuno; i registri sotto $40 mai,
 $40-$7E solo con `CDANG` in `COPCON`: altrimenti il copper si ferma, come
@@ -786,7 +787,7 @@ dati di Aminet (né gli uni né gli altri sono in questo repository):
 | Rebels, "Coma" | va: vettori, figura 3D |
 | Sanity, "Elysium" | va: la prima volta decomprime e salva il file, poi immagini con zoom e musica |
 | TSL, "Announcetro" | no: `TDREASON_WRONGVER`, il file di Aminet non è la versione dell'installazione |
-| TBL, "Captured Dreams" | no: chiede l'AGA (`TDREASON_REQAGA`) |
+| TBL, "Captured Dreams" | no: chiede l'AGA (`TDREASON_REQAGA`); va dopo §19 |
 
 Test:
 
@@ -892,3 +893,54 @@ Test:
 - `tests/whd/audio.s` con `tests/wavmod.py`: i periodi e i volumi a turno
   misurati nel WAV, il canale che modula muto, il filtro che arrotonda
   l'onda quadra senza cambiarne la frequenza.
+
+## 19. Dopo M8: i chip AGA
+
+Codice: `src/whd_display.c` (Lisa), `src/chip_custom.c` (Alice),
+`src/whd_resload.c`; `src/whd_patch.c` (`resload_Relocate`).
+
+**Quando.** Uno Slave con `WHDLF_ReqAGA`, o l'opzione `AGA` sulla riga di
+comando o nei tooltype, trova un A1200: Alice in `VPOSR` ($23), Lisa in
+`DENISEID` ($F8), `WHDLTAG_CHIPREVBITS_GET` = $0F, e i due registri nuovi
+come dopo il reset (`BPLCON3` = $0C00, `BPLCON4` = $0011). Senza, la
+macchina resta ECS e le immagini OCS/ECS non cambiano (`display.s` dà gli
+stessi pixel sui due chip, tranne l'half-brite: sull'AGA è la metà esatta
+del colore a 24 bit).
+
+**I bitplane.** Fino a 8 piani (`BPU3`), lowres, hires e super hires
+(`SHRES`); `FMODE` preleva 1, 2 o 4 parole a piano. Il prelievo va a
+blocchi: con `FMODE` = 3 in lowres un blocco è di 64 pixel e il DMA finisce
+il blocco dopo quello in cui cade `DDFSTOP`, così $38-$D0 prende 384 pixel
+e i programmi usano il modulo −8 per averne 320 (come sul chip). Lo
+scorrimento di `BPLCON1` arriva a 64 pixel con i bit alti.
+
+**I colori.** 256 registri a 24 bit: `BPLCON3` sceglie il banco di 32
+(`BANK`) e la metà bassa dei 4 bit (`LOCT`); una scrittura senza `LOCT`
+mette i 4 bit alti e copia gli stessi nei bassi, come fa Lisa. Il copper
+mette in fila anche le scritture di `BPLCON3`, così l'ordine fra banco e
+colori resta quello della lista. HAM8 (2 piani di controllo, 6 di dati),
+HAM6 e half-brite anche a 8 piani, `KILLEHB`, `BPLAM` (lo XOR sul numero
+del colore), il dual playfield a 4+4 piani con `PF2OF` (lo spostamento dei
+colori del playfield 2), il bordo nero con `BRDRBLNK`, `DIWHIGH`.
+
+**Gli sprite.** `FMODE` li fa larghi 16, 32 o 64 pixel (le parole di
+controllo e di dati prelevate a 2 o 4 parole), `ESPRM` e `OSPRM` scelgono
+il banco dei colori degli sprite pari e dispari, `SPRES` la risoluzione,
+e il bit di posizione fine nel controllo.
+
+**`resload_Relocate`.** Captured Dreams ha un eseguibile senza
+`HUNK_END` fra un hunk e l'altro; ora, come `LoadSeg`, ogni blocco
+`CODE`/`DATA`/`BSS` comincia un hunk nuovo.
+
+Mancano: i modi a 31 kHz (`BEAMCON0` programmabile), lo scan doubling, gli
+sprite nel bordo (`BRDSPRT`).
+
+Test:
+
+- `tests/whd/aga.s`: 8 piani prelevati a 64 bit, la palette scritta a banchi
+  con `LOCT`, il copper che passa a HAM8, a `BPLAM`, al dual playfield con
+  `PF2OF` e al banco 3 degli sprite, uno sprite largo 32 pixel, `DENISEID`
+  controllato; il fotogramma 50 controllato pixel per pixel;
+- `tests/whd/display.s` con l'opzione `AGA`: la stessa immagine;
+- a mano (Aminet, non in questo repository): TBL, "Captured Dreams" (A1200,
+  1997): le immagini HAM8 e a 256 colori, i titoli, la musica.

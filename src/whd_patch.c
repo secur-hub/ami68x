@@ -399,12 +399,20 @@ int whd_Relocate(cpu_t *c)
     typedef struct { uint32_t hunk, to, off; } rel_t;
     rel_t *rels = NULL;
     size_t nrel = 0, caprel = 0;
-    uint32_t h = 0;
-    while (h < n) {
+    /* the hunk number moves on at each CODE/DATA/BSS block, not at HUNK_END,
+     * as in AmigaOS's LoadSeg: some executables have no HUNK_END between them */
+    uint32_t h = 0, done = 0;
+    int started = 0;
+    while (!done) {
         uint32_t type;
         if (p + 4 > en) break;
         RD(type);
         type &= 0x3FFFFFFF;
+        if (type == 0x3E9 || type == 0x3EA || type == 0x3EB) {
+            if (started) h++;
+            started = 1;
+            if (h >= n) { h = n; break; }               /* more blocks than hunks: the rest is not loaded */
+        }
         switch (type) {
         case 0x3E9: case 0x3EA: {                       /* HUNK_CODE, HUNK_DATA */
             uint32_t l;
@@ -439,11 +447,12 @@ int whd_Relocate(cpu_t *c)
         case 0x3F0:                                     /* HUNK_SYMBOL */
             for (;;) { RD(v); if (!v) break; p += (v & 0xFFFFFF) * 4 + 4; }
             break;
-        case 0x3F2: h++; break;                         /* HUNK_END */
+        case 0x3F2: if (started && h + 1 == n) done = 1; break;   /* HUNK_END: after the last hunk, the end */
         default: bad_exe("hunk type not supported", p - 4);
         }
     }
 #undef RD
+    if (started && h < n) h++;
     if (h < n) bad_exe("fewer hunks than the header says", p);
 
     /* where each hunk goes */

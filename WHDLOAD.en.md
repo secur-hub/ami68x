@@ -141,7 +141,7 @@ what ami68x's WHDLoad mode will have to set up:
 | Host window, keyboard, mouse | **supported** | `display_sdl.c`: `disp_present`/`disp_present_rgb` suit one frame at a time |
 | Quit (QuitKey) and restore | missing | easy if the game runs in a process of its own |
 | Kickstart / kickemu | missing | needs an original Kickstart ROM from the user |
-| AGA | missing | later |
+| AGA | **supported** | with `WHDLF_ReqAGA` or the `AGA` option (§19) |
 
 ## 4. Proposed architecture
 
@@ -271,7 +271,8 @@ naming the missing function, as ami68x does with the libraries.
 | **M8** ✅ | real demos from Aminet; the 68000's cycles; compatibility matrix; `WHDLoad` icons from the Workbench and the Shell (§16) | `blitpaula.s` measures the cycles; an icon with tool types started from the host, the Workbench and the Shell |
 | after M8 ✅ | `Data=` as an LhA/Zip archive; games installed on disk images (§17) | QA tests 6300-6448, 6600, 6610; an HDF from `tools/mkadf.py` |
 | after M8 ✅ | `resload_Protect*` and `ProtectSMC` with the host's pages; `ADKCON` modulation and the LED's filter (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` with the WAV measured |
-| later | AGA, JIT in WHDLoad mode, kickemu with the user's ROM | |
+| after M8 ✅ | AGA: 8 planes, `FMODE`, the 24-bit palette, HAM8, 4+4-plane dual playfield, wide sprites and their banks (§19) | `tests/whd/aga.s`; `display.s` again on AGA |
+| later | JIT in WHDLoad mode, kickemu with the user's ROM | |
 
 M1-M3 need no custom chips and already give a tested subsystem. M4-M7 are
 the bulk. I propose starting with M1.
@@ -392,7 +393,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-(§15).
+(§15), then `AGA` (§19).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -617,7 +618,8 @@ Code: `src/whd_display.c`. Line by line, as the emulated clock passes them
 **The machine.** ami68x shows itself as an ECS PAL Amiga: ECS Agnus
 (`VPOSR` with id $20 and the LOF bit), ECS Denise (`DENISEID` = $FC),
 `WHDLTAG_CHIPREVBITS_GET` = 3. A Slave that asks for AGA (`WHDLF_ReqAGA`)
-stops with `TDREASON_REQAGA`, as on an A500 with WHDLoad.
+used to stop with `TDREASON_REQAGA`, as on an A500 with WHDLoad; now it
+finds the AGA chips (§19).
 
 **The copper.** `MOVE` (4 colour clocks each; registers below $40 never,
 $40-$7E only with `CDANG` in `COPCON`: otherwise the copper stops, as on
@@ -778,7 +780,7 @@ data from Aminet (neither is in this repository):
 | Rebels, "Coma" | runs: vectors, 3D figure |
 | Sanity, "Elysium" | runs: the first time it decrunches and saves the file, then zooming pictures and music |
 | TSL, "Announcetro" | no: `TDREASON_WRONGVER`, Aminet's file is not the version of the install |
-| TBL, "Captured Dreams" | no: it needs AGA (`TDREASON_REQAGA`) |
+| TBL, "Captured Dreams" | no: it needs AGA (`TDREASON_REQAGA`); runs after §19 |
 
 Tests:
 
@@ -881,3 +883,54 @@ Tests:
 - `tests/whd/audio.s` with `tests/wavmod.py`: the periods and volumes by
   turns measured in the WAV, the modulating channel silent, the filter
   rounding the square wave without changing its frequency.
+
+## 19. After M8: the AGA chips
+
+Code: `src/whd_display.c` (Lisa), `src/chip_custom.c` (Alice),
+`src/whd_resload.c`; `src/whd_patch.c` (`resload_Relocate`).
+
+**When.** A Slave with `WHDLF_ReqAGA`, or the `AGA` option on the command
+line or in the tool types, finds an A1200: Alice in `VPOSR` ($23), Lisa in
+`DENISEID` ($F8), `WHDLTAG_CHIPREVBITS_GET` = $0F, and the two new
+registers as after reset (`BPLCON3` = $0C00, `BPLCON4` = $0011). Without
+it the machine stays ECS and OCS/ECS pictures don't change (`display.s`
+gives the same pixels on both chip sets, except half-brite: on AGA it is
+exactly half of the 24-bit colour).
+
+**The bitplanes.** Up to 8 planes (`BPU3`), lores, hires and super hires
+(`SHRES`); `FMODE` fetches 1, 2 or 4 words a plane. The fetch goes in
+blocks: with `FMODE` = 3 in lores a block is 64 pixels and the DMA ends
+the block after the one `DDFSTOP` falls in, so $38-$D0 takes 384 pixels
+and programs use a modulo of −8 to get 320 (as on the chip). `BPLCON1`'s
+scroll reaches 64 pixels with the high bits.
+
+**The colours.** 256 24-bit registers: `BPLCON3` picks the bank of 32
+(`BANK`) and the low half of the 4 bits (`LOCT`); a write without `LOCT`
+sets the high 4 bits and copies them into the low ones, as Lisa does. The
+copper also queues the `BPLCON3` writes, so the order between bank and
+colours stays the list's. HAM8 (2 control planes, 6 data planes), HAM6 and
+half-brite also with 8 planes, `KILLEHB`, `BPLAM` (the XOR on the colour
+number), the 4+4-plane dual playfield with `PF2OF` (playfield 2's colour
+offset), the black border with `BRDRBLNK`, `DIWHIGH`.
+
+**The sprites.** `FMODE` makes them 16, 32 or 64 pixels wide (control and
+data words fetched 2 or 4 words at a time), `ESPRM` and `OSPRM` pick the
+colour bank of the even and odd sprites, `SPRES` the resolution, plus the
+fine position bit in the control word.
+
+**`resload_Relocate`.** Captured Dreams has an executable without
+`HUNK_END` between one hunk and the next; now, like `LoadSeg`, each
+`CODE`/`DATA`/`BSS` block starts a new hunk.
+
+Missing: the 31 kHz modes (programmable `BEAMCON0`), scan doubling,
+sprites in the border (`BRDSPRT`).
+
+Tests:
+
+- `tests/whd/aga.s`: 8 planes fetched 64 bits at a time, the palette
+  written by banks with `LOCT`, the copper switching to HAM8, to `BPLAM`,
+  to dual playfield with `PF2OF` and to sprite bank 3, a 32-pixel-wide
+  sprite, `DENISEID` checked; frame 50 checked pixel by pixel;
+- `tests/whd/display.s` with the `AGA` option: the same picture;
+- by hand (Aminet, not in this repository): TBL, "Captured Dreams" (A1200,
+  1997): the HAM8 and 256-colour pictures, the titles, the music.
