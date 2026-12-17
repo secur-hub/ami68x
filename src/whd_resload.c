@@ -332,12 +332,34 @@ static int r_SetCPU(cpu_t *c)
     return 0;
 }
 
+/* D0 tenths of a second on the emulated clock, or until a key or a button
+ * goes down. The program's interrupts go on meanwhile: the line-A runs
+ * again until the time is over, time jumping to the next event each time. */
 static int r_Delay(cpu_t *c)
 {
-    uint32_t t = c->d[0];                        /* 1/10 s; no buttons or keys to end it yet (M5) */
-    if (t > 600) t = 600;
-    struct timespec ts = { (time_t)(t / 10), (long)(t % 10) * 100000000L };
-    nanosleep(&ts, NULL);
+    whd_t *w = &g_whd;
+    if (!w->delay_end) {
+        if (!c->d[0]) return 0;
+        w->delay_end = whd_cycles() + (uint64_t)c->d[0] * 709379u;   /* 7.09 MHz / 10 */
+        w->key_pressed = 0;
+    }
+    if (whd_cycles() >= w->delay_end || w->key_pressed || w->fire || (w->joy[0] | w->joy[1]) & 0x00E00000u) {
+        w->delay_end = 0;
+        return 0;
+    }
+    whd_idle(w->delay_end);
+    c->pc = c->cur->pc;                                /* the same line-A, once more */
+    return 1;
+}
+
+/* the state of a joystick port as lowlevel.library's ReadJoyPort gives it */
+static int r_ReadJoyPort(cpu_t *c)
+{
+    uint32_t a = c->d[0], port = a & 0x3FFFFFFFu;
+    if (port > 3) whd_fail(TDREASON_ILLEGALARGS, "D0 = $%X", a);
+    if (port < 2) chip_write16(0x034, 0xFF00);         /* POTGO, as WHDLoad leaves it */
+    c->d[0] = (a & 0x40000000u) ? 0x20000000u | (g_whd.joy[port] & 0x00E0FFFFu)   /* RJP_TYPE_MOUSE */
+                                : 0x30000000u | (g_whd.joy[port] & 0x00FF000Fu);  /* RJP_TYPE_JOYSTK */
     return 0;
 }
 
@@ -478,7 +500,7 @@ static int r_Install(cpu_t *c)
 static int r_later(cpu_t *c)
 {
     static const struct { const char *fn, *ms; } m[] = {
-        { "ReadJoyPort", "M5" }, { "ProtectRead", "MMU" }, { "ProtectReadWrite", "MMU" }, { "ProtectWrite", "MMU" },
+        { "ProtectRead", "MMU" }, { "ProtectReadWrite", "MMU" }, { "ProtectWrite", "MMU" },
         { "ProtectRemove", "MMU" }, { "ProtectSMC", "MMU" }, { "LoadKick", "Kickstart" }, { "Delta", "WDelta" },
     };
     char what[64];
@@ -494,7 +516,7 @@ static const rfn fns[T_COUNT] = {
     r_FlushCache, whd_GetFileSize, whd_DiskLoad, whd_DiskLoadDev, r_CRC16, r_Control, whd_SaveFileOffset,
     r_later, r_later, r_later, r_later, whd_LoadFileOffset, whd_Relocate,
     r_Delay, whd_DeleteFile, r_later, r_SetCPU, whd_Patch, r_later, r_later, whd_GetFileSizeDec,
-    whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_later,
+    whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_ReadJoyPort,
 };
 /* functions that keep every register (autodoc NOTEs) */
 static const uint8_t keep_all[T_COUNT] = { [8] = 1, [21] = 1, [34] = 1 };
@@ -505,15 +527,21 @@ static int dispatch(cpu_t *c, uint32_t id)
     if (id < T_FIRST || id >= T_FIRST + T_COUNT || pc != g_whd.tower + (id - T_FIRST) * 4)
         return cpu_exception(c, 10, pc, pc);        /* a line-A of the program's own: the exception */
     int i = (int)(id - T_FIRST);
+    int again = i == 21 && g_whd.delay_end;           /* resload_Delay going on */
+    if (g_whd.delay_end && i != 21 && i != 35) {      /* from an interrupt during Delay: only ReadJoyPort may */
+        fprintf(stderr, g_whd.it ? "WHDLoad: TDREASON_RESLOADTWICE: resload_%s chiamata mentre resload_Delay è in corso\n"
+                                 : "WHDLoad: TDREASON_RESLOADTWICE: resload_%s called while resload_Delay is running\n", fnames[i]);
+        whd_finish(100 + 31);
+    }
     uint32_t save[4] = { c->d[0], c->d[1], c->a[0], c->a[1] };
     g_whd.fn = fnames[i];
-    if (g_whd.trace)
+    if (g_whd.trace && !again)
         fprintf(stderr, "[whd] resload_%s(d0=$%X d1=$%X d2=$%X a0=$%X a1=$%X a2=$%X) from $%08X\n", fnames[i],
                 c->d[0], c->d[1], c->d[2], c->a[0], c->a[1], c->a[2], rd32(c->a[7]));
     int r = fns[i](c);
     if (keep_all[i]) { c->d[0] = save[0]; c->d[1] = save[1]; c->a[0] = save[2]; c->a[1] = save[3]; }
     else { c->n = (int32_t)c->d[0] < 0; c->z = c->d[0] == 0; c->v = c->c = 0; }   /* condition codes from D0.L */
-    if (g_whd.trace) fprintf(stderr, "[whd]   = d0=$%X d1=$%X\n", c->d[0], c->d[1]);
+    if (g_whd.trace && !(i == 21 && g_whd.delay_end)) fprintf(stderr, "[whd]   = d0=$%X d1=$%X\n", c->d[0], c->d[1]);
     g_whd.fn = NULL;
     return r;
 }
@@ -553,6 +581,7 @@ int whd_run(int argc, char **argv)
     whd_t *w = &g_whd;
     const char *path = NULL, *data = NULL, *savepath = NULL, *savedir = NULL;
     w->it = host_italian();
+    w->quitkey = -1;
     const char *tr = getenv("AMI68X_WHDTRACE");
     w->trace = tr && *tr == '1';
     for (int i = 0; i < argc; i++) {
@@ -575,6 +604,7 @@ int whd_run(int argc, char **argv)
         else if (KEY("FileLog")) w->filelog = 1;
         else if (KEY("NoVBRMove")) w->novbrmove = 1;
         else if (KEY("FullChip")) w->fullchip = 1;
+        else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
         else if (v && KEY("SavePath")) savepath = v;
         else if (v && KEY("SaveDir")) savedir = v;
         else if (KEY("NoReq") || KEY("NoNetwork") || KEY("SplashDelay")) ;   /* nothing to show or to reach here */
@@ -634,7 +664,6 @@ int whd_run(int argc, char **argv)
     uint32_t fast_mb = (uint32_t)((need >> 20) + 2);
     if (fast_mb < 16) fast_mb = 16;
     mem_init(fast_mb);
-    mem_map(0x00BFD000u, 0x2000);                /* the CIAs as plain bytes until M5 gives them timers */
     translate_init();
     jit_init();
     g_use_jit = 0;
@@ -663,6 +692,7 @@ int whd_run(int argc, char **argv)
     }
     chip_whd_reset();
     whd_cpu_setup();
+    whd_chips_setup();
 
     cpu_t *c = &g_cpu;
     cpu_reset(c);

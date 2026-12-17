@@ -115,6 +115,7 @@ static int on_exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia)
 /* before each block: interrupts, STOP, the PC */
 static void on_block(cpu_t *c)
 {
+    whd_tick(c);
     for (;;) {
         int lvl = chip_irq_level();
         int mask = (c->sr_hi >> 8) & 7;
@@ -141,9 +142,6 @@ static void on_block(cpu_t *c)
     }
 }
 
-/* M5 gives the chips a clock; until then nothing raises an interrupt while
- * the CPU waits */
-__attribute__((weak)) int whd_wait_irq(cpu_t *c) { (void)c; return 0; }
 
 static void on_fault(uint32_t ga, int write, int width)
 {

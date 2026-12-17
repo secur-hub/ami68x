@@ -263,7 +263,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | **M2** ✅ | modo `--whdload` senza chip: memoria, torre resload, dispatcher con traccia (`AMI68X_WHDTRACE`), funzioni della tabella sopra | prove QA di file, patch, CRC16, Relocate, Examine; risultati confrontati con quelli attesi in `qa.asm` |
 | **M3** ✅ | decompressori: RNC1/RNC2 (vecchi e nuovi), Imploder (`IMP!`, `ATN!`), TPWM, Crunch-Mania (`CrM!`/`CrM2`, anche "sampled") | file `good.*`, `bad.*`, `100.*`, `alien.*` della suite QA |
 | **M4** ✅ | CPU: SSP/USP, interrupt e autovettori, STOP, trace, eccezioni alla tabella, flag `WHDLF_Emul*`, NoVBRMove, access fault, FullChip (§12) | `tests/whd/cpu.s`; prove QA 3020, 3032-3034, 3051-3053 |
-| **M5** | `custom.c` + `cia.c`: interrupt VBL a 50 Hz, timer CIA, tastiera, QuitKey, `ReadJoyPort` | Slave di prova scritti da noi (vasm gira già sotto ami68x) |
+| **M5** ✅ | orologio emulato, VBL a 50 Hz, pennello, CIA (timer, TOD, ICR, porta seriale), tastiera, QuitKey/DebugKey, `Delay` con gli interrupt, `ReadJoyPort` (§13) | `tests/whd/chips.s`; prova QA 7000 |
 | **M6** | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM), sprite, fotogramma SDL | `readjoyport.slave` visibile; screenshot confrontati |
 | **M7** | blitter (minterm, linee, riempimento), Paula audio DMA, joystick e mouse | Slave di prova per blitter e audio |
 | **M8** | primo gioco o demo vero; matrice di compatibilità; icone `WHDLoad` dal Workbench | gioco scelto fra quelli con dati liberamente distribuibili |
@@ -386,7 +386,8 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 `Custom1=`...`Custom5=` (decimale, `$hex` o `0x`), `ButtonWait`, `PreLoad`,
 `NoFileCache`, `NoWriteCache`, `FileLog`, `SavePath=` (i file scritti vanno
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
-`NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate.
+`NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
+M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -497,8 +498,9 @@ INTENA/INTREQ è confrontato con la maschera di SR; se è più alto (o è 7)
 si prende l'autovettore, con la maschera alzata a quel livello. Una
 scrittura in INTENA/INTREQ o in SR chiude il blocco, così l'interrupt
 arriva subito dopo l'istruzione, come sulla macchina vera. `STOP` carica
-SR e aspetta un interrupt; finché M5 non dà ai chip un orologio, uno `STOP`
-che nessun interrupt può svegliare ferma ami68x con un messaggio.
+SR e aspetta un interrupt (con M5 il tempo salta al prossimo evento); uno
+`STOP` che nessun interrupt può svegliare (INTENA spento, nessuna sorgente
+abilitata) ferma ami68x con un messaggio.
 
 **Access fault.** Come sotto WHDLoad con la MMU, è accessibile solo la
 memoria dello Slave: BaseMem, ExpMem, lo Slave, la torre resload, i chip
@@ -541,3 +543,68 @@ anche un errore in un nostro test: `prova.s` liberava 4 byte di stack in
 più del dovuto, e `resload_Control`/`resload_Relocate` leggevano il
 ti_Data di `TAG_DONE`, che può stare oltre la fine della memoria (ora non
 lo leggono più, come AmigaOS).
+
+## 13. M5: l'orologio, il VBL, i CIA e la tastiera
+
+Codice: `src/whd_chips.c`; i registri dei CIA passano dallo stesso gestore
+degli accessi dei chip custom (`chip_mmio_x86`), perché la loro pagina
+non è mappata.
+
+**L'orologio.** ami68x conta le istruzioni, non i cicli: il tempo emulato
+è il numero di istruzioni eseguite per 8 cicli di un 68000 PAL a 7,09 MHz
+(un A500 fa circa 0,9 milioni di istruzioni al secondo). Quando la CPU è
+ferma (`STOP`) o WHDLoad aspetta (`resload_Delay`) il tempo salta subito
+al prossimo evento. A ogni fotogramma il tempo emulato è tenuto al passo
+con l'orologio dell'host: un fotogramma dura 20 ms veri (con
+`AMI68X_WHDFAST=1`, per i test, nessuna attesa); se l'host resta indietro
+di più di 200 ms non si cerca di recuperare.
+
+**Dal tempo:** il pennello (`VPOSR`/`VHPOSR`, 313 righe di 227 colour
+clock), l'interrupt del vertical blank (`VERTB`) all'inizio di ogni
+fotogramma e i due CIA 8520:
+
+- timer A e B, one-shot (che parte scrivendo il byte alto) o continui,
+  `LOAD`, B che conta anche gli underflow di A;
+- i contatori TOD (CIA-A i fotogrammi, CIA-B le righe), con il latch in
+  lettura, lo stop in scrittura e l'allarme;
+- l'ICR (letto si azzera; maschera con SET/CLR) e i loro interrupt: CIA-A
+  al livello 2 (`PORTS`), CIA-B al livello 6 (`EXTER`);
+- la porta A del CIA-A: i pulsanti di fuoco (non premuti) e i segnali del
+  disco (nessun disco).
+
+**La tastiera.** Un tasto arriva nel registro seriale del CIA-A come lo
+manda la tastiera Amiga (ruotato e invertito), con l'interrupt SP; il
+successivo aspetta l'handshake del programma (`SPMODE` in CRA) o 10 ms.
+Il tasto d'uscita (`ws_keyexit` o l'opzione `QuitKey=`, F10 se nessuno dei
+due) termina il programma come fa WHDLoad, il tasto di debug
+(`ws_keydebug`) con `TDREASON_DEBUG`; con `NoVBRMove` WHDLoad non li vede
+e deve pensarci lo Slave. Finché M6 non apre la finestra i tasti arrivano
+solo dai test: `AMI68X_WHDKEYS="fotogramma:codice,..."` (un codice con il
+bit 7 è un tasto che si alza).
+
+**resload.** `Delay` aspetta i decimi di secondo sul tempo emulato, o un
+tasto o un pulsante premuto, e intanto gli interrupt del programma
+continuano: dentro un interrupt si può chiamare `ReadJoyPort`, ogni altra
+funzione resload dà `TDREASON_RESLOADTWICE`. `ReadJoyPort` dà un joystick
+(o un mouse con `RJPF_WANTMOUSE`) sulle porte 0-3 e scrive `POTGO =
+$FF00`; una porta che non esiste dà `TDREASON_ILLEGALARGS`. Finché M7 non
+collega joystick e mouse, nessun pulsante risulta premuto.
+
+Test:
+
+- la suite QA: passa ora anche la prova 7000 (`ReadJoyPort` sbagliata da
+  un interrupt di VBL durante `Delay`): 257 passate, 0 fallite, 67
+  rimandate (archivi come cartella dei dati, la memoria ombra di WHDLoad e
+  il bit `d`);
+- `tests/whd/chips.s`, uno Slave nostro: il pennello che si muove; il
+  timer A del CIA-A one-shot, letto dall'ICR, che si ferma da sé; cinque
+  interrupt di VBL con `STOP` e il TOD del CIA-A che li conta; il timer B
+  del CIA-B continuo con l'interrupt di livello 6; Esc giù e su dalla
+  tastiera con l'handshake; `Delay(2)` che dura 10 fotogrammi mentre il VBL
+  continua; `ReadJoyPort`. Con `Custom1`: F10 lo termina, e con
+  `QuitKey=$45` lo termina Esc e non F10; una funzione resload da un
+  interrupt durante `Delay` dà `RESLOADTWICE`; Help (`ws_keydebug`) dà
+  `TDREASON_DEBUG`.
+
+Per fare la prova, una mutazione voluta (il timer one-shot che non si
+ferma) fa fallire `chips.s`.

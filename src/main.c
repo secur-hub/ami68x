@@ -92,7 +92,8 @@ static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
 static int on_mmio(uintptr_t fa, uint64_t *rip, uint64_t *const regs[16])
 {
     uintptr_t base = (uintptr_t)g_mem;
-    if (fa < base + CHIP_REGS || fa >= base + CHIP_REGS + 0x1000) return 0;
+    int cia = g_cia_rd && fa >= base + 0xBFD000u && fa < base + 0xBFF000u;
+    if (!cia && (fa < base + CHIP_REGS || fa >= base + CHIP_REGS + 0x1000)) return 0;
     if (chip_mmio_x86(rip, regs, (uint32_t)(fa - base))) return 1;
     const uint8_t *p = (const uint8_t *)(uintptr_t)*rip;
     fprintf(stderr, "ami68x: custom chip access by a host instruction not handled: %02x %02x %02x %02x %02x %02x\n",

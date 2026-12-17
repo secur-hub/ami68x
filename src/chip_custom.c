@@ -28,8 +28,11 @@ static int bzero_flag = 1;
 
 /* ---- the beam ---- */
 
+uint32_t (*g_beam_hook)(void);
+
 static uint32_t beam(void)         /* line << 16 | horizontal position (colour clocks) */
 {
+    if (g_beam_hook) return g_beam_hook();
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t ns = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
@@ -296,10 +299,25 @@ void chip_whd_reset(void)
 /* ---- the faulting host instruction ---- */
 
 /* the custom registers as bytes, the way guest memory holds them */
-static uint8_t peek(uint32_t ga) { uint16_t w = chip_read16((ga - CHIP_REGS) & ~1u); return (ga & 1) ? (uint8_t)w : (uint8_t)(w >> 8); }
+uint8_t (*g_cia_rd)(uint32_t ga);
+void (*g_cia_wr)(uint32_t ga, uint8_t v);
+
+void chip_intreq(uint16_t bits) { intreq |= bits & 0x7FFF; g_cpu.exit_req = 1; }
+
+static uint8_t peek_custom(uint32_t ga) { uint16_t w = chip_read16((ga - CHIP_REGS) & ~1u); return (ga & 1) ? (uint8_t)w : (uint8_t)(w >> 8); }
+
+static uint8_t peek(uint32_t ga)
+{
+    if (ga < CHIP_REGS && g_cia_rd) return g_cia_rd(ga);
+    return peek_custom(ga);
+}
 
 static void poke(uint32_t ga, const uint8_t *b, int n)
 {
+    if (ga < CHIP_REGS && g_cia_wr) {               /* the CIAs: byte registers */
+        for (int i = 0; i < n; i++) g_cia_wr(ga + (uint32_t)i, b[i]);
+        return;
+    }
     /* each word touched: the bytes written over what the register holds */
     for (uint32_t w = ga & ~1u; w < ga + (uint32_t)n; w += 2) {
         uint32_t reg = (w - CHIP_REGS) & 0x1FE;

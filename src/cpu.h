@@ -30,6 +30,7 @@ struct cpu {
     uint32_t fpcr, fpsr, fpiar;
     void   **last_slot;     /* JIT: exit slot to patch for block chaining */
     uint8_t  stopped;       /* STOP: waiting for an interrupt (WHDLoad mode) */
+    uint64_t icount;        /* instructions run by the interpreter (the WHDLoad mode's clock) */
 };
 
 extern cpu_t g_cpu;

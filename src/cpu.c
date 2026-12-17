@@ -1439,6 +1439,7 @@ void exec_block_interp(cpu_t *c, block_t *b)
         if (__builtin_expect(t, 0) && g_exc_hook && !c->exit_req) exception(c, 9, c->pc, in->pc);
         if (in == last || c->exit_req) break;
     }
+    c->icount += (uint64_t)(in - b->ins) + 1;
 }
 
 void cpu_call(cpu_t *c, uint32_t addr)

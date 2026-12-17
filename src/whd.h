@@ -136,6 +136,11 @@ typedef struct {
     int32_t  custom[5];
     int      buttonwait, preload, nofilecache, nowritecache, filelog;
     int      novbrmove, fullchip;    /* NoVBRMove/S, FullChip/S (whd_cpu.c) */
+    int      quitkey;                /* QuitKey/K/N (-1: the Slave's ws_keyexit) */
+    uint8_t  fire;                   /* CIA-A PRA fire buttons pressed: $40 port 0, $80 port 1 */
+    uint32_t joy[4];                 /* resload_ReadJoyPort: buttons and directions by port */
+    int      key_pressed;            /* the last key went down (resload_Delay ends) */
+    uint64_t delay_end;              /* resload_Delay waiting until (cycles), 0 = not */
     char    *custom_str;             /* Custom/K */
     char     slavedir[4096];         /* host directory of the Slave file */
     char     data[4096];             /* host data directory */
@@ -155,6 +160,12 @@ void whd_cpu_setup(void);
 int  whd_fullchip_check(void);                               /* 1 = changed (message printed) */
 int  whd_code_ok(uint32_t pc);
 int  whd_wait_irq(struct cpu *c);                            /* STOP: 1 when an interrupt may have come */
+/* whd_chips.c: the clock, VBL, CIAs, keyboard (M5) */
+void whd_chips_setup(void);
+void whd_tick(struct cpu *c);                                /* before each block: time goes on */
+void whd_idle(uint64_t until);                               /* nothing runs: on to until or the next event */
+uint64_t whd_cycles(void);
+void whd_key(int rawkey, int down);                          /* a key from the host */
 __attribute__((noreturn)) void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary);
 __attribute__((noreturn, format(printf, 2, 3))) void whd_fail(uint32_t reason, const char *fmt, ...);
 /* a memory argument: [a, a+n) must be in BaseMem, ExpMem or the Slave (and,

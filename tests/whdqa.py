@@ -33,7 +33,6 @@ later([5611, 5612, 5613, 5614, 5631, 5632, 5633, 5634], "WHDLoad's shadow memory
 later([5710, 5711, 5720, 5721, 5722, 5723, 5724, 5725, 5726],
       "the 'd' protection bit and WHDLoad's write cache flush (FCFLUSH): nothing like them on the host")
 later(list(range(6300, 6449)) + [6600, 6610], "Data= as an LhA/Zip archive (VFS): later")
-later([7000], "M5: interrupts and resload_ReadJoyPort")
 
 REASONS = {}
 

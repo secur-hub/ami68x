@@ -1,0 +1,368 @@
+/* WHDLoad mode, M5: time, the vertical blank, the CIAs and the keyboard
+ * (WHDLOAD.md).
+ *
+ * The clock. ami68x counts instructions, not cycles: the emulated time is
+ * the number of instructions the interpreter has run times CPI cycles of a
+ * 7.09 MHz PAL 68000 (an A500 does about 0.9 million instructions a
+ * second), and it moves ahead at once to the next event while the CPU is
+ * stopped (STOP) or WHDLoad waits (resload_Delay). At every frame the
+ * emulated time is held back to the host's clock: a frame is 20 ms of real
+ * time, unless AMI68X_WHDFAST=1 (tests).
+ *
+ * From the clock: the beam (VPOSR/VHPOSR: 313 lines of 227 colour clocks),
+ * the vertical blank interrupt (INTREQ VERTB) at the start of each frame,
+ * and the two 8520 CIAs: timers A and B (one-shot or continuous, B also
+ * counting A's underflows), the time-of-day counters (CIA-A: frames,
+ * CIA-B: lines) with their latch and alarm, the interrupt control register,
+ * the serial port that the keyboard talks to, and their interrupts, CIA-A
+ * on level 2 (PORTS) and CIA-B on level 6 (EXTER). CIA-A's port A gives
+ * the fire buttons (up: not pressed) and the disk signals (no disk).
+ *
+ * The keyboard: a key goes to CIA-A's serial data register as the Amiga's
+ * keyboard sends it (rotated, inverted), with the SP interrupt; the next
+ * one waits for the program's handshake (CRA SPMODE) or 10 ms. The quit key
+ * (ws_keyexit or QuitKey=) ends the program as WHDLoad does, the debug key
+ * with TDREASON_DEBUG; with NoVBRMove WHDLoad cannot see them, the Slave
+ * must. AMI68X_WHDKEYS="frame:code,..." types keys for tests (a code with
+ * bit 7 set is a key going up). */
+#define _POSIX_C_SOURCE 200809L
+#include "whd.h"
+#include "cpu.h"
+#include "chip.h"
+#include "util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define CPI         8u                       /* cycles per instruction, on average */
+#define LINE_CYC    (227u * 2u)              /* a line: 227 colour clocks, 2 CPU cycles each */
+#define FRAME_LINES 313u
+#define FRAME_CYC   (LINE_CYC * FRAME_LINES) /* 142102: 50 frames a second */
+#define ECLK_DIV    10u                      /* the E clock: CPU / 10 */
+
+static uint64_t cyc;                         /* emulated time, CPU cycles */
+static uint64_t seen_icount;
+static uint64_t next_vbl = FRAME_CYC;
+static uint64_t frames;
+static uint64_t cia_done;                    /* E clocks the CIAs have counted */
+static int fast;
+static int64_t t0;                           /* host ns of frame 0 */
+
+static int64_t host_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+/* ---- the CIAs ---- */
+
+typedef struct {
+    uint8_t  pra, prb, ddra, ddrb, sdr, icr, mask, cra, crb;
+    uint16_t ta, tb, la, lb;                 /* counters, latches */
+    uint32_t tod, alarm, todlatch;
+    int      todlatched, todstopped;
+    uint16_t irqbit;                         /* INTREQ bit */
+} cia_t;
+static cia_t cia[2];                         /* 0 = CIA-A ($BFE001), 1 = CIA-B ($BFD000) */
+
+/* the keyboard */
+#define KQ 64
+static uint8_t kq[KQ];
+static int kq_head, kq_tail;
+static uint64_t key_ready;                   /* cycles: when the next key may go */
+static int key_wait_hs;                      /* a key sent, the handshake not seen yet */
+static int quitkey, debugkey;
+
+static struct { uint64_t frame; uint8_t code; } script[256];
+static int nscript, script_pos;
+
+static void cia_irq(int n, uint8_t bits)
+{
+    cia_t *x = &cia[n];
+    x->icr |= bits;
+    if (x->icr & x->mask & 0x1F) chip_intreq(x->irqbit);
+}
+
+static void timer_run(int n, uint64_t ticks)
+{
+    cia_t *x = &cia[n];
+    uint64_t under_a = 0;
+    if (x->cra & 1) {
+        if (!(x->cra & 0x20)) {                  /* counts E clocks */
+            uint64_t t = ticks, cnt = x->ta;
+            if (t > cnt) {                       /* underflows */
+                uint64_t per = (uint64_t)x->la + 1;
+                t -= cnt + 1;
+                under_a = 1 + (x->cra & 8 ? 0 : t / per);
+                if (x->cra & 8) { x->cra &= ~1; x->ta = x->la; }      /* one-shot: stops, reloaded */
+                else x->ta = (uint16_t)(x->la - t % per);
+                cia_irq(n, 1);
+            } else x->ta = (uint16_t)(cnt - t);
+        }
+    }
+    if (x->crb & 1) {
+        int in = (x->crb >> 5) & 3;
+        uint64_t t = in == 0 ? ticks : in >= 2 ? under_a : 0;
+        uint64_t cnt = x->tb;
+        if (t > cnt) {
+            uint64_t per = (uint64_t)x->lb + 1;
+            t -= cnt + 1;
+            if (x->crb & 8) { x->crb &= ~1; x->tb = x->lb; }
+            else x->tb = (uint16_t)(x->lb - t % per);
+            cia_irq(n, 2);
+        } else x->tb = (uint16_t)(cnt - t);
+    }
+}
+
+static void tod_add(int n, uint32_t k)
+{
+    cia_t *x = &cia[n];
+    if (x->todstopped || !k) return;
+    uint32_t old = x->tod;
+    x->tod = (x->tod + k) & 0xFFFFFF;
+    if (((x->alarm - old - 1) & 0xFFFFFF) < k) cia_irq(n, 4);     /* passed the alarm */
+}
+
+static uint64_t cia_next_event(void)         /* cycles: the next timer underflow */
+{
+    uint64_t best = UINT64_MAX;
+    for (int n = 0; n < 2; n++) {
+        cia_t *x = &cia[n];
+        if ((x->cra & 1) && !(x->cra & 0x20)) {
+            uint64_t e = (cia_done + x->ta + 1) * ECLK_DIV;
+            if (e < best) best = e;
+        }
+        if ((x->crb & 1) && !((x->crb >> 5) & 3)) {
+            uint64_t e = (cia_done + x->tb + 1) * ECLK_DIV;
+            if (e < best) best = e;
+        }
+    }
+    return best;
+}
+
+static uint8_t cia_rd(uint32_t ga)
+{
+    int n;
+    if ((ga & 1) && !(ga & 0x1000)) n = 0;       /* CIA-A: A12 low, odd bytes */
+    else if (!(ga & 1) && !(ga & 0x2000)) n = 1; /* CIA-B: A13 low, even bytes */
+    else return 0xFF;
+    cia_t *x = &cia[n];
+    switch ((ga >> 8) & 15) {
+    case 0: {
+        uint8_t in = n == 0 ? (uint8_t)(0xFC & ~g_whd.fire) : 0xFF;   /* fire buttons, no disk */
+        return (uint8_t)((x->pra & x->ddra) | (in & ~x->ddra));
+    }
+    case 1: return (uint8_t)((x->prb & x->ddrb) | (0xFF & ~x->ddrb));
+    case 2: return x->ddra;
+    case 3: return x->ddrb;
+    case 4: return (uint8_t)x->ta;
+    case 5: return (uint8_t)(x->ta >> 8);
+    case 6: return (uint8_t)x->tb;
+    case 7: return (uint8_t)(x->tb >> 8);
+    case 8: { uint32_t t = x->todlatched ? x->todlatch : x->tod; x->todlatched = 0; return (uint8_t)t; }
+    case 9: return (uint8_t)((x->todlatched ? x->todlatch : x->tod) >> 8);
+    case 10: x->todlatch = x->tod; x->todlatched = 1; return (uint8_t)(x->tod >> 16);
+    case 12: return x->sdr;
+    case 13: {
+        uint8_t v = x->icr | ((x->icr & x->mask & 0x1F) ? 0x80 : 0);
+        x->icr = 0;                               /* reading clears it */
+        return v;
+    }
+    case 14: return x->cra & ~0x10;
+    case 15: return x->crb & ~0x10;
+    }
+    return 0xFF;
+}
+
+static void cia_wr(uint32_t ga, uint8_t v)
+{
+    int n;
+    if ((ga & 1) && !(ga & 0x1000)) n = 0;
+    else if (!(ga & 1) && !(ga & 0x2000)) n = 1;
+    else return;
+    cia_t *x = &cia[n];
+    switch ((ga >> 8) & 15) {
+    case 0: x->pra = v; break;
+    case 1: x->prb = v; break;
+    case 2: x->ddra = v; break;
+    case 3: x->ddrb = v; break;
+    case 4: x->la = (uint16_t)((x->la & 0xFF00) | v); break;
+    case 5:
+        x->la = (uint16_t)((x->la & 0xFF) | v << 8);
+        if (!(x->cra & 1)) x->ta = x->la;
+        if (x->cra & 8) x->cra |= 1;              /* one-shot: writing the high byte starts it */
+        break;
+    case 6: x->lb = (uint16_t)((x->lb & 0xFF00) | v); break;
+    case 7:
+        x->lb = (uint16_t)((x->lb & 0xFF) | v << 8);
+        if (!(x->crb & 1)) x->tb = x->lb;
+        if (x->crb & 8) x->crb |= 1;
+        break;
+    case 8: case 9: case 10: {
+        int sh = ((ga >> 8) & 15) == 8 ? 0 : ((ga >> 8) & 15) == 9 ? 8 : 16;
+        uint32_t *t = (x->crb & 0x80) ? &x->alarm : &x->tod;
+        *t = (*t & ~(0xFFu << sh)) | (uint32_t)v << sh;
+        if (!(x->crb & 0x80)) x->todstopped = sh != 0;   /* a write to TODHI/MID stops it until TODLO */
+        break;
+    }
+    case 12: x->sdr = v; break;
+    case 13:
+        if (v & 0x80) x->mask |= v & 0x1F; else x->mask &= ~(v & 0x1F);
+        if (x->icr & x->mask & 0x1F) chip_intreq(x->irqbit);
+        break;
+    case 14:
+        if (n == 0 && (x->cra & 0x40) && !(v & 0x40) && key_wait_hs) {   /* the keyboard handshake ends */
+            key_wait_hs = 0;
+            key_ready = cyc + 2000;
+        }
+        if (v & 0x10) x->ta = x->la;              /* LOAD */
+        x->cra = v & ~0x10;
+        break;
+    case 15:
+        if (v & 0x10) x->tb = x->lb;
+        x->crb = v & ~0x10;
+        break;
+    }
+}
+
+/* ---- the beam and the frame ---- */
+
+static uint32_t beam_now(void)
+{
+    uint32_t in = (uint32_t)(cyc % FRAME_CYC) / 2;           /* colour clocks into the frame */
+    return (in / 227u) << 16 | (in % 227u);
+}
+
+static void host_sync(void)
+{
+    if (fast) return;
+    int64_t due = t0 + (int64_t)frames * 20000000, at = host_ns();
+    if (at > due + 200000000) { t0 = at - (int64_t)frames * 20000000; return; }   /* far behind: no catching up */
+    if (due > at) {
+        struct timespec d = { (time_t)((due - at) / 1000000000), (long)((due - at) % 1000000000) };
+        nanosleep(&d, NULL);
+    }
+}
+
+static void key_deliver(void)
+{
+    if (kq_head == kq_tail || cyc < key_ready || key_wait_hs) return;
+    uint8_t code = kq[kq_tail];
+    kq_tail = (kq_tail + 1) % KQ;
+    int down = !(code & 0x80);
+    uint8_t raw = code & 0x7F;
+    if (down && !g_whd.novbrmove) {
+        if (quitkey && raw == quitkey) {
+            if (g_whd.trace) fprintf(stderr, "[whd] quit key $%02X\n", raw);
+            whd_finish(0);
+        }
+        if (debugkey && raw == debugkey) {
+            cpu_t *c = &g_cpu;
+            whd_abort(TDREASON_DEBUG, c->pc, get_sr(c));
+        }
+    }
+    cia[0].sdr = (uint8_t)~((code << 1) | (code >> 7));     /* as the keyboard shifts it out */
+    cia_irq(0, 8);
+    key_wait_hs = 1;
+    key_ready = cyc + 10 * 709 * ECLK_DIV;                  /* 10 ms without a handshake: the next one anyway */
+    g_whd.key_pressed = down;
+}
+
+void whd_key(int code, int down)
+{
+    int nh = (kq_head + 1) % KQ;
+    if (nh == kq_tail) return;                              /* full: dropped, as the real buffer does */
+    kq[kq_head] = (uint8_t)((code & 0x7F) | (down ? 0 : 0x80));
+    kq_head = nh;
+}
+
+/* everything up to the emulated time cyc */
+static void advance(void)
+{
+    uint64_t e = cyc / ECLK_DIV;
+    if (e > cia_done) {
+        uint64_t k = e - cia_done;
+        uint64_t l0 = cia_done * ECLK_DIV / LINE_CYC;
+        cia_done = e;
+        for (int n = 0; n < 2; n++) timer_run(n, k);
+        tod_add(1, (uint32_t)(cia_done * ECLK_DIV / LINE_CYC - l0));   /* CIA-B: lines */
+    }
+    while (cyc >= next_vbl) {
+        next_vbl += FRAME_CYC;
+        frames++;
+        chip_intreq(0x0020);                                 /* VERTB */
+        tod_add(0, 1);                                       /* CIA-A: frames */
+        while (script_pos < nscript && script[script_pos].frame <= frames) {
+            whd_key(script[script_pos].code & 0x7F, !(script[script_pos].code & 0x80));
+            script_pos++;
+        }
+        host_sync();
+    }
+    key_deliver();
+}
+
+/* the run hook's clock: called before each block */
+void whd_tick(cpu_t *c)
+{
+    cyc += (c->icount - seen_icount) * CPI;
+    seen_icount = c->icount;
+    advance();
+}
+
+uint64_t whd_cycles(void) { return cyc; }
+
+/* nothing to run until 'until' (cycles) or the next event, whichever is first */
+void whd_idle(uint64_t until)
+{
+    uint64_t t = next_vbl;
+    uint64_t ce = cia_next_event();
+    if (ce < t) t = ce;
+    if (kq_head != kq_tail && !key_wait_hs && key_ready < t) t = key_ready > cyc ? key_ready : cyc + 1;
+    if (until < t) t = until;
+    if (t > cyc) cyc = t;
+    advance();
+}
+
+/* STOP: 1 if an interrupt can still come (time goes on to the next event) */
+int whd_wait_irq(cpu_t *c)
+{
+    (void)c;
+    uint16_t ena = chip_read16(0x01C);
+    if (!(ena & 0x4000)) return 0;
+    /* sources that come by themselves: VERTB, the CIAs (PORTS, EXTER), BLIT is
+       over at once, COPER and the audio with M6/M7 */
+    int cia_on = (cia[0].mask && (ena & 0x0008)) || (cia[1].mask && (ena & 0x2000));
+    if (!(ena & 0x0020) && !cia_on) return 0;
+    whd_idle(UINT64_MAX);
+    return 1;
+}
+
+void whd_chips_setup(void)
+{
+    const char *f = getenv("AMI68X_WHDFAST");
+    fast = f && *f == '1';
+    t0 = host_ns();
+    memset(cia, 0, sizeof cia);
+    cia[0].irqbit = 0x0008;                    /* PORTS, level 2 */
+    cia[1].irqbit = 0x2000;                    /* EXTER, level 6 */
+    cia[0].pra = 0x03; cia[0].ddra = 0x03;     /* LED and OVL outputs */
+    cia[0].ta = cia[0].tb = cia[1].ta = cia[1].tb = 0xFFFF;
+    cia[0].la = cia[0].lb = cia[1].la = cia[1].lb = 0xFFFF;
+    quitkey = g_whd.quitkey >= 0 ? g_whd.quitkey : g_whd.s.has_keys && g_whd.s.keyexit ? g_whd.s.keyexit : 0x59;   /* F10 by default */
+    debugkey = g_whd.s.has_keys ? g_whd.s.keydebug : 0;
+    const char *ks = getenv("AMI68X_WHDKEYS");
+    while (ks && *ks && nscript < 256) {
+        unsigned long fr = strtoul(ks, (char **)&ks, 10);
+        if (*ks != ':') break;
+        unsigned long code = strtoul(ks + 1, (char **)&ks, 16);
+        script[nscript].frame = fr;
+        script[nscript].code = (uint8_t)code;
+        nscript++;
+        if (*ks == ',') ks++;
+    }
+    g_beam_hook = beam_now;
+    g_cia_rd = cia_rd;
+    g_cia_wr = cia_wr;
+}

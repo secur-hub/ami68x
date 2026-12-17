@@ -9,6 +9,7 @@
 #     (tests/whdqa.py compares every check with the result qa.asm expects),
 #     tests/whd/prova.s, a Slave of ours for what the suite leaves out, and
 #     tests/whd/cpu.s for the CPU (M4: exceptions, trace, interrupts, STOP),
+#     tests/whd/chips.s for the clock (M5: VBL, CIAs, keyboard, Delay),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -97,6 +98,23 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             case "$out" in *"$pat"*) ok=1 ;; *) ok=0 ;; esac
             if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd cpu.s Custom1=$n $opt (exit $rc)"
             else echo "FAIL whd cpu.s Custom1=$n $opt (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
+        done
+    fi
+    # M5: chips.s, the clock, VBL, CIAs, keyboard, Delay, ReadJoyPort; quit and debug keys
+    cp tests/whd/chips.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o chips.slave chips.s >/dev/null); then
+        echo "FAIL whd chips.s: vasm"; status=1
+    else
+        for t in "0|15:45,16:c5||0|" \
+                 "1|8:59||0|" \
+                 "1|8:59,9:d9,10:45|QuitKey=\$45|0|" \
+                 "2|15:45,16:c5||131|RESLOADTWICE: resload_CRC16" \
+                 "3|8:5f||105|quit with debug"; do
+            n=${t%%|*}; r=${t#*|}; keys=${r%%|*}; r=${r#*|}; opt=${r%%|*}; r=${r#*|}; want=${r%%|*}; pat=${r#*|}
+            out=$(cd "$W" && AMI68X_WHDKEYS=$keys AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload chips.slave Custom1=$n $opt 2>&1); rc=$?
+            case "$out" in *"$pat"*) ok=1 ;; *) ok=0 ;; esac
+            if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd chips.s Custom1=$n keys $keys $opt (exit $rc)"
+            else echo "FAIL whd chips.s Custom1=$n keys $keys $opt (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
         done
     fi
     rm -rf "$W"
