@@ -353,9 +353,12 @@ int whd_Relocate(cpu_t *c)
     uint32_t chipptr = 0, fastptr = 0, al = 1, chiptag = 0, fasttag = 0;
     int loadseg = 0, haschip = 0, hasfast = 0;
     for (uint32_t p = tags, k = 0; p && k < 100; k++) {
-        if (!mem_valid(p, 8)) whd_fail(TDREASON_ILLEGALARGS, "A1 = $%X", tags);
-        uint32_t tag = rd32(p), d = rd32(p + 4);
-        if (!tag) break;
+        uint32_t as, ae;
+        if (!whd_area(p, &as, &ae) || p + 4 > ae) whd_fail(TDREASON_ILLEGALARGS, "A1 = $%X", tags);
+        uint32_t tag = rd32(p);
+        if (!tag) break;                                /* TAG_DONE: no ti_Data read */
+        if (p + 8 > ae) whd_fail(TDREASON_ILLEGALARGS, "A1 = $%X", tags);
+        uint32_t d = rd32(p + 4);
         if (tag == 1) { p += 8; continue; }
         if (tag == 2) { p = d; continue; }
         if (tag == WHDLTAG_CHIPPTR) { chipptr = d; haschip = 1; chiptag = p + 4; }

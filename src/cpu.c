@@ -433,8 +433,18 @@ OP(op_jsr) { uint32_t a = ea_addr(c, &in->src, 4); push32(c, c->pc); c->pc = a; 
 OP(op_rts) { c->pc = pop32(c); }
 OP(op_rtd) { c->pc = pop32(c); c->a[7] += (uint32_t)in->imm; }
 OP(op_rtr) { set_ccr(c, pop16(c)); c->pc = pop32(c); }
+static int exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia);
+int (*g_exc_hook)(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia);
+static inline int priv(cpu_t *c, const insn_t *in)
+{
+    if (!g_exc_hook || (c->sr_hi & 0x2000)) return 0;
+    exception(c, 8, in->pc, in->pc);
+    return 1;
+}
+
 OP(op_rte)
 {
+    if (priv(c, in)) return;
     uint32_t sr = pop16(c);
     c->pc = pop32(c);
     uint32_t fmt = pop16(c) >> 12;
@@ -450,8 +460,33 @@ OP(op_rte)
  * The handler drops the number and returns with RTE. 0: nobody catches it. */
 uint32_t (*g_trap_code)(void);
 
-static int exception(cpu_t *c, uint32_t vec, uint32_t pc)
+/* The 68020's frame for vector vec, in supervisor mode (SR's S set, T
+ * cleared, the interrupt mask raised to ipl if not -1), then on through
+ * the handler. Format 2 (with the instruction's address) for CHK, TRAPV,
+ * TRAPcc, division by zero and trace, format 0 for the others. */
+void cpu_frame(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia, uint32_t handler, int ipl)
 {
+    uint32_t sr = get_sr(c);
+    uint32_t nsr = (sr | 0x2000) & ~0xD000u;
+    if (ipl >= 0) nsr = (nsr & ~0x0700u) | (uint32_t)ipl << 8;
+    set_sr(c, nsr);
+    if (vec == 5 || vec == 6 || vec == 7 || vec == 9) { push32(c, ia); push16(c, 0x2000 | vec * 4); }
+    else push16(c, vec * 4);
+    push32(c, pc);
+    push16(c, sr);
+    c->pc = handler;
+    c->stopped = 0;
+    c->exit_req = 1;
+}
+
+/* An exception: pc is the address the frame holds, ia the instruction's.
+ * With g_exc_hook (the WHDLoad mode) the hook decides: it builds the frame
+ * or stops the program; otherwise only the ones AmigaOS hands to a task's
+ * tc_TrapCode are caught. 1 = taken (c->pc set), 0 = nobody catches it. */
+static int exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia)
+{
+    if (g_exc_hook) { c->exit_req = 1; return g_exc_hook(c, vec, pc, ia); }
+    if (vec != 4 && vec != 10 && vec != 11 && (vec < 32 || vec > 47)) return 0;
     uint32_t h = g_trap_code ? g_trap_code() : 0;
     if (!h || h & 1) return 0;
     uint32_t sr = get_sr(c);
@@ -466,46 +501,59 @@ static int exception(cpu_t *c, uint32_t vec, uint32_t pc)
 
 OP(op_illegal)
 {
-    if (exception(c, (in->op & 0xF000) == 0xA000 ? 10 : (in->op & 0xF000) == 0xF000 ? 11 : 4, in->pc)) return;
+    if (exception(c, (in->op & 0xF000) == 0xA000 ? 10 : (in->op & 0xF000) == 0xF000 ? 11 : 4, in->pc, in->pc)) return;
     if ((in->op & 0xF000) == 0xF000)
         guru(c, "unimplemented line-F instruction $%04x at $%08x (FPU/MMU code?)", in->op, in->pc);
     guru(c, "illegal instruction $%04x at $%08x", in->op, in->pc);
 }
 OP(op_trap)
 {
-    if (exception(c, 32 + (uint32_t)in->imm, c->pc)) return;
+    if (exception(c, 32 + (uint32_t)in->imm, c->pc, in->pc)) return;
     guru(c, "TRAP #%d at $%08x (no trap handler)", in->imm, in->pc);
 }
-OP(op_trapv)   { if (c->v) guru(c, "TRAPV at $%08x", in->pc); }
-OP(op_trapcc)  { if (test_cc(c, in->cc)) guru(c, "TRAPcc at $%08x", in->pc); }
-OP(op_stop)    { guru(c, "STOP instruction at $%08x", in->pc); }
-OP(op_reset)   { (void)in; /* harmless without hardware */ (void)c; }
+/* user mode on a privileged instruction: the exception (WHDLoad mode only;
+ * under AmigaOS ami68x lets programs run them, as before) */
+int cpu_exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia) { return exception(c, vec, pc, ia); }
+
+OP(op_trapv)   { if (c->v && !exception(c, 7, c->pc, in->pc)) guru(c, "TRAPV at $%08x", in->pc); }
+OP(op_trapcc)  { if (test_cc(c, in->cc) && !exception(c, 7, c->pc, in->pc)) guru(c, "TRAPcc at $%08x", in->pc); }
+OP(op_stop)
+{
+    if (!g_exc_hook) guru(c, "STOP instruction at $%08x", in->pc);
+    if (priv(c, in)) return;
+    set_sr(c, (uint32_t)in->imm);
+    c->stopped = 1;                 /* cpu_run's hook waits for an interrupt */
+    c->exit_req = 1;
+}
+OP(op_reset)   { if (priv(c, in)) return; /* harmless without hardware */ }
 
 OP(op_chk)
 {
     int32_t bound = sext(ea_read(c, &in->src, in->sz), in->sz);
     int32_t v = sext(c->d[in->r1], in->sz);
     c->z = v == 0; c->v = 0; c->c = 0;
-    if (v < 0) { c->n = 1; guru(c, "CHK exception at $%08x", in->pc); }
-    if (v > bound) { c->n = 0; guru(c, "CHK exception at $%08x", in->pc); }
+    if (v < 0) { c->n = 1; if (!exception(c, 6, c->pc, in->pc)) guru(c, "CHK exception at $%08x", in->pc); return; }
+    if (v > bound) { c->n = 0; if (!exception(c, 6, c->pc, in->pc)) guru(c, "CHK exception at $%08x", in->pc); }
 }
 
 /* --- status register --- */
 OP(op_move_to_ccr)   { set_ccr(c, ea_read(c, &in->src, 2)); }
-OP(op_move_to_sr)    { set_sr(c, ea_read(c, &in->src, 2)); }
-OP(op_move_from_sr)  { ea_write(c, &in->dst, 2, get_sr(c)); }
+OP(op_move_to_sr)    { if (priv(c, in)) return; set_sr(c, ea_read(c, &in->src, 2)); if (g_exc_hook) c->exit_req = 1; }   /* an interrupt the new mask lets through: now */
+OP(op_move_from_sr)  { ea_write(c, &in->dst, 2, get_sr(c)); }   /* privileged from the 68010 on, but WHDLoad emulates it in user mode, as a 68000 has it */
 OP(op_move_from_ccr) { ea_write(c, &in->dst, 2, get_sr(c) & 0x1F); }
 
 OP(op_ccr_imm)
 {
+    if (in->sz != 1 && priv(c, in)) return;
     uint32_t v = in->sz == 1 ? get_sr(c) & 0xFF : get_sr(c);
     uint32_t i = (uint32_t)in->imm;
     v = in->cc == 0 ? v | i : in->cc == 1 ? v & i : v ^ i;
-    if (in->sz == 1) set_ccr(c, v); else set_sr(c, v);
+    if (in->sz == 1) set_ccr(c, v); else { set_sr(c, v); if (g_exc_hook) c->exit_req = 1; }
 }
 
 OP(op_movec)
 {
+    if (priv(c, in)) return;
     int r = (in->ext >> 12) & 15;
     uint32_t *reg = r < 8 ? &c->d[r] : &c->a[r - 8];
     int cr = in->ext & 0xFFF;
@@ -519,6 +567,7 @@ OP(op_movec)
 
 OP(op_move_usp)
 {
+    if (priv(c, in)) return;
     if (in->cc) c->a[in->r1] = g_sv_stacks || c->other_sp ? c->other_sp : c->a[7];
     else c->other_sp = c->a[in->r1];
 }
@@ -540,13 +589,13 @@ OP(op_muls_w)
 
 static void div_zero(cpu_t *c, const insn_t *in)
 {
-    guru(c, "division by zero at $%08x", in->pc);
+    if (!exception(c, 5, c->pc, in->pc)) guru(c, "division by zero at $%08x", in->pc);
 }
 
 OP(op_divu_w)
 {
     uint32_t s = ea_read(c, &in->src, 2), d = c->d[in->r1];
-    if (!s) div_zero(c, in);
+    if (!s) { div_zero(c, in); return; }
     uint32_t q = d / s, r = d % s;
     c->c = 0;
     if (q > 0xFFFF) { c->v = 1; return; }
@@ -557,7 +606,7 @@ OP(op_divu_w)
 OP(op_divs_w)
 {
     int32_t s = (int16_t)ea_read(c, &in->src, 2), d = (int32_t)c->d[in->r1];
-    if (!s) div_zero(c, in);
+    if (!s) { div_zero(c, in); return; }
     c->c = 0;
     if (d == INT32_MIN && s == -1) { c->v = 1; return; }
     int32_t q = d / s, r = d % s;
@@ -598,7 +647,7 @@ OP(op_divl)
     uint32_t s = ea_read(c, &in->src, 4);
     int dq = (in->ext >> 12) & 7, dr = in->ext & 7;
     int sgn = (in->ext & 0x800) != 0, big = (in->ext & 0x400) != 0;
-    if (!s) div_zero(c, in);
+    if (!s) { div_zero(c, in); return; }
     c->c = 0;
     if (sgn) {
         int64_t dd = big ? (int64_t)(((uint64_t)c->d[dr] << 32) | c->d[dq]) : (int64_t)(int32_t)c->d[dq];
@@ -1182,7 +1231,7 @@ int decode_insn(uint32_t pc, insn_t *in)
             switch (op) {
             case 0x4E70: in->fn = op_reset; goto done;
             case 0x4E71: in->fn = op_nop; goto done;
-            case 0x4E72: in->fn = op_stop; fetch16(); in->flow = 1; goto done;
+            case 0x4E72: in->fn = op_stop; in->imm = (int32_t)fetch16(); in->flow = 1; goto done;
             case 0x4E73: in->fn = op_rte; in->flow = 1; goto done;
             case 0x4E74: in->fn = op_rtd; in->imm = (int16_t)fetch16(); in->flow = 1; goto done;
             case 0x4E75: in->fn = op_rts; in->flow = 1; goto done;
@@ -1385,7 +1434,9 @@ void exec_block_interp(cpu_t *c, block_t *b)
     for (;; in++) {
         c->cur = in;
         c->pc = in->next;
+        uint16_t t = c->sr_hi & 0x8000;     /* trace: set only in the WHDLoad mode */
         in->fn(c, in);
+        if (__builtin_expect(t, 0) && g_exc_hook && !c->exit_req) exception(c, 9, c->pc, in->pc);
         if (in == last || c->exit_req) break;
     }
 }

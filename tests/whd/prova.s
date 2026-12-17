@@ -141,7 +141,7 @@ start	move.l	a0,a5			; A5 = resload
 	cmp.l	#EXPMEM,(44,a7)
 	beq	.ctlok
 .ctlbad	BAD	t_control
-.ctlok	lea	(56,a7),a7
+.ctlok	lea	(52,a7),a7		; 13 longwords: 6 tags, their data, TAG_DONE
 ; --- resload_CRC16: CRC-16/ARC of "123456789" is $BB3D
 	lea	(digits,pc),a0
 	moveq	#9,d0

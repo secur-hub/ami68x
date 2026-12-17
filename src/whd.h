@@ -88,12 +88,14 @@ int whd_run(int argc, char **argv);
 #define TDREASON_OK             (-1)
 #define TDREASON_DOSREAD        1
 #define TDREASON_DOSWRITE       2
+#define TDREASON_EXCEPTION      3
 #define TDREASON_DEBUG          5
 #define TDREASON_DOSLIST        6
 #define TDREASON_DISKLOAD       7
 #define TDREASON_DISKLOADDEV    8
 #define TDREASON_BADEXE         16
 #define TDREASON_ILLEGALARGS    21
+#define TDREASON_ACCESSFAULT    24
 #define TDREASON_DELETEFILE     27
 #define TDREASON_DECRUNCH       30
 #define TDREASON_FAILMSG        43
@@ -102,6 +104,7 @@ int whd_run(int argc, char **argv);
 #define TDREASON_PATCHSEGOFF    52
 #define TDREASON_PATCHDATA      53
 #define TDREASON_PATCHBADSEG    54
+#define TDREASON_FULLCHIP       57
 #define TDREASON_ILLEGALNAME    60
 #define TDREASON_PATCHALIGN     63
 #define TDREASON_PATCHIF        64
@@ -132,19 +135,26 @@ typedef struct {
     uint32_t tower, priv;            /* resload base; WHDLoad's own data (time, keymap) */
     int32_t  custom[5];
     int      buttonwait, preload, nofilecache, nowritecache, filelog;
+    int      novbrmove, fullchip;    /* NoVBRMove/S, FullChip/S (whd_cpu.c) */
     char    *custom_str;             /* Custom/K */
     char     slavedir[4096];         /* host directory of the Slave file */
     char     data[4096];             /* host data directory */
     char     save[4096];             /* SavePath + SaveDir, "" = none */
     uint32_t ioerr;                  /* WHDLTAG_IOERR_GET */
     uint32_t cacr, cpu;              /* resload_SetCACR / SetCPU settings */
-    uint32_t cbswitch, cbaf, dbgadr; /* kept: the switch never happens; faults come with M4 */
+    uint32_t cbswitch, cbaf, dbgadr; /* kept: the switch never happens; CBAF is not called yet */
     int      trace;                  /* AMI68X_WHDTRACE=1 */
     int      it;                     /* messages in Italian */
     const char *fn;                  /* the resload function running (for messages) */
 } whd_t;
 extern whd_t g_whd;
 
+__attribute__((noreturn)) void whd_finish(int code);         /* the end: exit code (FullChip/S checked first) */
+/* whd_cpu.c: exceptions, interrupts, access faults, FullChip/S (M4) */
+void whd_cpu_setup(void);
+int  whd_fullchip_check(void);                               /* 1 = changed (message printed) */
+int  whd_code_ok(uint32_t pc);
+int  whd_wait_irq(struct cpu *c);                            /* STOP: 1 when an interrupt may have come */
 __attribute__((noreturn)) void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary);
 __attribute__((noreturn, format(printf, 2, 3))) void whd_fail(uint32_t reason, const char *fmt, ...);
 /* a memory argument: [a, a+n) must be in BaseMem, ExpMem or the Slave (and,

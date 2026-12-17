@@ -29,6 +29,7 @@ struct cpu {
     double   fp[8];
     uint32_t fpcr, fpsr, fpiar;
     void   **last_slot;     /* JIT: exit slot to patch for block chaining */
+    uint8_t  stopped;       /* STOP: waiting for an interrupt (WHDLoad mode) */
 };
 
 extern cpu_t g_cpu;
@@ -102,6 +103,14 @@ void cpu_call(cpu_t *c, uint32_t addr); /* call 68k subroutine from native code 
 int  decode_insn(uint32_t pc, insn_t *in);  /* returns length; 0 = invalid */
 void exec_block_interp(cpu_t *c, block_t *b);
 extern uint32_t (*g_trap_code)(void);   /* the running task's tc_TrapCode (0: none) */
+/* WHDLoad mode: every exception goes to this hook (vector, PC for the frame,
+ * the instruction's address); it calls cpu_frame or stops the program.
+ * Returns 1 when c->pc is set. Privileged instructions in user mode, STOP
+ * and the trace bit only work while it is set. */
+extern int (*g_exc_hook)(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia);
+void cpu_frame(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia, uint32_t handler, int ipl);
+int  cpu_exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia);
+extern void (*g_run_hook)(cpu_t *c);    /* before each block (WHDLoad mode: interrupts, STOP, odd PC) */
 __attribute__((noreturn, format(printf, 2, 3))) void guru(cpu_t *c, const char *fmt, ...);
 extern const char *(*g_guru_who)(void);
 void cpu_dump(cpu_t *c);

@@ -263,7 +263,7 @@ naming the missing function, as ami68x does with the libraries.
 | **M1** ✅ | `whd_slave.c`: parser and validation; `ami68x --whdinfo Game.slave` prints version, flags, BaseMem, ExpMem, entry point, names, keys | `QA.Slave` and `readjoyport.slave` from the DEV package; truncated files, wrong ID, offsets outside the file, absurd BaseMem, several hunks, relocations |
 | **M2** ✅ | `--whdload` mode without chips: memory, resload tower, dispatcher with tracing (`AMI68X_WHDTRACE`), the functions in the table above | QA tests for files, patches, CRC16, Relocate, Examine; results checked against the expected ones in `qa.asm` |
 | **M3** ✅ | decrunchers: RNC1/RNC2 (old and new), Imploder (`IMP!`, `ATN!`), TPWM, Crunch-Mania (`CrM!`/`CrM2`, also "sampled") | the QA suite's `good.*`, `bad.*`, `100.*`, `alien.*` files |
-| **M4** | CPU: SSP/USP, interrupts and autovectors, STOP, exceptions through the table, `WHDLF_Emul*` flags, 24-bit | new CPU tests in `tests/cputest.c` |
+| **M4** ✅ | CPU: SSP/USP, interrupts and autovectors, STOP, trace, exceptions through the table, `WHDLF_Emul*` flags, NoVBRMove, access faults, FullChip (§12) | `tests/whd/cpu.s`; QA tests 3020, 3032-3034, 3051-3053 |
 | **M5** | `custom.c` + `cia.c`: 50 Hz VBL interrupt, CIA timers, keyboard, QuitKey, `ReadJoyPort` | test Slaves written by us (vasm already runs under ami68x) |
 | **M6** | copper, bitplanes (lowres/hires, 1-6 planes, EHB, HAM), sprites, SDL frame | `readjoyport.slave` visible; screenshots compared |
 | **M7** | blitter (minterms, lines, fill), Paula audio DMA, joystick and mouse | test Slaves for blitter and audio |
@@ -456,3 +456,88 @@ Tests:
 
 As a check on the tests, a deliberate mutation (the Imploder checksum
 changed) makes 16 QA tests fail.
+
+## 12. M4: the CPU as WHDLoad leaves it
+
+Code: `src/whd_cpu.c`, with hooks in `src/cpu.c` (`g_exc_hook`,
+`cpu_frame`), `src/translate.c` (`g_run_hook`, before each block) and
+`src/main.c` (`g_fault_hook`). Outside `--whdload` mode the hooks are empty
+and ami68x behaves as before.
+
+**Exceptions.** As WHDLoad does, moving the vector table with the VBR
+(unless `NoVBRMove`): the Slave sees VBR = 0 and its table at `$0` of
+BaseMem, but an exception reaches its handler only when WHDLoad lets it
+through:
+
+| Exception | Vector | To the Slave's handler |
+|---|---|---|
+| interrupts (autovectors, levels 1-7) | 25-31 | always |
+| trace | 9 | always (Copylock and the like use it) |
+| `TRAP #n` | 32-47 | with `WHDLF_EmulTrap` |
+| illegal instruction | 4 | with `WHDLF_EmulIllegal` |
+| division by zero | 5 | with `WHDLF_EmulDivZero`; with `WHDLF_NoDivZero` it is ignored |
+| `CHK`, `CHK2` | 6 | with `WHDLF_EmulChk` |
+| `TRAPV`, `TRAPcc` | 7 | with `WHDLF_EmulTrapV` |
+| privilege violation | 8 | with `WHDLF_EmulPriv` |
+| line-A, line-F | 10, 11 | with `WHDLF_EmulLineA`, `WHDLF_EmulLineF` |
+| bus error, address error | 2, 3 | never |
+
+With the `NoVBRMove` option all of them go to the table, except bus and
+address errors. The others stop the program with `TDREASON_EXCEPTION`
+(exit code 103) and a message saying which exception, where and, if the
+vector is not code, what it holds. The frames are a 68020's: format 0, and
+format 2 (with the instruction's address) for `CHK`, `TRAPV`/`TRAPcc`,
+division by zero and trace; `RTE` knows both. In user mode the privileged
+instructions (`MOVE` to SR, `ANDI`/`ORI`/`EORI` to SR, `MOVE USP`, `MOVEC`,
+`RTE`, `STOP`, `RESET`) cause a privilege violation; `MOVE` from SR does
+not, because WHDLoad emulates it as on a 68000 (QA test 4900). An odd PC
+is an address error.
+
+**Interrupts and STOP.** Before each block the level INTENA/INTREQ ask
+for is compared with SR's mask; if higher (or 7) the autovector is taken,
+with the mask raised to that level. A write to INTENA/INTREQ or to SR ends
+the block, so the interrupt comes right after the instruction, as on the
+real machine. `STOP` loads SR and waits for an interrupt; until M5 gives
+the chips a clock, a `STOP` that no interrupt can wake stops ami68x with a
+message.
+
+**Access faults.** As under WHDLoad with the MMU, only the Slave's memory
+is accessible: BaseMem, ExpMem, the Slave, the resload tower, the custom
+chips and the CIAs. Chip RAM past BaseMem, the Zorro II space and the gaps
+in fast RAM are not mapped: a read or write there stops the program with
+`TDREASON_ACCESSFAULT` (exit code 124) and WHDLoad's message, for example
+`Word Read from $FFFFFFFF`, with the instruction that did it. Code may run
+only in BaseMem, ExpMem, the Slave and the tower; a jump elsewhere is an
+"Instruction stream" access fault. The `WHDLTAG_CBAF_SET` callback is not
+called yet.
+
+**FullChip.** With the `FullChip` option the chip RAM past BaseMem is
+accessible, filled with a known pattern and checked at the end, however
+the program ends: if it changed (the blitter writing past BaseMem, for
+example) the result is `TDREASON_FULLCHIP` with the first and last changed
+addresses.
+
+**24-bit.** Not emulated, and not needed: WHDLoad on a 68020 or better
+already uses 32-bit addresses, and games that kept data in the top byte of
+addresses are fixed by their Slaves.
+
+Tests:
+
+- the QA suite: tests 3020 (address error), 3032-3034 (access faults at
+  `$FFFFFFFF` and `$FFFFFFFD`) and 3051-3053 (FullChip) now pass too: 256
+  passed, 0 failed, 68 deferred (chip interrupts M5, archives as the data
+  directory, WHDLoad's shadow memory and the `d` bit);
+- `tests/whd/cpu.s`, our own Slave: `TRAP`, a privilege violation in user
+  mode, division by zero, `CHK`, `TRAPV`, line-A and `ILLEGAL` with their
+  frames; trace over one instruction; the level 1 (SOFT) interrupt held
+  back by the mask and taken when it drops; `STOP` woken by the interrupt.
+  With `Custom1` from 1 to 6, the cases that must stop it: line-F without
+  `WHDLF_EmulLineF`, a read of `$F80000`, an interrupt with an
+  uninitialized vector, `STOP` with no interrupt, line-F with `NoVBRMove`
+  (which reaches the handler instead), a write past BaseMem.
+
+As a check on the tests, a deliberate mutation (division by zero with a
+format 0 frame) makes `cpu.s` fail. The new protections also found a bug in
+one of our tests: `prova.s` released 4 bytes of stack too many, and
+`resload_Control`/`resload_Relocate` read the ti_Data of `TAG_DONE`, which
+may lie past the end of memory (they no longer read it, as AmigaOS does not).

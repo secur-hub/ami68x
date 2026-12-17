@@ -53,10 +53,18 @@ static const char *hw_region(uint32_t a)
     return NULL;
 }
 
+/* WHDLoad mode: a guest access outside the memory the Slave has is an
+ * access fault, reported as WHDLoad does (whd_resload.c) */
+void (*g_fault_hook)(uint32_t ga, int write, int width);
+
 static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
 {
     uintptr_t base = (uintptr_t)g_mem;
     cpu_t *c = &g_cpu;
+    if (g_fault_hook && fa >= base && fa < base + ((uintptr_t)1 << 32) + 65536) {
+        int width = 0, kind = rip ? x86_mem_access((const uint8_t *)rip, &width) : -1;
+        g_fault_hook((uint32_t)(fa - base), kind, width);
+    }
     uint32_t jpc = jit_guest_pc(rip);
     dos_flush_all();
     fflush(stdout);

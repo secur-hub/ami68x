@@ -1249,12 +1249,14 @@ tradotta inline.
    Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
 3. WHDLoad, per i giochi installati su hard disk: progetto, audit e stato in
-   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime tre parti:
+   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime quattro parti:
    `ami68x --whdinfo Gioco.slave` legge e controlla uno Slave e stampa
    quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione), e
    `ami68x --whdload Gioco.slave` lo esegue con le funzioni resload (file,
-   patch, Relocate, CRC16, decompressori RNC/Imploder/TPWM/Crunch-Mania...),
-   ancora senza chip: 249 prove della suite QA di WHDLoad passate.
+   patch, Relocate, CRC16, decompressori RNC/Imploder/TPWM/Crunch-Mania...)
+   e la CPU come la lascia WHDLoad (eccezioni, interrupt, STOP, trace,
+   access fault, FullChip), ancora senza schermo né suono: 256 prove della
+   suite QA di WHDLoad passate.
 
 ## Struttura
 
@@ -1287,6 +1289,7 @@ src/whd_slave.c      WHDLoad: lettura e controllo degli Slave (--whdinfo)
 src/whd_resload.c    WHDLoad: modo --whdload, memoria, torre resload, Control
 src/whd_files.c      WHDLoad: funzioni resload sui file
 src/whd_patch.c      WHDLoad: Patch, PatchSeg e Relocate
+src/whd_cpu.c        WHDLoad: eccezioni, interrupt, access fault, FullChip
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/display_sdl.c    finestre native, input e message box con SDL2

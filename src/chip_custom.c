@@ -14,6 +14,7 @@
 #include "mem.h"
 #include "util.h"
 #include "gfx.h"
+#include "cpu.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -190,6 +191,20 @@ static void blit_line(int h)
     bzero_flag = zero;
 }
 
+int g_chip_in_blit;                 /* a blit is running: a fault now is the blitter's */
+
+/* the 68000 interrupt level Paula asks for: the highest of the enabled
+ * requests, with INTEN (master) on; 0 = none */
+int chip_irq_level(void)
+{
+    static const uint8_t lvl[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
+    if (!(intena & 0x4000)) return 0;
+    uint16_t p = intena & intreq & 0x3FFF;
+    for (int b = 13; b >= 0; b--)
+        if (p & (1u << b)) return lvl[b];
+    return 0;
+}
+
 static void blit(int w, int h)
 {
     if (g_chip_log)
@@ -212,8 +227,10 @@ static void blit(int w, int h)
     }
     on_screen = n && gfx_chip_begin(lo, hi, n);
     if (g_chip_log) warn("blitter: %s", on_screen ? "on a screen" : "in memory");
+    g_chip_in_blit = 1;
     if (con1 & 1) blit_line(h);
     else blit_area(w, h);
+    g_chip_in_blit = 0;
     if (on_screen) gfx_chip_end();
     on_screen = 0;
     intreq |= 0x0040;                           /* BLIT: done */
@@ -247,8 +264,8 @@ void chip_write16(uint32_t reg, uint16_t v)
     latch[reg / 2] = v;
     switch (reg) {
     case 0x096: dmacon = (uint16_t)((v & 0x8000) ? (dmacon | (v & 0x07FF)) : (dmacon & ~(v & 0x07FF))); break;
-    case 0x09A: intena = (uint16_t)((v & 0x8000) ? (intena | (v & 0x7FFF)) : (intena & ~(v & 0x7FFF))); break;
-    case 0x09C: intreq = (uint16_t)((v & 0x8000) ? (intreq | (v & 0x7FFF)) : (intreq & ~(v & 0x7FFF))); break;
+    case 0x09A: intena = (uint16_t)((v & 0x8000) ? (intena | (v & 0x7FFF)) : (intena & ~(v & 0x7FFF))); g_cpu.exit_req = 1; break;
+    case 0x09C: intreq = (uint16_t)((v & 0x8000) ? (intreq | (v & 0x7FFF)) : (intreq & ~(v & 0x7FFF))); g_cpu.exit_req = 1; break;
     case 0x09E: adkcon = (uint16_t)((v & 0x8000) ? (adkcon | (v & 0x7FFF)) : (adkcon & ~(v & 0x7FFF))); break;
     case BLTSIZE: {
         int w = v & 0x3F, h = v >> 6;
@@ -297,6 +314,35 @@ static void poke(uint32_t ga, const uint8_t *b, int n)
         if (g_chip_log) warn("chip: write $%06x = $%04x", w, v);
         chip_write16(reg, v);
     }
+}
+
+int x86_mem_access(const uint8_t *p, int *width)
+{
+    int osz16 = 0, rex = 0;
+    for (;; p++) {
+        if (*p == 0x66) osz16 = 1;
+        else if (*p == 0x2E || *p == 0x3E || *p == 0x26 || *p == 0x36 || *p == 0x64 || *p == 0x65 || *p == 0xF2 || *p == 0xF3) continue;
+        else break;
+    }
+    if ((*p & 0xF0) == 0x40) rex = *p++;
+    int w = (rex & 8) ? 8 : osz16 ? 2 : 4;
+    uint8_t op = *p++;
+    if (op == 0x0F) {
+        op = *p++;
+        if (op == 0xB6 || op == 0xBE) { *width = 1; return 0; }
+        if (op == 0xB7 || op == 0xBF) { *width = 2; return 0; }
+        if (op == 0x38 && (*p == 0xF0 || *p == 0xF1)) { *width = w; return *p == 0xF1; }   /* MOVBE */
+        return -1;
+    }
+    switch (op) {
+    case 0x8A: *width = 1; return 0;
+    case 0x8B: *width = w; return 0;
+    case 0x88: case 0xC6: *width = 1; return 1;
+    case 0x89: case 0xC7: *width = w; return 1;
+    case 0x80: case 0x83: case 0x81: case 0x38: case 0x39: case 0x3A: case 0x3B: case 0x84: case 0x85:   /* compares, tests */
+        *width = (op == 0x80 || op == 0x38 || op == 0x3A || op == 0x84) ? 1 : w; return 0;
+    }
+    return -1;
 }
 
 int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga)

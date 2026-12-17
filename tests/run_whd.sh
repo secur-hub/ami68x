@@ -7,7 +7,8 @@
 #     its name across versions: a newer one is skipped, not failed);
 #  3. ami68x --whdload (M2): WHDLoad's own QA suite from that package
 #     (tests/whdqa.py compares every check with the result qa.asm expects),
-#     and tests/whd/prova.s, a Slave of ours for what the suite leaves out,
+#     tests/whd/prova.s, a Slave of ours for what the suite leaves out, and
+#     tests/whd/cpu.s for the CPU (M4: exceptions, trace, interrupts, STOP),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -78,6 +79,25 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         out=$(cd "$W" && AMI68X_LANG=en "$OLDPWD/ami68x" --whdload prova.slave Data=data Custom2=77 Custom3=1 2>&1); rc=$?
         case "$rc:$out" in 130:*"RNC1: damaged packed data"*) echo "ok   whd prova.s (damaged packed data stops it)" ;;
             *) echo "FAIL whd prova.s with bad.rnc (exit $rc)"; echo "$out"; status=1 ;; esac
+    fi
+    # M4: cpu.s, exceptions, frames, trace, interrupt, STOP; and the cases that must stop it
+    cp tests/whd/cpu.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o cpu.slave cpu.s >/dev/null); then
+        echo "FAIL whd cpu.s: vasm"; status=1
+    else
+        for t in "0||0|" \
+                 "1||103|exception \"Line-F Emulator\" (vector 11)" \
+                 "2||124|Long Read from \$00F80000" \
+                 "3||103|exception \"Level 1 Interrupt\" (vector 25)" \
+                 "4||20|no interrupt can come" \
+                 "5|NoVBRMove|0|" \
+                 "6||124|Word Write to \$00010100"; do
+            n=${t%%|*}; r=${t#*|}; opt=${r%%|*}; r=${r#*|}; want=${r%%|*}; pat=${r#*|}
+            out=$(cd "$W" && AMI68X_LANG=en "$OLDPWD/ami68x" --whdload cpu.slave Custom1=$n $opt 2>&1); rc=$?
+            case "$out" in *"$pat"*) ok=1 ;; *) ok=0 ;; esac
+            if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd cpu.s Custom1=$n $opt (exit $rc)"
+            else echo "FAIL whd cpu.s Custom1=$n $opt (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
+        done
     fi
     rm -rf "$W"
 fi

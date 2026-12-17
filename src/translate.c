@@ -235,6 +235,8 @@ uint32_t g_pc_ring[64];
 unsigned g_pc_ring_pos;
 uint32_t g_watch_addr, g_watch_val;
 
+void (*g_run_hook)(cpu_t *c);
+
 void cpu_run(cpu_t *c)
 {
     while (!c->stop_run) {
@@ -244,6 +246,7 @@ void cpu_run(cpu_t *c)
             jit_reset();
             c->exit_req = 0;
         }
+        if (g_run_hook) { g_run_hook(c); if (c->stop_run) break; }
         block_t *b = block_get(c->pc);
         if (c->last_slot) {                     /* a JIT block exited through a chainable jump */
             if (b->native) jit_link(c->last_slot, b);

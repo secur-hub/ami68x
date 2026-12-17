@@ -29,8 +29,6 @@ def later(nums, why):
     for n in nums:
         NOT_YET[n] = why
 
-later([3020, 3032, 3033, 3034], "M4: exceptions and access faults")
-later([3051, 3052, 3053], "M4: FullChip (chip RAM past BaseMem protected)")
 later([5611, 5612, 5613, 5614, 5631, 5632, 5633, 5634], "WHDLoad's shadow memory (Private8/9): not in ami68x")
 later([5710, 5711, 5720, 5721, 5722, 5723, 5724, 5725, 5726],
       "the 'd' protection bit and WHDLoad's write cache flush (FCFLUSH): nothing like them on the host")

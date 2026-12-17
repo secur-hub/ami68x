@@ -75,8 +75,9 @@ char *whd_gstr(uint32_t a)
     return s;
 }
 
-static __attribute__((noreturn)) void finish(int code)
+void whd_finish(int code)
 {
+    if (whd_fullchip_check()) code = 100 + TDREASON_FULLCHIP;
     fflush(stdout);
     fflush(stderr);
     exit(code);
@@ -91,7 +92,7 @@ void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary)
     if (g_whd.trace) fprintf(stderr, "[whd] abort TDREASON_%s (%d) $%X $%X\n", reason_name(reason), (int)reason, primary, secondary);
     switch ((int)reason) {
     case TDREASON_OK:
-        finish(0);
+        whd_finish(0);
     case TDREASON_DOSREAD: case TDREASON_DOSWRITE: case TDREASON_DELETEFILE: case TDREASON_DOSLIST:
         s = whd_gstr(secondary);
         fprintf(stderr, it ? "WHDLoad: TDREASON_%s: errore DOS #%u su \"%s\"\n" : "WHDLoad: TDREASON_%s: DOS error #%u on \"%s\"\n",
@@ -117,7 +118,7 @@ void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary)
         fprintf(stderr, "WHDLoad: TDREASON_%s (%d) $%X $%X\n", reason_name(reason), (int)reason, primary, secondary);
     }
     free(s);
-    finish(reason <= 155 ? 100 + (int)reason : 20);
+    whd_finish(reason <= 155 ? 100 + (int)reason : 20);
 }
 
 void whd_fail(uint32_t reason, const char *fmt, ...)
@@ -129,14 +130,14 @@ void whd_fail(uint32_t reason, const char *fmt, ...)
     va_end(ap);
     fprintf(stderr, "\n");
     if (g_whd.trace) fprintf(stderr, "[whd] abort TDREASON_%s (%d)\n", reason_name(reason), (int)reason);
-    finish(100 + (int)reason);
+    whd_finish(100 + (int)reason);
 }
 
 static __attribute__((noreturn)) void not_yet(const char *what, const char *milestone)
 {
     fprintf(stderr, g_whd.it ? "ami68x: WHDLoad: %s non è ancora scritta in ami68x (%s): il programma si ferma qui\n"
                              : "ami68x: WHDLoad: %s is not written in ami68x yet (%s): the program stops here\n", what, milestone);
-    finish(20);
+    whd_finish(20);
 }
 
 /* ---- memory arguments ---- */
@@ -238,9 +239,12 @@ static int r_Control(cpu_t *c)
     uint32_t p = c->a[0];
     int ok = 1, n = 0;
     while (p && n++ < 1000) {
-        if (!mem_valid(p, 8)) whd_fail(TDREASON_ILLEGALARGS, "A0 = $%X", p);
-        uint32_t tag = rd32(p), data = rd32(p + 4);
-        if (tag == 0) break;                          /* TAG_DONE */
+        uint32_t s, e;
+        if (!whd_area(p, &s, &e) || p + 4 > e) whd_fail(TDREASON_ILLEGALARGS, "A0 = $%X", p);
+        uint32_t tag = rd32(p);
+        if (tag == 0) break;                          /* TAG_DONE: no ti_Data read */
+        if (p + 8 > e) whd_fail(TDREASON_ILLEGALARGS, "A0 = $%X", p);
+        uint32_t data = rd32(p + 4);
         if (tag == 1) { p += 8; continue; }           /* TAG_IGNORE */
         if (tag == 2) { p = data; continue; }         /* TAG_MORE */
         if (tag == 3) { p += 8 * (data + 1); continue; }   /* TAG_SKIP */
@@ -290,8 +294,11 @@ static int r_Control(cpu_t *c)
 
 static int r_Abort(cpu_t *c)
 {
-    uint32_t sp = c->a[7];   /* reached by JMP: the arguments are at (a7) */
-    whd_abort(rd32(sp), rd32(sp + 4), rd32(sp + 8));
+    uint32_t sp = c->a[7], s, e;   /* reached by JMP: the arguments are at (a7) */
+    if (!whd_area(sp, &s, &e) || sp + 4 > e) whd_fail(TDREASON_ILLEGALARGS, "SP = $%X", sp);
+    /* the primary and secondary arguments only as far as the stack goes:
+     * TDREASON_OK pushed alone at the top of BaseMem has none */
+    whd_abort(rd32(sp), sp + 8 <= e ? rd32(sp + 4) : 0, sp + 12 <= e ? rd32(sp + 8) : 0);
 }
 
 static int r_CRC16(cpu_t *c)
@@ -465,7 +472,7 @@ static int r_Log(cpu_t *c)
 static int r_Install(cpu_t *c)
 {
     fprintf(stderr, g_whd.it ? "WHDLoad: resload_Install è privata di WHDLoad\n" : "WHDLoad: resload_Install is private to WHDLoad\n");
-    finish(20);
+    whd_finish(20);
 }
 
 static int r_later(cpu_t *c)
@@ -495,12 +502,8 @@ static const uint8_t keep_all[T_COUNT] = { [8] = 1, [21] = 1, [34] = 1 };
 static int dispatch(cpu_t *c, uint32_t id)
 {
     uint32_t pc = c->cur ? c->cur->pc : 0;
-    if (id < T_FIRST || id >= T_FIRST + T_COUNT || pc != g_whd.tower + (id - T_FIRST) * 4) {
-        fprintf(stderr, g_whd.it ? "ami68x: WHDLoad: istruzione line-A $%04X a $%08X (eccezioni: M4)\n"
-                                 : "ami68x: WHDLoad: line-A instruction $%04X at $%08X (exceptions: M4)\n", LINEA_BASE | id, pc);
-        cpu_dump(c);
-        finish(20);
-    }
+    if (id < T_FIRST || id >= T_FIRST + T_COUNT || pc != g_whd.tower + (id - T_FIRST) * 4)
+        return cpu_exception(c, 10, pc, pc);        /* a line-A of the program's own: the exception */
     int i = (int)(id - T_FIRST);
     uint32_t save[4] = { c->d[0], c->d[1], c->a[0], c->a[1] };
     g_whd.fn = fnames[i];
@@ -558,7 +561,7 @@ int whd_run(int argc, char **argv)
         const char *v = eq ? eq + 1 : NULL;
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
         if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
-            && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork")) path = a;
+            && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -570,6 +573,8 @@ int whd_run(int argc, char **argv)
         else if (KEY("NoFileCache")) w->nofilecache = 1;
         else if (KEY("NoWriteCache")) w->nowritecache = 1;
         else if (KEY("FileLog")) w->filelog = 1;
+        else if (KEY("NoVBRMove")) w->novbrmove = 1;
+        else if (KEY("FullChip")) w->fullchip = 1;
         else if (v && KEY("SavePath")) savepath = v;
         else if (v && KEY("SaveDir")) savedir = v;
         else if (KEY("NoReq") || KEY("NoNetwork") || KEY("SplashDelay")) ;   /* nothing to show or to reach here */
@@ -657,6 +662,7 @@ int whd_run(int argc, char **argv)
         wr32_raw(w->slave + 32, w->exp);           /* ws_ExpMem: WHDLoad writes the address there */
     }
     chip_whd_reset();
+    whd_cpu_setup();
 
     cpu_t *c = &g_cpu;
     cpu_reset(c);
