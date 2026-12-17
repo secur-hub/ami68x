@@ -274,6 +274,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | kickemu: il Kickstart dell'utente da `DEVS:Kickstarts`, all'indirizzo della ROM; `resload_LoadKick` (§20) | `tests/whd/kick.s` su immagini di `tests/whdkick.py` (non un Kickstart) |
 | dopo M8 ✅ | `resload_Delta`; la macchina NTSC e il bit `PAL` di `BEAMCON0`; i modi a 31 kHz; lo scan doubling e gli sprite nel bordo; il joypad CD32 (§21) | `tests/whd/delta.s`, `ntsc.s`, `vga.s`, `scan.s`, `cd32pad.s` |
 | dopo M8 ✅ | il bit `d` dei file dell'host (attributo esteso o flusso NTFS); la cache di scrittura con `FCFLUSH`; i confini della memoria ombra (§22) | prove QA 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
+| dopo M8 ✅ | `AMI68X_WHDSTATS`: velocità, fotogrammi in ritardo, latenza e buchi dell'audio; l'audio senza buchi (pre-riempimento e frequenza che segue la scheda) (§23) | `display.s` con `AMI68X_WHDSTATS=1`; giochi e demo misurati a mano |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -1165,3 +1166,50 @@ Test:
 - `tests/vbcc/protezione.c` (in `tests/run_gui.sh`): `SetProtection` con
   `FIBF_DELETE` su un file dell'host, `Examine` che lo mostra, `DeleteFile`
   che fallisce con 222, poi il bit tolto e il file cancellato.
+
+## 23. Misure: velocità, audio, `AMI68X_WHDSTATS`
+
+Codice: `src/whd_chips.c` (`host_sync`, `whd_stats_print`),
+`src/whd_paula.c` (il ring dell'audio).
+
+**`AMI68X_WHDSTATS=1`.** All'uscita ami68x stampa su stderr: i fotogrammi, il
+tempo Amiga contro quello vero, il lavoro dell'host per fotogramma (media e
+massimo, contro i 20 ms di un fotogramma PAL), quante volte più veloce del
+vero potrebbe andare, i fotogrammi in ritardo, il tempo di CPU, e per
+l'audio la latenza (i campioni in attesa), i buchi e i campioni scartati.
+Le misure partono dal primo fotogramma, senza l'avvio.
+
+**L'audio.** L'emulazione fa i campioni di un fotogramma alla volta (20 ms),
+la scheda audio li chiede a blocchi (1024 campioni, 23 ms): con il ring
+quasi vuoto i due ritmi si incontravano e ne uscivano buchi, circa tre al
+secondo (85 in 30 s su Oscar). Ora il suono parte, e riparte dopo un buco,
+solo con tre blocchi in attesa, e la frequenza con cui il ring si riempie
+segue quanto è pieno, fino allo 0,5% in più o in meno: l'orologio della
+scheda audio e quello con cui l'emulazione tiene il tempo non vanno mai
+esattamente insieme (il driver fittizio di SDL va lo 0,5% più veloce).
+Troppo avanti, l'eccesso si scarta. Il WAV di `AMI68X_WHDWAV` resta alla
+frequenza esatta. Latenza dell'audio: 40-50 ms in media, 90 ms al più.
+
+**Risultati.** Un processore Xeon virtuale a 2,3 GHz su Linux (una macchina
+cloud, più lenta di un PC da gioco), l'interprete (il modo WHDLoad non usa
+il JIT), 60 s di ogni programma in tempo reale con il video e l'audio
+fittizi di SDL (`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`, che
+consuma i campioni al ritmo vero), con i comandi scriptati che arrivano al
+gioco:
+
+| Programma | Lavoro per fotogramma (media / massimo) | Margine | CPU | In ritardo | Buchi nell'audio |
+|---|---|---|---|---|---|
+| The Addams Family | 2,5 / 12,9 ms | 7,9× | 12% | 0 | 1 (meno di 1 ms) |
+| Oscar AGA | 2,6 / 8,9 ms | 7,8× | 12% | 0 | 1 (meno di 1 ms) |
+| North & South (Kickstart 1.3) | 2,0 / 8,9 ms | 10× | 10% | 0 | 2 (1 ms) |
+| Another World (Kickstart 1.3) | 3,7 / 16,2 ms | 5,4× | 17% | 0 | 0 |
+| Rebels, "Coma" (demo 3D) | 5,1 / 22,0 ms | 3,9× (4,4× misurato con `AMI68X_WHDFAST`) | 24% | 1 (2 ms) | 0 |
+| TBL, "Captured Dreams" (demo AGA) | 1,6 / 14,4 ms | 12,5× | 8% | 0 | 1 (1 ms) |
+
+Il margine è quante volte più veloce del vero l'host potrebbe andare (20 ms
+diviso il lavoro medio). Sotto Wine, con la build Windows, Oscar dà gli
+stessi numeri (2,1 ms a fotogramma, 11% di CPU, nessun buco).
+
+Test: `tests/run_whd.sh` lancia `display.s` per 50 fotogrammi con
+`AMI68X_WHDSTATS=1` e controlla le righe stampate e che il tempo Amiga stia
+fra il 90% e il 110% di quello vero.

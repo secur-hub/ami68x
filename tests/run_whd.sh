@@ -261,6 +261,13 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd display.s Custom1=$n AGA (the OCS picture on AGA)"
         else echo "FAIL whd display.s Custom1=$n AGA (exit $rc): $got"; echo "$out"; status=1; fi
     done
+    # AMI68X_WHDSTATS: 50 frames in real time (1 s), the host's figures at the end
+    out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSTATS=1 AMI68X_WHDKEYS=50:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload display.slave 2>&1); rc=$?
+    pct=$(echo "$out" | sed -n 's/^  50 frames, 1\.0 s of Amiga time in .* s: \([0-9]*\)% of real time$/\1/p')
+    if [ $rc = 0 ] && [ -n "$pct" ] && [ "$pct" -ge 90 ] && [ "$pct" -le 110 ] \
+       && echo "$out" | grep -q "^  host work per frame: " && echo "$out" | grep -q "^  frames late: " \
+       && echo "$out" | grep -q "^  audio: not to the host"; then echo "ok   whd AMI68X_WHDSTATS (50 frames in 1 s)"
+    else echo "FAIL whd AMI68X_WHDSTATS (exit $rc)"; echo "$out"; status=1; fi
     # kickemu: kick.s on images by tests/whdkick.py (not a Kickstart); by name, by CRC16,
     # word-swapped, encrypted with rom.key; the cases that must stop it; then the
     # Workbench's DEVS:Kickstarts, on the host and on an HDF, given to the game

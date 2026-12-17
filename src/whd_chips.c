@@ -34,6 +34,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/resource.h>
+#endif
 
 #define ECLK_DIV    10u                      /* the E clock: CPU / 10 */
 
@@ -50,6 +55,8 @@ static uint64_t blit_end;                    /* the blit going on ends then (0: 
 static uint64_t frames;
 static uint64_t cia_done;                    /* E clocks the CIAs have counted */
 static int fast;
+/* AMI68X_WHDSTATS: the host's time per frame */
+static struct { uint64_t n, late, over, cyc0; int64_t work_sum, work_max, late_max, t0, wake; } st;
 
 static int64_t host_ns(void)
 {
@@ -268,14 +275,49 @@ static uint64_t frame_cyc(void) { return (uint64_t)g_whd_line_cc * 2u * g_whd_li
 
 static void host_sync(void)
 {
-    if (fast) return;
+    int64_t frame_ns = (int64_t)(frame_cyc() * 1000000000u / whd_cpu_hz());
     int64_t at = host_ns();
-    due_ns += (int64_t)(frame_cyc() * 1000000000u / whd_cpu_hz());
-    if (at > due_ns + 200000000) { due_ns = at; return; }   /* far behind: no catching up */
+    st.n++;
+    if (st.wake) {                                /* the host's work for the frame just made */
+        int64_t w = at - st.wake;
+        st.work_sum += w;
+        if (w > st.work_max) st.work_max = w;
+        if (w > frame_ns) st.over++;
+    }
+    whd_paula_frame();
+    if (st.n == 1) { st.t0 = at - frame_ns; st.cyc0 = cyc > frame_cyc() ? cyc - frame_cyc() : 0; }   /* the figures start here, not with the starting up */
+    if (fast) { st.wake = host_ns(); return; }
+    due_ns += frame_ns;
+    if (at > due_ns && st.n > 1) { st.late++; if (at - due_ns > st.late_max) st.late_max = at - due_ns; }
+    if (at > due_ns + 200000000) { due_ns = at; st.wake = host_ns(); return; }   /* far behind: no catching up */
     if (due_ns > at) {
         struct timespec d = { (time_t)((due_ns - at) / 1000000000), (long)((due_ns - at) % 1000000000) };
         nanosleep(&d, NULL);
     }
+    st.wake = host_ns();
+}
+
+/* AMI68X_WHDSTATS=1: at the end, how fast the host kept up */
+void whd_stats_print(void)
+{
+    FILE *o = stderr;
+    int64_t wall = host_ns() - st.t0;
+    double emu = (double)(cyc - st.cyc0) / whd_cpu_hz(), fr = (double)g_whd_line_cc * 2 * g_whd_lines;
+    double frame_ms = fr * 1000.0 / whd_cpu_hz();
+    double cpu = whd_host_cpu_seconds();
+    fprintf(o, "ami68x WHDLoad stats:\n");
+    fprintf(o, "  %llu frames, %.1f s of Amiga time in %.1f s: %.0f%% of real time%s\n", (unsigned long long)frames, emu,
+            wall / 1e9, wall ? emu * 1e11 / wall : 0.0, fast ? " (AMI68X_WHDFAST: as fast as it can)" : "");
+    if (st.n > 1) {
+        double avg = st.work_sum / 1e6 / (double)(st.n - 1);
+        fprintf(o, "  host work per frame: %.2f ms on average, %.2f ms at most, of %.2f ms; %llu frames over it\n",
+                avg, st.work_max / 1e6, frame_ms, (unsigned long long)st.over);
+        fprintf(o, "  as fast as it can: about %.1f times real time (%.0f frames a second)\n",
+                avg > 0 ? frame_ms / avg : 0.0, avg > 0 ? 1000.0 / avg : 0.0);
+    }
+    if (!fast) fprintf(o, "  frames late: %llu, the worst by %.1f ms\n", (unsigned long long)st.late, st.late_max / 1e6);
+    if (cpu >= 0 && wall) fprintf(o, "  host CPU: %.1f s, %.0f%% of one core\n", cpu, cpu * 1e11 / wall);
+    whd_paula_stats(o);
 }
 
 static void key_deliver(void)
@@ -408,6 +450,7 @@ void whd_chips_setup(void)
     const char *f = getenv("AMI68X_WHDFAST");
     fast = f && *f == '1';
     due_ns = host_ns();
+    st.t0 = due_ns;
     geometry();
     memset(cia, 0, sizeof cia);
     cia[0].irqbit = 0x0008;                    /* PORTS, level 2 */
@@ -430,4 +473,20 @@ void whd_chips_setup(void)
     g_beam_hook = beam_now;
     g_cia_rd = cia_rd;
     g_cia_wr = cia_wr;
+}
+
+double whd_host_cpu_seconds(void)
+{
+#ifdef _WIN32
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return -1;
+    ULARGE_INTEGER a, b;
+    a.LowPart = k.dwLowDateTime; a.HighPart = k.dwHighDateTime;
+    b.LowPart = u.dwLowDateTime; b.HighPart = u.dwHighDateTime;
+    return (double)(a.QuadPart + b.QuadPart) / 1e7;
+#else
+    struct rusage r;
+    if (getrusage(RUSAGE_SELF, &r)) return -1;
+    return r.ru_utime.tv_sec + r.ru_stime.tv_sec + (r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6;
+#endif
 }

@@ -275,6 +275,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | kickemu: the user's Kickstart from `DEVS:Kickstarts`, at the ROM's address; `resload_LoadKick` (§20) | `tests/whd/kick.s` on images from `tests/whdkick.py` (not a Kickstart) |
 | after M8 ✅ | `resload_Delta`; the NTSC machine and `BEAMCON0`'s `PAL` bit; the 31 kHz modes; scan doubling and the sprites in the border; the CD32 pad (§21) | `tests/whd/delta.s`, `ntsc.s`, `vga.s`, `scan.s`, `cd32pad.s` |
 | after M8 ✅ | the `d` bit of host files (extended attribute or NTFS stream); the write cache with `FCFLUSH`; the shadow memory's borders (§22) | QA tests 5611-5634, 5710-5726; `tests/vbcc/protezione.c` |
+| after M8 ✅ | `AMI68X_WHDSTATS`: speed, late frames, audio latency and gaps; audio without gaps (prefill and a rate that follows the card) (§23) | `display.s` with `AMI68X_WHDSTATS=1`; games and demos measured by hand |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -1151,3 +1152,49 @@ Tests:
 - `tests/vbcc/protezione.c` (in `tests/run_gui.sh`): `SetProtection` with
   `FIBF_DELETE` on a host file, `Examine` showing it, `DeleteFile` failing
   with 222, then the bit cleared and the file deleted.
+
+## 23. Measurements: speed, audio, `AMI68X_WHDSTATS`
+
+Code: `src/whd_chips.c` (`host_sync`, `whd_stats_print`),
+`src/whd_paula.c` (the audio ring).
+
+**`AMI68X_WHDSTATS=1`.** On quitting ami68x prints on stderr: the frames,
+Amiga time against real time, the host's work per frame (average and
+maximum, against the 20 ms of a PAL frame), how many times faster than real
+time it could go, the late frames, the CPU time, and for the audio the
+latency (samples waiting), the underruns and the samples dropped. The
+figures start with the first frame, without the starting up.
+
+**The audio.** The emulation makes a frame of samples at a time (20 ms),
+the sound card asks for them in buffers (1024 samples, 23 ms): with the
+ring almost empty the two rhythms met and gaps came out, about three a
+second (85 in 30 s on Oscar). Now the sound starts, and starts again after
+a gap, only with three buffers waiting, and the rate the ring is filled at
+follows how full it is, up to 0.5% either way: the sound card's clock and
+the one the emulation keeps time with never go exactly together (SDL's
+dummy driver runs 0.5% fast). Too far ahead, the excess is dropped. The WAV
+of `AMI68X_WHDWAV` stays at the exact rate. Audio latency: 40-50 ms on
+average, 90 ms at most.
+
+**Results.** A virtual 2.3 GHz Xeon on Linux (a cloud machine, slower than
+a gaming PC), the interpreter (WHDLoad mode does not use the JIT), 60 s of
+each program in real time with SDL's dummy video and audio
+(`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`, which consumes the
+samples at the real pace), with scripted input reaching the game:
+
+| Program | Work per frame (average / maximum) | Headroom | CPU | Late | Audio gaps |
+|---|---|---|---|---|---|
+| The Addams Family | 2.5 / 12.9 ms | 7.9× | 12% | 0 | 1 (under 1 ms) |
+| Oscar AGA | 2.6 / 8.9 ms | 7.8× | 12% | 0 | 1 (under 1 ms) |
+| North & South (Kickstart 1.3) | 2.0 / 8.9 ms | 10× | 10% | 0 | 2 (1 ms) |
+| Another World (Kickstart 1.3) | 3.7 / 16.2 ms | 5.4× | 17% | 0 | 0 |
+| Rebels, "Coma" (3D demo) | 5.1 / 22.0 ms | 3.9× (4.4× measured with `AMI68X_WHDFAST`) | 24% | 1 (2 ms) | 0 |
+| TBL, "Captured Dreams" (AGA demo) | 1.6 / 14.4 ms | 12.5× | 8% | 0 | 1 (1 ms) |
+
+Headroom is how many times faster than real time the host could go (20 ms
+divided by the average work). Under Wine, with the Windows build, Oscar
+gives the same figures (2.1 ms a frame, 11% CPU, no gaps).
+
+Test: `tests/run_whd.sh` runs `display.s` for 50 frames with
+`AMI68X_WHDSTATS=1` and checks the lines printed and that Amiga time is
+between 90% and 110% of real time.

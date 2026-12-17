@@ -80,6 +80,8 @@ void whd_finish(int code)
 {
     if (whd_fullchip_check()) code = 100 + TDREASON_FULLCHIP;
     if (whd_files_flush() && code == 0) code = 100 + TDREASON_FCFLUSH;   /* the write cache could not be written */
+    const char *st = getenv("AMI68X_WHDSTATS");
+    if (st && *st == '1') whd_stats_print();
     fflush(stdout);
     fflush(stderr);
     exit(code);

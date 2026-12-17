@@ -7,6 +7,7 @@
 #define AMI_WHD_H
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stddef.h>
 
 #define WHD_MAX_VERSION 20      /* the newest Slave structure known (WHDLoad 20.x) */
@@ -198,6 +199,10 @@ void whd_paula_setup(void);                                  /* M7: Paula's audi
 void whd_paula_run(uint64_t now);                            /* the sound up to now (cycles) */
 void whd_paula_write(uint32_t reg, uint16_t v);              /* a register written */
 uint64_t whd_paula_next(void);                               /* the next audio interrupt (cycles) */
+void whd_paula_frame(void);                                  /* once a frame: the rate follows the host's audio clock */
+void whd_paula_stats(FILE *o);                               /* AMI68X_WHDSTATS: underruns, latency */
+void whd_stats_print(void);                                  /* AMI68X_WHDSTATS=1: printed at the end */
+double whd_host_cpu_seconds(void);                           /* the process's CPU time, -1 if unknown */
 int whd_cia_led(void);                                       /* the power LED on: Paula's low-pass filter too */
 void whd_input_setup(void);                                  /* M7: joystick and mouse */
 void whd_input_frame(uint64_t frame);

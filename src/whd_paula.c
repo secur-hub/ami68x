@@ -54,6 +54,9 @@ static uint16_t *R;
 static uint64_t done;                   /* emulated time made into sound (CPU cycles) */
 static uint64_t out_frac;               /* cycles * rate, to the next output sample */
 static int rate = 44100;
+static int orate = 44100;               /* the rate the ring is filled at: rate, nudged to the host's audio clock */
+static unsigned host_n = 1024;          /* the host's buffer, in samples */
+static double fill_avg = -1;            /* the ring's fill, averaged over frames */
 
 /* the LED filter: a biquad for each side (RBJ's low-pass, Q = 1/sqrt 2) */
 static double fb0, fb1, fb2, fa1, fa2, fz[2][2];
@@ -85,6 +88,11 @@ static int modulates(int n)
 #define RING 16384
 static int16_t ring[RING][2];
 static volatile unsigned r_head, r_tail;   /* written here / read by the host thread */
+/* AMI68X_WHDSTATS: host callbacks that ran short, the samples of silence they
+ * played, samples dropped with the ring full, the ring's fill at each frame */
+static volatile unsigned st_short, st_silence, st_started;
+static unsigned st_dropped, st_fill_n, st_fill_max;
+static uint64_t st_fill_sum;
 static int host_on;
 static FILE *wav;
 static uint32_t wav_frames;
@@ -116,10 +124,21 @@ static void host_cb(void *ud, Uint8 *stream, int len)
     int16_t *o = (int16_t *)stream;
     int n = len / 4;
     unsigned t = __atomic_load_n(&r_tail, __ATOMIC_ACQUIRE), h = __atomic_load_n(&r_head, __ATOMIC_ACQUIRE);
+    /* the emulation makes a frame of samples at a time (20 ms) and the host
+     * asks for a buffer at a time: play only with three buffers waiting, and
+     * after running dry wait for them again, so the two rhythms never meet
+     * on an empty ring; too far ahead (the two clocks drift apart), drop the
+     * excess, so the delay stays near the target */
+    static int playing;
+    unsigned have_n = h - t, target = 3u * (unsigned)n;
+    if (!playing && have_n >= target) playing = 1;
+    if (playing && have_n > 3 * target) t = h - target;
+    int miss = 0;
     for (int i = 0; i < n; i++) {
-        if (t != h) { o[2 * i] = ring[t % RING][0]; o[2 * i + 1] = ring[t % RING][1]; t++; }
-        else o[2 * i] = o[2 * i + 1] = 0;          /* behind: silence */
+        if (playing && t != h) { o[2 * i] = ring[t % RING][0]; o[2 * i + 1] = ring[t % RING][1]; t++; }
+        else { o[2 * i] = o[2 * i + 1] = 0; miss++; }   /* behind: silence */
     }
+    if (miss && playing) { st_short++; st_silence += (unsigned)miss; playing = 0; }   /* not the wait at the start */
     __atomic_store_n(&r_tail, t, __ATOMIC_RELEASE);
 }
 #endif
@@ -133,7 +152,8 @@ static void put(int16_t l, int16_t r)
     }
     if (!host_on) return;
     unsigned h = r_head, t = __atomic_load_n(&r_tail, __ATOMIC_ACQUIRE);
-    if (h - t >= RING - 1) return;                 /* the host is behind (or time ran fast): dropped */
+    if (h - t >= RING - 1) { st_dropped++; return; }   /* the host is behind (or time ran fast): dropped */
+    st_started = 1;
     ring[h % RING][0] = l; ring[h % RING][1] = r;
     __atomic_store_n(&r_head, h + 1, __ATOMIC_RELEASE);
 }
@@ -226,20 +246,20 @@ void whd_paula_run(uint64_t now)
     if (!R) return;
     while (done < now) {
         /* the next output sample: out_frac counts cycles * rate */
-        uint64_t need = (CPU_HZ - out_frac + rate - 1) / rate;   /* cycles to it */
+        uint64_t need = (CPU_HZ - out_frac + orate - 1) / orate;   /* cycles to it */
         if (need == 0) need = 1;
         if (done + need > now) {                   /* not there yet */
             uint64_t k = now - done;
             uint32_t cc = (uint32_t)(((done + k) >> 1) - (done >> 1));
             for (int n = 0; n < 4; n++) chan_run(n, cc);
-            out_frac += k * rate;
+            out_frac += k * orate;
             done = now;
             break;
         }
         uint32_t cc = (uint32_t)(((done + need) >> 1) - (done >> 1));
         for (int n = 0; n < 4; n++) chan_run(n, cc);
         done += need;
-        out_frac = out_frac + need * rate - CPU_HZ;
+        out_frac = out_frac + need * orate - CPU_HZ;
         int32_t a = 0, b = 0;
         for (int n = 0; n < 4; n++) {
             if (modulates(n)) continue;                /* a modulator is not heard */
@@ -289,6 +309,7 @@ void whd_paula_setup(void)
         dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);   /* SDL converts to the host's rate */
         if (dev) {
             host_on = 1;
+            if (have.samples) host_n = have.samples;
             SDL_PauseAudioDevice(dev, 0);
         }
     }
@@ -316,4 +337,33 @@ uint64_t whd_paula_next(void)
         if (t < best) best = t;
     }
     return best;
+}
+
+/* once a frame: the host's audio clock and the clock the emulation keeps
+ * time with drift apart (a sound card off by 0.1% drains or fills the ring
+ * by 44 samples a second), so the rate the ring is filled at follows its
+ * fill, up to 0.5% either way, around three host buffers; sound for a WAV
+ * stays at the exact rate. Also the fill for AMI68X_WHDSTATS */
+void whd_paula_frame(void)
+{
+    if (!host_on) return;
+    unsigned f = r_head - __atomic_load_n(&r_tail, __ATOMIC_ACQUIRE);
+    st_fill_sum += f; st_fill_n++;
+    if (f > st_fill_max) st_fill_max = f;
+    if (wav || !st_started) return;
+    fill_avg = fill_avg < 0 ? f : fill_avg * 0.95 + f * 0.05;
+    double target = 3.5 * host_n, err = (target - fill_avg) / target;
+    if (err > 1) err = 1;
+    if (err < -1) err = -1;
+    orate = (int)(rate * (1 + 0.005 * err) + 0.5);
+}
+
+void whd_paula_stats(FILE *o)
+{
+    if (!host_on) { fprintf(o, "  audio: not to the host (AMI68X_AUDIO=none or no device)\n"); return; }
+    double ms = 1000.0 / rate;
+    fprintf(o, "  audio: %d Hz; latency (samples waiting) %.0f ms on average, %.0f ms at most\n", rate,
+            st_fill_n ? (double)st_fill_sum / st_fill_n * ms : 0.0, st_fill_max * ms);
+    fprintf(o, "  audio: %u underruns (%.0f ms of silence put in), %u samples dropped (ring full)\n",
+            st_short, st_silence * ms, st_dropped);
 }
