@@ -146,6 +146,7 @@ typedef struct {
     char    *custom_str;             /* Custom/K */
     char     slavedir[4096];         /* host directory of the Slave file */
     char     data[4096];             /* host data directory */
+    int      data_ro;                /* Data= was an archive: read-only (whd_vfs.c) */
     char     save[4096];             /* SavePath + SaveDir, "" = none */
     uint32_t ioerr;                  /* WHDLTAG_IOERR_GET */
     uint32_t cacr, cpu;              /* resload_SetCACR / SetCPU settings */
@@ -164,6 +165,8 @@ int  whd_code_ok(uint32_t pc);
 int  whd_wait_irq(struct cpu *c);                            /* STOP: 1 when an interrupt may have come */
 /* whd_chips.c: the clock, VBL, CIAs, keyboard (M5) */
 void whd_chips_setup(void);
+int whd_vfs_is_archive(const char *path);                     /* Data= an LhA/Zip file */
+int whd_vfs_open(const char *path, char *dir, size_t n);      /* unpacked into a temp dir: 0 = done */
 void whd_display_setup(void);                                /* M6: copper, bitplanes, sprites, the window */
 void whd_display_line(int line);                             /* a line has gone by (0-312) */
 void whd_display_frame(void);                                /* the end of a frame */

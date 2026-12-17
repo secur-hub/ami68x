@@ -159,36 +159,85 @@ int png_write_rgb(const char *path, int w, int h, const uint32_t *rgb)
 #include <mach-o/dyld.h>
 #endif
 
-int host_spawn_self(const char *const *args, int n, const char *cwd)
+static int self_path(char *self, size_t n)
 {
-    char self[PATH_MAX];
 #ifdef __APPLE__
-    uint32_t sz = sizeof self;
-    if (_NSGetExecutablePath(self, &sz)) return -1;
+    uint32_t sz = (uint32_t)n;
+    return _NSGetExecutablePath(self, &sz) ? -1 : 0;
 #else
-    ssize_t l = readlink("/proc/self/exe", self, sizeof self - 1);
+    ssize_t l = readlink("/proc/self/exe", self, n - 1);
     if (l <= 0) return -1;
     self[l] = 0;
+    return 0;
 #endif
+}
+
+static pid_t spawn(const char *const *args, int n, const char *cwd, int detach)
+{
+    char self[PATH_MAX];
+    if (self_path(self, sizeof self)) return -1;
     char **av = calloc((size_t)n + 2, sizeof *av);
     if (!av) return -1;
     av[0] = self;
     for (int i = 0; i < n; i++) av[i + 1] = (char *)args[i];
-    /* two forks: the program is the grandchild, adopted by init, so no
-       zombie is left for ami68x to wait for */
+    /* detached: two forks, the program is the grandchild, adopted by init,
+       so no zombie is left for ami68x to wait for */
     pid_t p = fork();
-    if (p < 0) { free(av); return -1; }
     if (p == 0) {
-        if (fork() == 0) {
+        if (!detach || fork() == 0) {
             if (cwd && chdir(cwd)) _exit(127);
             execv(self, av);
             _exit(127);
         }
         _exit(0);
     }
-    int st;
-    waitpid(p, &st, 0);
     free(av);
-    return 0;
+    if (p > 0 && detach) { int st; waitpid(p, &st, 0); }
+    return p;
+}
+
+int host_spawn_self(const char *const *args, int n, const char *cwd)
+{
+    return spawn(args, n, cwd, 1) > 0 ? 0 : -1;
+}
+
+int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t *h)
+{
+    pid_t p = spawn(args, n, cwd, 0);
+    *h = p;
+    return p > 0 ? 0 : -1;
+}
+
+int host_spawn_ended(intptr_t h, int *code)
+{
+    int st = 0;
+    pid_t r = waitpid((pid_t)h, &st, WNOHANG);
+    if (r == 0) return 0;
+    *code = r > 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    return 1;
 }
 #endif
+
+#include <dirent.h>
+#include <sys/stat.h>
+
+void host_rm_tree(const char *p)
+{
+    struct stat st;
+    if (stat(p, &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(p);
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            char q[8192];
+            snprintf(q, sizeof q, "%s/%s", p, de->d_name);
+            host_rm_tree(q);
+        }
+        if (d) closedir(d);
+        rmdir(p);
+    } else {
+        chmod(p, 0644);
+        remove(p);
+    }
+}

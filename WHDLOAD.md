@@ -267,7 +267,8 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | **M6** ✅ | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM, dual playfield), sprite, fotogramma SDL, identità ECS (§14) | `tests/whd/display.s` fotografato e controllato pixel per pixel |
 | **M7** ✅ | tempi del blitter (`BBUSY`, interrupt `BLIT`), Paula audio DMA, joystick, gamepad e mouse (§15) | `tests/whd/blitpaula.s`; il WAV misurato |
 | **M8** ✅ | demo vere da Aminet; i cicli del 68000; matrice di compatibilità; icone `WHDLoad` dal Workbench e dalla Shell (§16) | `blitpaula.s` misura i cicli; un'icona con i tooltype lanciata dall'host, dal Workbench e dalla Shell |
-| poi | AGA, `Data=` come archivio LhA/Zip, giochi su immagini disco, JIT nel modo WHDLoad, `resload_Protect*`, `ADKCON`, kickemu con la ROM dell'utente | |
+| dopo M8 ✅ | `Data=` come archivio LhA/Zip; giochi installati su immagini disco (§17) | prove QA 6300-6448, 6600, 6610; un HDF di `tools/mkadf.py` |
+| poi | AGA, JIT nel modo WHDLoad, `resload_Protect*`, `ADKCON`, kickemu con la ROM dell'utente | |
 
 M1-M3 non hanno bisogno dei chip custom e danno già un sottosistema
 provato. M4-M7 sono il grosso. Propongo di cominciare da M1.
@@ -801,3 +802,44 @@ Per fare la prova: un 68000 più lento del 12% fa fallire `blitpaula.s`, un
 `WHDLoad` non riconosciuto fa fallire le prove dal Workbench e dalla Shell.
 In locale, il doppio clic sull'icona nel vero Workbench 3.1 di un HDF ha
 avviato il gioco con i suoi tooltype.
+
+## 17. Dopo M8: archivi come dati, giochi su immagini disco
+
+Codice: `src/whd_vfs.c` (gli archivi), il comando `WHDLoad` in fondo a
+`src/os_dos.c` (le immagini disco), `host_spawn_self_h`,
+`host_spawn_ended` e `host_rm_tree` in `src/util.c` e `src/win32.c`.
+
+**`Data=` come archivio.** Come il VFS di WHDLoad, `Data=gioco.lha` o
+`Data=gioco.zip` (anche la `CurrentDir` dello Slave) è un archivio invece di
+una cartella. ami68x lo spacchetta una volta, all'avvio, in una cartella
+temporanea dell'host, che diventa la cartella dei dati e viene cancellata
+all'uscita; tutte le funzioni resload restano quelle di sempre. I dati sono
+in sola lettura: senza `SavePath` una scrittura o una cancellazione fallisce
+con `ERROR_DISK_WRITE_PROTECTED` (214), come in WHDLoad. Gli LhA passano da
+`src/lha.c` (`-lh0-`, `-lh5-`, `-lh6-`, `-lh7-`); gli Zip possono essere
+memorizzati o compressi con deflate, decodificato da un decompressore
+scritto qui seguendo l'RFC 1951, con il CRC-32 di ogni file controllato.
+Nomi assoluti o con `..` non vengono scritti.
+
+**Giochi su immagini disco.** Un gioco installato in un HDF o in un ADF non
+è raggiungibile dall'altro ami68x, e due programmi che scrivono sulla stessa
+immagine la rovinerebbero. Il comando `WHDLoad` di ami68x allora copia la
+cartella del gioco (quella dell'icona, o la cartella corrente nella Shell)
+in una cartella temporanea dell'host (al massimo 512 MB), avvia lì l'altro
+ami68x e aspetta che finisca con `Delay()` di mezzo secondo, così il
+Workbench resta vivo; poi rimette sull'immagine i file nuovi o cambiati
+(salvataggi, punteggi) e cancella quelli che il gioco ha cancellato. I file
+non toccati non vengono riscritti.
+
+Test:
+
+- la suite QA: 307 passate, 0 fallite, 17 rimandate (la memoria ombra e il
+  bit `d`, che sull'host non hanno senso); le 50 nuove sono quelle con
+  `Data=data.lha` e `Data=data.zip` del pacchetto DEV, comprese le due
+  scritture che devono fallire con 214;
+- il decompressore deflate su archivi fatti da Python ai livelli 0-9 (file
+  vuoti, casuali, ripetitivi, sottocartelle) e su uno danneggiato;
+- un HDF fatto da `tools/mkadf.py` con la cartella del gioco: avviato con
+  `ami68x -w WHDLoad DH0:Gioco/Game` (il messaggio del Workbench) e dalla
+  Shell (`CD DH0:Gioco` + `WHDLoad Slave=...`); il fotogramma salvato dal
+  gioco torna sull'HDF, letto con `xdftool`, e il filesystem resta integro.

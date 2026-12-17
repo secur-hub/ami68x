@@ -156,6 +156,23 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd icon: ami68x ${cmd%% *} ... (tool types, Custom1=2)"
             else echo "FAIL whd icon: ami68x $cmd (exit $rc): $got"; echo "$out"; status=1; fi
         done
+        # the game on a disk image (an HDF by tools/mkadf.py): copied to the host, run, and
+        # what it wrote (here the frame saved) put back on the image; read with xdftool
+        for t in "-w WHDLoad DH0:Gioco/Game" "./shellcmd CD DH0:Gioco + WHDLoad Slave=display.slave Custom1=2"; do
+            rm -f "$W/g.hdf" "$W/shot.bmp"
+            python3 tools/mkadf.py "$W/g.hdf" -n Giochi --size 4194304 "$W/game=Gioco" >/dev/null
+            out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 60 "$OLDPWD/ami68x" -n -M DH0=g.hdf $t 2>&1); rc=$?
+            if ! command -v xdftool >/dev/null; then
+                [ $rc = 0 ] && echo "ok   whd icon on an HDF: ami68x ${t%% *} ... (exit 0; no xdftool to read it back)" \
+                            || { echo "FAIL whd icon on an HDF: ami68x $t (exit $rc)"; echo "$out"; status=1; }
+                continue
+            fi
+            xdftool "$W/g.hdf" read Gioco/shot.bmp "$W/shot.bmp" >/dev/null 2>&1
+            got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF 2>&1)
+            clean=$(xdftool "$W/g.hdf" fsck 2>&1 | grep -c "Filesystem is clean")
+            if [ $rc = 0 ] && [ "$got" = ok ] && [ "$clean" = 1 ]; then echo "ok   whd icon on an HDF: ami68x ${t%% *} ... (copied back, the disk clean)"
+            else echo "FAIL whd icon on an HDF: ami68x $t (exit $rc, clean $clean): $got"; echo "$out"; status=1; fi
+        done
     fi
     # M7: blitpaula.s, the CPU's cycles, the blitter's time, Paula's audio DMA (the WAV measured), joystick and mouse
     cp tests/whd/blitpaula.s "$W"/

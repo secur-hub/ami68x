@@ -24,5 +24,11 @@ int png_write_rgb(const char *path, int w, int h, const uint32_t *rgb);
  * arguments (args[0..n-1], after the program's own name) in the directory
  * cwd; ami68x does not wait for it. 0 = started */
 int host_spawn_self(const char *const *args, int n, const char *cwd);
+/* the same, with *h to ask about it: host_spawn_ended gives 1 once it has
+ * ended (*code = its exit code), 0 while it runs */
+int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t *h);
+int host_spawn_ended(intptr_t h, int *code);
+/* a host directory and everything in it removed */
+void host_rm_tree(const char *path);
 
 #endif

@@ -1258,10 +1258,12 @@ tradotta inline.
    access fault, FullChip), il VBL, i CIA, la tastiera, l'immagine in una
    finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), il
    blitter con i suoi tempi, il suono della Paula, joystick, gamepad e
-   mouse, sui cicli di un 68000 vero: 257 prove della suite QA di WHDLoad
+   mouse, sui cicli di un 68000 vero: 307 prove della suite QA di WHDLoad
    passate, e alcune demo di Aminet girano. L'icona di un gioco installato
    si apre dal Workbench (doppio clic) o con `ami68x --whdload Gioco.info`:
-   i suoi tooltype sono le opzioni, e il gioco parte in un altro ami68x.
+   i suoi tooltype sono le opzioni, e il gioco parte in un altro ami68x,
+   anche da un HDF o un ADF. I dati possono essere un archivio
+   (`Data=gioco.lha` o `.zip`).
 
 ## Struttura
 
@@ -1300,6 +1302,7 @@ src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra
 src/whd_paula.c      WHDLoad: audio DMA della Paula
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
+src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/cputime.c        cicli 68000 delle istruzioni (l'orologio del modo WHDLoad)
 src/display_sdl.c    finestre native, input e message box con SDL2

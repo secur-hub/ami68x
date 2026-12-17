@@ -481,7 +481,9 @@ int main(int argc, char **argv)
     int err = 0;
     uint32_t seglist = on_device ? dos_boot_seglist(prog, 0)
                      : dos_is_whdload_name(prog) ? dos_whdload_seglist() : load_seg(progpath, &err);
-    if (seglist && !on_device && dos_deferred_assigns()) seglist = dos_boot_seglist(NULL, seglist);
+    int wb_on_disk = 0;                           /* -w prog DF0:file: its WBArg lock comes from the disk */
+    for (int k = i + 1; wb && nmount && k < argc; k++) if (strchr(argv[k], ':')) wb_on_disk = 1;
+    if (seglist && !on_device && (dos_deferred_assigns() || wb_on_disk)) seglist = dos_boot_seglist(NULL, seglist);
     if (!seglist) {
         fprintf(stderr, "ami68x: %s: %s (error %d)\n", prog,
                 err == 121 ? "not an AmigaOS executable" : err == 103 ? "out of memory" : "cannot load", err);

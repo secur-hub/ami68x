@@ -737,6 +737,12 @@ int whd_run(int argc, char **argv)
     if (data) join(w->data, sizeof w->data, w->slavedir, data);
     else if (s->currentdir) join(w->data, sizeof w->data, w->slavedir, s->currentdir);
     else memcpy(w->data, w->slavedir, sizeof w->data);
+    if (whd_vfs_is_archive(w->data)) {             /* Data=game.lha / game.zip: WHDLoad's VFS */
+        char arc[4096];
+        memcpy(arc, w->data, sizeof arc);
+        if (whd_vfs_open(arc, w->data, sizeof w->data)) return 20;
+        w->data_ro = 1;
+    }
     if (savepath) {
         char sp[4096];
         if (!strcasecmp(savepath, "T:") || !strncasecmp(savepath, "T:", 2)) {   /* the Amiga's T: is a host temp dir */

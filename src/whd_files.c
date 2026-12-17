@@ -299,6 +299,7 @@ int whd_GetFileSize(cpu_t *c)
 static uint32_t write_path(const char *name, char *out, size_t n, int *exists)
 {
     const char *dir = *g_whd.save ? g_whd.save : g_whd.data;
+    if (!*g_whd.save && g_whd.data_ro) return WERR_DISK_WRITE_PROT;   /* an archive (VFS), as in WHDLoad */
     if (*g_whd.save) {
         char tmp[8192];
         snprintf(tmp, sizeof tmp, "%s", g_whd.save);
@@ -390,7 +391,8 @@ int whd_DeleteFile(cpu_t *c)
     uint32_t err;
     struct stat st;
     int r = resolve(*g_whd.save ? g_whd.save : g_whd.data, name, host, sizeof host);
-    if (r != 1 || stat(host, &st) != 0) err = *g_whd.save ? 0 : WERR_OBJECT_NOT_FOUND;   /* SavePath: nothing to delete is fine */
+    if (!*g_whd.save && g_whd.data_ro) err = WERR_DISK_WRITE_PROT;
+    else if (r != 1 || stat(host, &st) != 0) err = *g_whd.save ? 0 : WERR_OBJECT_NOT_FOUND;   /* SavePath: nothing to delete is fine */
     else if (S_ISDIR(st.st_mode))
         /* directories are not deleted; the error is the one WHDLoad's QA
          * suite expects, with the directory cache of WHDLF_Examine or without */

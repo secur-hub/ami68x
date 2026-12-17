@@ -35,7 +35,7 @@ static void cmd_quote(char *out, size_t max, size_t *o, const char *a)
     out[*o] = 0;
 }
 
-int host_spawn_self(const char *const *args, int n, const char *cwd)
+static int spawn(const char *const *args, int n, const char *cwd, HANDLE *proc)
 {
     char self[MAX_PATH];
     DWORD l = GetModuleFileNameA(NULL, self, sizeof self);
@@ -50,8 +50,28 @@ int host_spawn_self(const char *const *args, int n, const char *cwd)
     si.cb = sizeof si;
     if (!CreateProcessA(self, line, NULL, NULL, FALSE, 0, NULL, cwd, &si, &pi)) return -1;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (proc) *proc = pi.hProcess;
+    else CloseHandle(pi.hProcess);
     return 0;
+}
+
+int host_spawn_self(const char *const *args, int n, const char *cwd) { return spawn(args, n, cwd, NULL); }
+
+int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t *h)
+{
+    HANDLE p = NULL;
+    int r = spawn(args, n, cwd, &p);
+    *h = (intptr_t)p;
+    return r;
+}
+
+int host_spawn_ended(intptr_t h, int *code)
+{
+    if (WaitForSingleObject((HANDLE)h, 0) != WAIT_OBJECT_0) return 0;
+    DWORD c = 0;
+    *code = GetExitCodeProcess((HANDLE)h, &c) ? (int)c : -1;
+    CloseHandle((HANDLE)h);
+    return 1;
 }
 
 /* --- memory --- */

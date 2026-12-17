@@ -32,7 +32,6 @@ def later(nums, why):
 later([5611, 5612, 5613, 5614, 5631, 5632, 5633, 5634], "WHDLoad's shadow memory (Private8/9): not in ami68x")
 later([5710, 5711, 5720, 5721, 5722, 5723, 5724, 5725, 5726],
       "the 'd' protection bit and WHDLoad's write cache flush (FCFLUSH): nothing like them on the host")
-later(list(range(6300, 6449)) + [6600, 6610], "Data= as an LhA/Zip archive (VFS): later")
 
 REASONS = {}
 
@@ -63,6 +62,8 @@ def run(ami, qa, work, only):
     for n in ("QA.Slave", "QADC.Slave"):
         shutil.copy(os.path.join(qa, n), work)
     shutil.copytree(os.path.join(qa, "data"), os.path.join(work, "data"))
+    for n in ("data.lha", "data.zip"):                                  # Data= as an archive (VFS)
+        shutil.copy(os.path.join(qa, n), work)
     os.makedirs(os.path.join(work, "data", "dir"), exist_ok=True)       # an empty directory, as in data.lha
     pw = os.path.join(work, "data", "protected_write")                  # qa.pl: protect ... w sub
     os.chmod(pw, os.stat(pw).st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
