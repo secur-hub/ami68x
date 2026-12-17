@@ -2,11 +2,18 @@
 
 # WHDLoad in ami68x: audit e progetto
 
-Stato: **M1 e M2 fatte**: lettura e controllo dello Slave
-(`ami68x --whdinfo`, paragrafo 8) e modo `--whdload` senza chip, con le
-funzioni resload (paragrafo 10); il resto è progetto. Questo documento confronta
-l'architettura di ami68x con quello che WHDLoad fa e chiede, e propone come
-arrivarci a piccoli passi, ognuno con i suoi test.
+Stato: **fatto**. Tutte le parti della roadmap (§7) ci sono, da M1 a M8 e
+quelle dopo: i giochi e le demo installati con WHDLoad girano con
+`ami68x --whdload` o con un doppio clic sull'icona, con i chip custom, i
+CIA, l'audio, l'AGA, kickemu, lo scorrimento fluido e la barra della
+finestra che salva e carica lo stato (§25). Come si usa, con gli
+screenshot: [README](README.md#giochi-e-demo-whdload).
+
+Questo documento è nato come audit e progetto: confronta l'architettura di
+ami68x con quello che WHDLoad fa e chiede, e propone come arrivarci a
+piccoli passi, ognuno con i suoi test. I paragrafi 1-7 descrivono ami68x
+com'era prima di cominciare; dal paragrafo 8 in poi ogni parte fatta, con
+le sue prove.
 
 ## 1. Che cos'è ami68x oggi (risposta breve)
 

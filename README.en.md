@@ -4,7 +4,8 @@
 
 # ami68x — Run Amiga Native on Windows and macOS X on Intel
 
-ami68x runs AmigaOS 68k programs (*hunk* executables) directly on Linux x86-64.
+ami68x runs AmigaOS 68k programs (*hunk* executables) directly on Windows, macOS and Linux (x86-64), and runs games and demos
+installed with WHDLoad too ([further down](#whdload-games-and-demos)).
 It does not emulate a whole Amiga the way UAE does: it works like Rosetta on the Mac.
 
 * the **program's 68k code** is translated into native x86-64 code (JIT);
@@ -26,6 +27,90 @@ It does not emulate a whole Amiga the way UAE does: it works like Rosetta on the
           ▼                                ▼
       CPU x86-64                    filesystem / terminale Linux
 ```
+
+## WHDLoad games and demos
+
+| Oscar AGA (A1200), with the window's bar | The Addams Family |
+|---|---|
+| ![Oscar AGA with the window's bar](docs/whd-toolbar.png) | ![The Addams Family](docs/whd-addams.png) |
+
+| North & South (the user's Kickstart 1.3) | Italian Another World: the code wheel (the user's Kickstart 1.3) |
+|---|---|
+| ![North & South](docs/whd-northsouth.png) | ![Another World](docs/whd-anotherworld.png) |
+
+Games and demos installed with WHDLoad (the directory with the Slave, the
+data and the icon, as the installs from whdload.de) start in ami68x without
+WHDLoad: the resload functions, the CPU on the cycles of a real 68000, the
+custom chips (copper, bitplanes, sprites, blitter, Paula audio) and the
+CIAs are ami68x's own. WHDLoad's code is not needed and not included. All
+324 tests of the WHDLoad QA suite pass. The design and every detail are in
+[WHDLOAD.en.md](WHDLOAD.en.md).
+
+```sh
+ami68x --whdload OscarAGA/OscarAGA.Slave        # the Slave
+ami68x --whdload OscarAGA/OscarAGA.info         # the icon: its tool types are the options
+ami68x --whdload Game.slave Data=game.lha Custom1=1 NTSC
+ami68x --whdinfo Game.slave                     # what it asks for: memory, keys, Kickstart
+```
+
+On Windows `ami68x.exe --whdload C:\Games\OscarAGA\OscarAGA.Slave`, or a
+double click on the game's icon from the Workbench, on an HDF or an ADF
+too: the game opens in its own window.
+
+**The window's bar.** At the top of the game's window there are **Save
+state**, **Load state** and **Full screen (F12)**. The state (memory, CPU,
+chips, CIAs, copper, audio) goes to a file next to the Slave
+(`OscarAGA.state`), one per game, and stays from one game to the next; a
+game started from a disk image takes it back onto the image at the end.
+The files the game writes itself (high scores, saved games) stay apart; a
+state of another game or of another version of ami68x is refused, and the
+game goes on. In full screen the bar goes away.
+
+| Key | What it does |
+|---|---|
+| `F12` or `Alt+Return` | full screen (at 50 Hz, when the display allows it) and back to the window |
+| `F11` | frees the mouse the game has taken, to reach the bar's buttons; a click in the window takes it again |
+| the Slave's quit key (`F10` when it names none; `Num *` for Another World) or closing the window | quits the game; `QuitKey=` changes it |
+| arrows, `Ctrl`, right `Alt` | joystick, fire and second button: always on Windows, elsewhere with the `JoyKeys` option; `NoJoyKeys` leaves them to the keyboard |
+| gamepad | joystick, or 7-button CD32 joypad |
+| mouse | the Amiga mouse on port 0 |
+
+**Options**, as the icon's tool types or on the command line: `AGA` and
+`ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
+`PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `JoyKeys` and
+`NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
+a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
+
+**Kickstart.** Slaves that ask for the Kickstart (kickemu, as North & South
+and Another World) use the user's ROM, from `~/.ami68x/Kickstarts` (on
+Windows `%USERPROFILE%\.ami68x\Kickstarts`), from a directory named with
+`AMI68X_KICKSTARTS` or from the Workbench's `DEVS:Kickstarts`. WHDLoad's
+name (`kick34005.A500`) and Amiga Forever's (`amiga-os-130.rom`, encrypted
+with `rom.key` too) both work. ami68x contains no Kickstart and downloads
+none.
+
+**Tried**: The Addams Family, Oscar AGA, North & South, Another World (the
+Italian one asks for the code wheel: the Slave removes it only from the
+French and English versions), the demos "Announce" by Lemon, "Electrons at
+Work" by TEK, "Coma" by Rebels, "Elysium" by Sanity, "Captured Dreams" by
+TBL (AGA). The machine: OCS, ECS and AGA (8 planes, 256 colors in 24 bits,
+HAM8, wide sprites, scan doubling), PAL and NTSC, 31 kHz modes; RNC,
+Imploder, TPWM, Crunch-Mania decrunchers; `resload_Delta`;
+`resload_Protect*`. Scrolling is smooth: on a 50 or 100 Hz display the
+emulation follows the vertical sync, on a 60 Hz display full screen goes
+to 50 Hz. `AMI68X_WHDSTATS=1` prints speed, late frames and audio on
+quitting.
+
+### Workbench games
+
+| MiniArcanoid, WBsteroids and Workbench Army (Aminet), in Workbench windows |
+|---|
+| ![MiniArcanoid, WBsteroids, Workbench Army](docs/wb-giochi.png) |
+
+These games do not use WHDLoad: they run in a Workbench window but read
+the mouse and the joystick on the CIAs themselves and open
+lowlevel.library. ami68x serves them outside the WHDLoad mode too (see
+"CIAs, game ports and Workbench games" further down).
 
 ## Windows: Intuition on SDL
 
@@ -964,8 +1049,8 @@ with `-A FONTS=<its fonts folder>`. Test: `tests/vbcc/hardware.s`.
 | What it emulates | the whole Amiga: CPU, custom chips, Kickstart | the CPU only |
 | Operating system | original Kickstart/Workbench, emulated | reimplemented natively |
 | Files | virtual disk / mounted directory | host files, Amiga paths mapped |
-| Window | emulated Amiga screen | the terminal (CLI) |
-| Games/demos that use the hardware | ✅ | ❌ (reported with a clear message) |
+| Window | emulated Amiga screen | native host windows (SDL), or the terminal for CLI programs |
+| Games/demos that use the hardware | ✅ | ✅ the ones installed with WHDLoad (chips emulated just for them); ❌ the ones that boot from a floppy without WHDLoad (reported with a clear message) |
 | "System-friendly" programs | ✅ | ✅ faster and integrated with the host |
 
 ## How it works
@@ -1082,6 +1167,9 @@ make                  # with SDL2 (libsdl2-dev) the windows work
                Aminet; repeated, the following sets are fallbacks (also
                AMI68X_ICONS, the sets separated by ';')
   -z N         window scale (default 2)
+
+./ami68x --whdload Game.slave|Game.info [WHDLoad options]   a WHDLoad game
+./ami68x --whdinfo Game.slave                               what the Slave asks for
 ```
 
 ### On Windows
@@ -1094,6 +1182,7 @@ tasks run on fibers, and Amiga memory is reserved with `VirtualAlloc`.
 ```
 C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
 C:\Amiga> ami68x.exe -A LIBS=C:\Amiga\libs program
+C:\Amiga> ami68x.exe --whdload C:\Games\OscarAGA\OscarAGA.Slave
 ```
 
 RAM: lives in the Windows temporary folder (`%TEMP%\ami68x-ram-0`), ENV: and the
@@ -1194,6 +1283,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, strings | checksums identical to Python, to vamos/Musashi and to native x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | the `vc` frontend launches the compiler, assembler and linker by itself, as child processes, and deletes the temporary files; the resulting executable runs under ami68x | output identical to the one computed in Python; the whole compilation takes about 35 ms |
 | **vbcc + C library** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | an ordinary C program with `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` and `double` (via `-lmieee`) compiled by `vc` for 68000 | correct output; floating-point calculations go through `mathieeedoubbas`/`mathieeedoubtrans`, that is, through the native `libm` |
+| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states), checked on the frames and the WAV | 324/324 QA tests; 153 checks |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | original Amiga binary: creates, lists, verifies and extracts archives | archives read correctly by Linux's `lha`, files identical byte for byte; 290 KB compressed in 63 ms |
 
 ```sh
@@ -1253,8 +1343,8 @@ translated inline.
   call. If
   all tasks are waiting for signals that nobody can send, ami68x reports it
   as an error.
-* **Sound:** no direct access to Paula (registers `$DFF0A0`...) and no
-  recording; AHI hooks and audio.device messages arrive when the
+* **Sound:** outside the WHDLoad mode no direct access to Paula
+  (registers `$DFF0A0`...) and no recording; AHI hooks and audio.device messages arrive when the
   program calls the system, so a program that computes without ever
   calling it receives them late. Datatypes do not save (`SaveDTObjectA`),
   no animations or text.
@@ -1266,9 +1356,12 @@ translated inline.
   run with `-L`. GELs show only Bobs (no hardware sprites
   and no collisions).
 * FPU in IEEE double precision instead of 80 bits.
-* Code that accesses the hardware directly (most games and demos)
-  requires a full emulator: ami68x recognises it and says so. Of the custom
-  chips there are the registers and the blitter (for programs such as Deluxe
+* Games and demos that access the hardware directly run when they are
+  installed with WHDLoad (`--whdload`, see "WHDLoad games and demos"):
+  there all the chips are emulated, with the interpreter and the 68000's
+  cycles. Those that boot from a floppy without WHDLoad do not: ami68x
+  recognises it and says so. Outside the WHDLoad mode, of the custom chips
+  there are the registers and the blitter (for programs such as Deluxe
   Paint IV), of the CIAs what Workbench games need, not the copper,
   sprites or Paula. To
   programs that check for it, ami68x presents itself as a machine without
@@ -1279,40 +1372,9 @@ translated inline.
 1. Native ARM64 backend, for Apple Silicon macOS (today via Rosetta 2) and
    Raspberry Pi.
 2. Minimal CIA and Paula, for module players such as HippoPlayer.
-3. WHDLoad, for games installed on hard disk: design, audit and status in
-   [WHDLOAD.en.md](WHDLOAD.en.md). For now the first eight parts are there:
-   `ami68x --whdinfo Game.slave` reads and checks a Slave and prints what it
-   asks for (memory, exit key, Kickstart, configuration), and
-   `ami68x --whdload Game.slave` runs it with the resload functions (files,
-   patches, Relocate, CRC16, RNC/Imploder/TPWM/Crunch-Mania decrunchers...)
-   and the CPU as WHDLoad leaves it (exceptions, interrupts, STOP, trace,
-   access faults, FullChip), the VBL, the CIAs, the keyboard, the picture
-   in a window (copper, bitplanes, sprites, EHB, HAM, dual playfield), the
-   blitter with its timing, Paula's sound (with `ADKCON` modulation and the
-   LED's filter), joystick, gamepad and mouse, on
-   a real 68000's cycles: all 324 tests of the WHDLoad QA suite pass, and some
-   demos from Aminet run. An installed game's icon opens from the Workbench
-   (double click) or with `ami68x --whdload Game.info`: its tool types are
-   the options, and the game starts in another ami68x, also from an HDF or
-   an ADF. The data can be an archive (`Data=game.lha` or `.zip`). The
-   `resload_Protect*` and `ProtectSMC` functions, for install authors, use
-   the host's pages in place of the MMU. AGA games and demos
-   (`WHDLF_ReqAGA`, or the `AGA` option) find an A1200: 8 planes, `FMODE`,
-   256 24-bit colours, HAM8, wide sprites, scan doubling, sprites in the
-   border. With the `NTSC` option the machine is NTSC (60 Hz, the NTSC
-   clocks); the 31 kHz modes (productivity) are shown in super hires.
-   `resload_Delta` applies WDelta patches. A game controller on the host is
-   a 7-button CD32 pad (read through the hardware too, as the CD32 Slaves
-   do). Slaves that want the Kickstart
-   (kickemu) use the user's ROM, from `~/.ami68x/Kickstarts`, from
-   `AMI68X_KICKSTARTS` or from the Workbench's `DEVS:Kickstarts` (Amiga
-   Forever's encrypted ones with `rom.key` too): ami68x cannot provide it. Scrolling
-   is smooth: with a 50 or 100 Hz display the emulation follows its vertical
-   sync, and on a 60 Hz display `F12` (or `Alt+Return`) goes to 50 Hz full
-   screen; in a window there is the `Blend` option. The bar at the top of
-   the window saves and loads the game's state (in a file next to the
-   Slave, which stays from one game to the next) and goes to full screen
-   ([WHDLOAD.en.md](WHDLOAD.en.md) §25).
+3. WHDLoad: more games and demos tried (what is there already is in
+   "WHDLoad games and demos" and in [WHDLOAD.en.md](WHDLOAD.en.md)); more
+   slots for saved states.
 
 ## Structure
 

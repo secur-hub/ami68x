@@ -4,7 +4,8 @@
 
 # ami68x — Run Amiga Native on Windows and macOS X on Intel
 
-ami68x esegue programmi AmigaOS 68k (eseguibili *hunk*) direttamente su Linux x86-64.
+ami68x esegue programmi AmigaOS 68k (eseguibili *hunk*) direttamente su Windows, macOS e Linux (x86-64), e fa girare anche i giochi e
+le demo installati con WHDLoad ([più sotto](#giochi-e-demo-whdload)).
 Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
 
 * il **codice 68k del programma** viene tradotto in codice x86-64 nativo (JIT);
@@ -26,6 +27,90 @@ Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
           ▼                                ▼
       CPU x86-64                    filesystem / terminale Linux
 ```
+
+## Giochi e demo WHDLoad
+
+| Oscar AGA (A1200), con la barra della finestra | The Addams Family |
+|---|---|
+| ![Oscar AGA con la barra della finestra](docs/whd-barra.png) | ![The Addams Family](docs/whd-addams.png) |
+
+| North & South (Kickstart 1.3 dell'utente) | Another World in italiano: la ruota dei codici (Kickstart 1.3 dell'utente) |
+|---|---|
+| ![North & South](docs/whd-northsouth.png) | ![Another World](docs/whd-anotherworld.png) |
+
+I giochi e le demo installati con WHDLoad (la cartella con lo Slave, i dati
+e l'icona, come le installazioni di whdload.de) partono in ami68x senza
+WHDLoad: le funzioni resload, la CPU sui cicli di un 68000 vero, i chip
+custom (copper, bitplane, sprite, blitter, audio della Paula) e i CIA sono
+di ami68x. Il codice di WHDLoad non serve e non è incluso. Tutte le 324
+prove della suite QA di WHDLoad passano. Il progetto e ogni dettaglio sono
+in [WHDLOAD.md](WHDLOAD.md).
+
+```sh
+ami68x --whdload OscarAGA/OscarAGA.Slave        # lo Slave
+ami68x --whdload OscarAGA/OscarAGA.info         # l'icona: i suoi tooltype sono le opzioni
+ami68x --whdload Gioco.slave Data=gioco.lha Custom1=1 NTSC
+ami68x --whdinfo Gioco.slave                    # cosa chiede: memoria, tasti, Kickstart
+```
+
+Su Windows `ami68x.exe --whdload C:\Giochi\OscarAGA\OscarAGA.Slave`, oppure
+un doppio clic sull'icona del gioco dal Workbench, anche su un HDF o un ADF:
+il gioco si apre nella sua finestra.
+
+**La barra della finestra.** In cima alla finestra del gioco ci sono
+**Salva stato**, **Carica stato** e **Schermo intero (F12)**. Lo stato
+(memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo Slave
+(`OscarAGA.state`), uno per gioco, e resta fra una partita e l'altra; un
+gioco lanciato da un'immagine disco lo riporta sull'immagine alla fine. I
+file che il gioco scrive da sé (punteggi, salvataggi) restano a parte; uno
+stato di un altro gioco o di un'altra versione di ami68x viene rifiutato, e
+il gioco continua. A schermo intero la barra sparisce.
+
+| Tasto | Cosa fa |
+|---|---|
+| `F12` o `Alt+Invio` | schermo intero (a 50 Hz, se il monitor lo permette) e ritorno alla finestra |
+| `F11` | libera il mouse preso dal gioco, per arrivare ai pulsanti della barra; un clic nella finestra lo riprende |
+| il tasto d'uscita dello Slave (`F10` se non ne dice uno; `Num *` per Another World) o chiudere la finestra | esce dal gioco; `QuitKey=` lo cambia |
+| frecce, `Ctrl`, `Alt` destro | joystick, fuoco e secondo pulsante: su Windows sempre, altrove con l'opzione `JoyKeys`; `NoJoyKeys` li lascia alla tastiera |
+| gamepad | joystick, o joypad CD32 a 7 tasti |
+| mouse | il mouse Amiga sulla porta 0 |
+
+**Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
+`ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
+`PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `JoyKeys` e
+`NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
+un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
+
+**Kickstart.** Gli Slave che chiedono il Kickstart (kickemu, come North &
+South e Another World) usano la ROM dell'utente, da
+`~/.ami68x/Kickstarts` (su Windows `%USERPROFILE%\.ami68x\Kickstarts`), da
+una cartella indicata con `AMI68X_KICKSTARTS` o dalla `DEVS:Kickstarts` del
+Workbench. Vanno bene il nome di WHDLoad (`kick34005.A500`) e quelli di
+Amiga Forever (`amiga-os-130.rom`, anche cifrate con `rom.key`). ami68x non
+contiene Kickstart e non ne scarica.
+
+**Provati**: The Addams Family, Oscar AGA, North & South, Another World
+(l'italiano chiede la ruota dei codici: lo Slave la toglie solo alle
+versioni francese e inglese), le demo "Announce" dei Lemon, "Electrons at
+Work" dei TEK, "Coma" dei Rebels, "Elysium" dei Sanity, "Captured Dreams"
+dei TBL (AGA). La macchina: OCS, ECS e AGA (8 piani, 256 colori a 24 bit,
+HAM8, sprite larghi, scan doubling), PAL e NTSC, modi a 31 kHz;
+decompressori RNC, Imploder, TPWM, Crunch-Mania; `resload_Delta`;
+`resload_Protect*`. Lo scorrimento è liscio: su un monitor a 50 o 100 Hz
+l'emulazione segue la sincronia verticale, su un monitor a 60 Hz lo schermo
+intero passa a 50 Hz. `AMI68X_WHDSTATS=1` stampa all'uscita velocità,
+fotogrammi in ritardo e audio.
+
+### I giochi del Workbench
+
+| MiniArcanoid, WBsteroids e Workbench Army (Aminet), nelle finestre del Workbench |
+|---|
+| ![MiniArcanoid, WBsteroids, Workbench Army](docs/wb-giochi.png) |
+
+Questi giochi non usano WHDLoad: girano in una finestra del Workbench ma
+leggono da sé il mouse e il joystick sui CIA e aprono lowlevel.library.
+ami68x li serve anche fuori dal modo WHDLoad (vedi "CIA, porte di gioco e
+giochi del Workbench" più sotto).
 
 ## Finestre: Intuition su SDL
 
@@ -964,8 +1049,8 @@ con `-A FONTS=<cartella dei suoi font>`. Prova: `tests/vbcc/hardware.s`.
 | Cosa emula | tutto l'Amiga: CPU, chip custom, Kickstart | solo la CPU |
 | Sistema operativo | Kickstart/Workbench originali, emulati | reimplementato nativamente |
 | File | disco virtuale / directory montata | file dell'host, percorsi Amiga mappati |
-| Finestra | schermo Amiga emulato | il terminale (CLI) |
-| Giochi/demo che usano l'hardware | ✅ | ❌ (segnalati con un messaggio chiaro) |
+| Finestra | schermo Amiga emulato | finestre native dell'host (SDL), o il terminale per i programmi CLI |
+| Giochi/demo che usano l'hardware | ✅ | ✅ quelli installati con WHDLoad (chip emulati solo per loro); ❌ quelli che partono da un dischetto senza WHDLoad (segnalati con un messaggio chiaro) |
 | Programmi "system-friendly" | ✅ | ✅ più veloci e integrati nell'host |
 
 ## Come funziona
@@ -1082,6 +1167,9 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
                ripetuto, i set seguenti fanno da riserva (anche
                AMI68X_ICONS, i set separati da ';')
   -z N         scala delle finestre (default 2)
+
+./ami68x --whdload Gioco.slave|Gioco.info [opzioni WHDLoad]   un gioco WHDLoad
+./ami68x --whdinfo Gioco.slave                                cosa chiede lo Slave
 ```
 
 ### Su Windows
@@ -1094,6 +1182,7 @@ task Amiga girano su fiber, la memoria Amiga è riservata con `VirtualAlloc`.
 ```
 C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
 C:\Amiga> ami68x.exe -A LIBS=C:\Amiga\libs programma
+C:\Amiga> ami68x.exe --whdload C:\Giochi\OscarAGA\OscarAGA.Slave
 ```
 
 RAM: sta nella cartella temporanea di Windows (`%TEMP%\ami68x-ram-0`), ENV: e le
@@ -1194,6 +1283,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | il frontend `vc` lancia da sé, come processi figli, compilatore, assembler e linker e cancella i temporanei; l'eseguibile prodotto gira sotto ami68x | output identico a quello calcolato in Python; l'intera compilazione richiede circa 35 ms |
 | **vbcc + libreria C** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | un normale programma C con `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` e `double` (via `-lmieee`) compilato da `vc` per 68000 | output corretto; i calcoli in virgola mobile passano da `mathieeedoubbas`/`mathieeedoubtrans`, cioè dalla `libm` nativa |
+| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | la suite QA di WHDLoad (scaricata al momento del test, non nel repository) e gli Slave di prova di `tests/whd/` (CPU, chip, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, stati salvati), controllati sui fotogrammi e sul WAV | 324/324 prove QA; 153 controlli |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | binario Amiga originale: crea, elenca, verifica ed estrae archivi | archivi letti correttamente dal `lha` di Linux, file identici byte per byte; 290 KB compressi in 63 ms |
 
 ```sh
@@ -1253,8 +1343,8 @@ tradotta inline.
   di sistema successiva. Se
   tutti i task aspettano segnali che nessuno può inviare, ami68x lo segnala
   come errore.
-* **Suono:** niente accesso diretto a Paula (registri `$DFF0A0`...) né
-  registrazione; gli hook AHI e i messaggi di audio.device arrivano quando il
+* **Suono:** fuori dal modo WHDLoad niente accesso diretto a Paula
+  (registri `$DFF0A0`...) né registrazione; gli hook AHI e i messaggi di audio.device arrivano quando il
   programma chiama il sistema, quindi un programma che calcola senza mai
   chiamarlo li riceve in ritardo. I datatypes non salvano (`SaveDTObjectA`),
   niente animazioni né testo.
@@ -1266,11 +1356,13 @@ tradotta inline.
   girano con `-L`. I GEL mostrano solo i Bob (niente sprite hardware
   né collisioni).
 * FPU in doppia precisione IEEE invece che a 80 bit.
-* Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
-  richiede un emulatore completo: ami68x lo riconosce e lo dice. Dei chip
-  custom ci sono i registri e il blitter (per programmi come Deluxe Paint IV),
-  dei CIA quello che serve ai giochi del Workbench, non il copper, gli
-  sprite né Paula. Per i
+* I giochi e le demo che accedono direttamente all'hardware girano se sono
+  installati con WHDLoad (`--whdload`, vedi "Giochi e demo WHDLoad"): lì i
+  chip sono tutti emulati, con l'interprete e i cicli del 68000. Quelli che
+  partono da un dischetto di boot senza WHDLoad no: ami68x lo riconosce e
+  lo dice. Fuori dal modo WHDLoad dei chip custom ci sono i registri e il
+  blitter (per programmi come Deluxe Paint IV), dei CIA quello che serve ai
+  giochi del Workbench, non il copper, gli sprite né Paula. Per i
   programmi che lo controllano ami68x si presenta come una macchina senza
   chip custom (c'è la `draco.resource`, come sul DraCo).
 
@@ -1279,40 +1371,9 @@ tradotta inline.
 1. Backend ARM64 nativo, per macOS Apple Silicon (oggi via Rosetta 2) e
    Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
-3. WHDLoad, per i giochi installati su hard disk: progetto, audit e stato in
-   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime otto parti:
-   `ami68x --whdinfo Gioco.slave` legge e controlla uno Slave e stampa
-   quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione), e
-   `ami68x --whdload Gioco.slave` lo esegue con le funzioni resload (file,
-   patch, Relocate, CRC16, decompressori RNC/Imploder/TPWM/Crunch-Mania...)
-   e la CPU come la lascia WHDLoad (eccezioni, interrupt, STOP, trace,
-   access fault, FullChip), il VBL, i CIA, la tastiera, l'immagine in una
-   finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), il
-   blitter con i suoi tempi, il suono della Paula (anche la modulazione di
-   `ADKCON` e il filtro del LED), joystick, gamepad e
-   mouse, sui cicli di un 68000 vero: tutte le 324 prove della suite QA di WHDLoad
-   passate, e alcune demo di Aminet girano. L'icona di un gioco installato
-   si apre dal Workbench (doppio clic) o con `ami68x --whdload Gioco.info`:
-   i suoi tooltype sono le opzioni, e il gioco parte in un altro ami68x,
-   anche da un HDF o un ADF. I dati possono essere un archivio
-   (`Data=gioco.lha` o `.zip`). Le funzioni `resload_Protect*` e
-   `ProtectSMC`, per chi scrive le installazioni, usano le pagine
-   dell'host al posto dell'MMU. I giochi e le demo AGA (`WHDLF_ReqAGA`, o
-   l'opzione `AGA`) trovano un A1200: 8 piani, `FMODE`, 256 colori a 24
-   bit, HAM8, sprite larghi, scan doubling, sprite nel bordo. Con l'opzione
-   `NTSC` la macchina è NTSC (60 Hz, i clock NTSC); i modi a 31 kHz
-   (productivity) si vedono in super hires. `resload_Delta` applica le
-   patch WDelta. Un controller sull'host è un joypad CD32 a 7 tasti (anche
-   letto via hardware, come fanno gli Slave CD32). Gli Slave che vogliono il Kickstart (kickemu)
-   usano la ROM dell'utente, da `~/.ami68x/Kickstarts`, da
-   `AMI68X_KICKSTARTS` o dalla `DEVS:Kickstarts` del Workbench (anche quelle
-   cifrate di Amiga Forever con `rom.key`): ami68x non può darla. Lo
-   scorrimento è liscio: con un monitor a 50 o 100 Hz l'emulazione segue la
-   sua sincronia verticale, e su un monitor a 60 Hz `F12` (o `Alt+Invio`)
-   passa allo schermo intero a 50 Hz; in finestra c'è l'opzione `Blend`.
-   La barra in cima alla finestra salva e carica lo stato del gioco (in un
-   file accanto allo Slave, che resta fra una partita e l'altra) e passa
-   allo schermo intero ([WHDLOAD.md](WHDLOAD.md) §25).
+3. WHDLoad: più giochi e demo provati (quello che c'è già è in "Giochi e
+   demo WHDLoad" e in [WHDLOAD.md](WHDLOAD.md)); più posti per gli stati
+   salvati.
 
 ## Struttura
 

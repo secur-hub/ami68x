@@ -2,11 +2,18 @@
 
 # WHDLoad in ami68x: audit and design
 
-Status: **M1 and M2 done**: the Slave read and checked
-(`ami68x --whdinfo`, section 8) and the `--whdload` mode without chips,
-with the resload functions (section 10); the rest is design. This document compares ami68x's architecture
-with what WHDLoad does and requires, and proposes how to get there in small
-steps, each with its own tests.
+Status: **done**. All the parts of the roadmap (section 7) are there, from
+M1 to M8 and the ones after: games and demos installed with WHDLoad run
+with `ami68x --whdload` or with a double click on their icon, with the
+custom chips, the CIAs, audio, AGA, kickemu, smooth scrolling and the
+window's bar that saves and loads the state (section 25). How to use it,
+with screenshots: [README](README.en.md#whdload-games-and-demos).
+
+This document started as an audit and a design: it compares ami68x's
+architecture with what WHDLoad does and requires, and proposes how to get
+there in small steps, each with its own tests. Sections 1-7 describe
+ami68x as it was before starting; from section 8 on, each part done, with
+its tests.
 
 ## 1. What ami68x is today (short answer)
 

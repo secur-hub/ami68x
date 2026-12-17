@@ -75,6 +75,35 @@ The AmigaOS 3.1 commands from the floppy:
   ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
   ami68x.exe -M DF0=Workbench.adf DF0:C/Info
 
+Games and demos installed with WHDLoad (the directory with the Slave, the
+data and the icon, as the installs from whdload.de): they start without
+WHDLoad, which is not needed and not included; the Amiga's chips are
+emulated for them.
+
+  ami68x.exe --whdload Games\OscarAGA\OscarAGA.Slave
+  ami68x.exe --whdload Games\OscarAGA\OscarAGA.info
+  (the icon's tool types are the options)
+
+  Or a double click on the game's icon from the Workbench, on an HDF too.
+  At the top of the game's window there are Save state, Load state and
+  Full screen: the state goes to a file next to the Slave
+  (OscarAGA.state), one per game, and stays from one game to the next.
+  F12 or Alt+Return: full screen and back (the bar goes away).
+  F11: frees the mouse the game has taken, to reach the buttons; a
+  click in the window takes it again.
+  The Slave's quit key (F10 when it names none) or closing the window
+  quits.
+  Joystick: the gamepad, or the arrow keys with Ctrl as fire and right Alt
+  as second button (NoJoyKeys leaves them to the keyboard).
+  Options (tool types or command line): AGA, ECS, NTSC, PAL, FullScreen,
+  Blend, JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
+  Slaves that want the Kickstart (as North & South or Another World) use
+  the ROM you own (from Amiga Forever, for instance), put in
+  %USERPROFILE%\.ami68x\Kickstarts
+  or in the Workbench's DEVS:Kickstarts; kick34005.A500 and
+  amiga-os-130.rom (encrypted too, with rom.key next to it) both work.
+  ami68x contains no Kickstart.
+
 Useful options:
   -A NAME=folder     an assign, e.g. -A Work=C:\Amiga\Work
   -M DF0=file.adf    mounts a floppy (ADF) or a hard disk (HDF)

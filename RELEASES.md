@@ -9,6 +9,7 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 Novità:
 - WHDLoad: una barra in cima alla finestra del gioco con **Salva stato**, **Carica stato** e **Schermo intero (F12)**. Lo stato (memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo Slave (`OscarAGA.state`) e resta fra una partita e l'altra; un gioco lanciato da un'immagine disco lo riporta sull'immagine alla fine. Se il gioco ha preso il mouse, `F11` lo libera per arrivare ai pulsanti
 - Giochi del Workbench (MiniArcanoid, WBArmy, WBsteroids da Aminet): ami68x ora serve i CIA (tasto del mouse e fuoco a `$BFE001`, timer, TOD), `JOY0DAT`/`JOY1DAT`/`POTGOR` e una lowlevel.library nativa (`ReadJoyPort`, `GetKey`, `QueryKeys`, `ElapsedTime`); il joystick è il gamepad, o le frecce con Ctrl. Prima si fermavano con "access to unmapped address $00bfe001" e "lowlevel.library: initialisation failed". WBArmy vuole il suo font installato con il suo `InstallFont`
+- Documentazione: il README ha una sezione sui giochi e le demo WHDLoad, con gli screenshot (Oscar AGA con la barra, The Addams Family, North & South, Another World, i giochi del Workbench), i tasti, le opzioni e dove mettere il Kickstart; i LEGGIMI/README negli zip spiegano come lanciarli
 
 Correzioni:
 - Un programma che mette i suoi vettori di eccezione nella tabella a `$0` (le `TRAP` di WBArmy) li vede usati, invece di finire nel `tc_TrapCode` del task
@@ -20,6 +21,7 @@ Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e A
 New:
 - WHDLoad: a bar at the top of the game's window with **Save state**, **Load state** and **Full screen (F12)**. The state (memory, CPU, chips, CIAs, copper, audio) goes to a file next to the Slave (`OscarAGA.state`) and stays from one game to the next; a game started from a disk image takes it back onto the image at the end. If the game has taken the mouse, `F11` frees it to reach the buttons
 - Workbench games (MiniArcanoid, WBArmy, WBsteroids from Aminet): ami68x now serves the CIAs (mouse button and fire at `$BFE001`, timers, TOD), `JOY0DAT`/`JOY1DAT`/`POTGOR` and a native lowlevel.library (`ReadJoyPort`, `GetKey`, `QueryKeys`, `ElapsedTime`); the joystick is the gamepad, or the arrow keys with Ctrl. Before, they stopped with "access to unmapped address $00bfe001" and "lowlevel.library: initialisation failed". WBArmy wants its font installed with its own `InstallFont`
+- Documentation: the README has a section on WHDLoad games and demos, with screenshots (Oscar AGA with the bar, The Addams Family, North & South, Another World, the Workbench games), the keys, the options and where to put the Kickstart; the LEGGIMI/README files in the zips explain how to start them
 
 Fixes:
 - A program that puts its own exception vectors in the table at `$0` (WBArmy's `TRAP`s) gets them used, instead of ending in the task's `tc_TrapCode`
