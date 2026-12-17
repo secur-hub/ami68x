@@ -88,7 +88,7 @@ static void block_pages(block_t *b, void (*fn)(uint32_t pg, block_t *b))
 
 static void chunks_mark(uint32_t start, uint32_t end)
 {
-    for (uint32_t ch = start >> SMC_SHIFT; ch <= (end - 1) >> SMC_SHIFT; ch++) g_codepage[ch] = 1;
+    for (uint32_t ch = start >> SMC_SHIFT; ch <= (end - 1) >> SMC_SHIFT; ch++) g_codepage[ch] |= 1;
 }
 
 /* After removing a block, clear the chunk flags no other block needs. */
@@ -100,7 +100,7 @@ static void chunks_recalc(uint32_t start, uint32_t end)
         int used = 0;
         for (uint32_t i = 0; i < p->n && !used; i++)
             if (overlaps(p->v[i], lo, hi)) used = 1;
-        g_codepage[ch] = (uint8_t)used;
+        g_codepage[ch] = (uint8_t)((g_codepage[ch] & 2) | used);   /* bit 1: a mirrored chunk (g_mirror_hook) */
     }
 }
 
@@ -180,6 +180,11 @@ static void invalidate(block_t *b)
 
 uint64_t g_smc_calls;
 
+/* chunks flagged with bit 1 in g_codepage have a second copy elsewhere
+ * (WHDLoad mode: the Kickstart in ExpMem and at the ROM's address); a store
+ * there, or memory written by the host (blocks_flush_range), goes to it */
+void (*g_mirror_hook)(uint32_t a, uint32_t len);
+
 void smc_write(uint32_t a, uint32_t len)
 {
     st.smc_writes++;
@@ -193,6 +198,7 @@ void smc_write(uint32_t a, uint32_t len)
             else i++;
         }
     }
+    if (g_mirror_hook) g_mirror_hook(a, len);
 }
 
 /* Called from the run loop when no translated code is executing. */

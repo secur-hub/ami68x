@@ -3,10 +3,16 @@
  * A Slave built on kick13.s, kick31.s... names an image (ws_kickname, or a
  * table of CRC16 and names when ws_kickcrc is -1) that WHDLoad loads from
  * DEVS:Kickstarts at the start of ExpMem, relocated there with the .RTB
- * file; the Slave patches it and jumps to its entry.  ami68x has the whole
- * address space to itself: it puts ExpMem where the ROM is on the Amiga
- * ($FC0000 for 256 KB, $F80000 for 512 KB), so the image runs as it is,
- * with no .RTB, and the Slave's patches by offset land on the same bytes.
+ * file; the Slave patches it and jumps to its entry.  ami68x has no .RTB:
+ * the image runs where the ROM is on the Amiga ($FC0000 for 256 KB, $F80000
+ * for 512 KB), as it is.  ExpMem is at $200000 (fast memory of a Zorro II
+ * board), below 16 MB like WHDLoad's: the fast memory kick13.s makes of the
+ * rest of ExpMem has addresses whose high byte is 0, which some Slaves
+ * check (Monkey Island 1, by JOTD, reads a strip of the room only from
+ * addresses whose high byte is 0 or ExpMem's).  So the image is in two
+ * places, ExpMem (where the Slave patches it and jumps to its entry) and
+ * the ROM's address (where its absolute jumps go), kept the same: a store
+ * into either, or memory written by resload, goes to the other too.
  *
  * The images are the user's (Amiga Forever, or read from an Amiga):
  * ami68x does not provide any.  They are looked for in the directories of
@@ -206,7 +212,72 @@ uint32_t whd_kick_base(uint32_t size)
     return size && size <= 0x80000 ? 0x1000000u - size : 0;
 }
 
-/* at the start: the Slave's ws_kickname into ExpMem (already at the ROM's address) */
+/* the image in ExpMem and at the ROM's address: one copy each */
+static uint32_t mir_exp, mir_rom, mir_len;
+static int mir_busy;
+
+static void mirror_part(uint32_t a, uint64_t e, uint32_t from, uint32_t to)
+{
+    uint64_t lo = a > from ? a : from, hi = e < (uint64_t)from + mir_len ? e : (uint64_t)from + mir_len;
+    if (lo >= hi) return;
+    uint32_t n = (uint32_t)(hi - lo), d = to + (uint32_t)(lo - from);
+    memmove(H(d), H((uint32_t)lo), n);
+    blocks_flush_range(d, n);
+}
+
+static void kick_mirror(uint32_t a, uint32_t n)
+{
+    if (mir_busy || !mir_len || !n) return;
+    mir_busy = 1;
+    uint64_t e = (uint64_t)a + n;
+    mirror_part(a, e, mir_exp, mir_rom);
+    mirror_part(a, e, mir_rom, mir_exp);
+    mir_busy = 0;
+}
+
+static void mark(uint32_t a, uint32_t n)
+{
+    for (uint32_t ch = a >> SMC_SHIFT; ch <= (a + n - 1) >> SMC_SHIFT; ch++) g_codepage[ch] |= 2;
+}
+
+/* the image is in ExpMem: its copy at the ROM's address, kept the same */
+static void mirror_setup(uint32_t size)
+{
+    whd_t *w = &g_whd;
+    uint32_t rom = whd_kick_base(size);
+    if (!rom || w->exp == rom) { mir_len = 0; return; }
+    if (mir_rom != rom || mir_len != size) mem_map(rom, size);
+    mir_exp = w->exp; mir_rom = rom; mir_len = size;
+    mark(mir_exp, size);
+    mark(mir_rom, size);
+    g_mirror_hook = kick_mirror;
+    whd_kick_remirror();
+}
+
+int whd_kick_rom(uint32_t a, uint32_t *start, uint32_t *end)
+{
+    if (!mir_len || a < mir_rom || a - mir_rom >= mir_len) return 0;
+    *start = mir_rom; *end = mir_rom + mir_len;
+    return 1;
+}
+
+void whd_kick_remirror(void)
+{
+    if (!mir_len) return;
+    mir_busy = 1;
+    memcpy(H(mir_rom), H(mir_exp), mir_len);
+    blocks_flush_range(mir_rom, mir_len);
+    mir_busy = 0;
+}
+
+/* where ExpMem goes for kickemu (0: too big for the Zorro II space, then at
+ * the ROM's address as before, with no copy) */
+uint32_t whd_kick_exp(uint32_t expsize)
+{
+    return expsize <= KICK_EXP_MAX ? KICK_EXP : 0;
+}
+
+/* at the start: the Slave's ws_kickname into ExpMem, and its copy at the ROM's address */
 void whd_kick_setup(void)
 {
     whd_t *w = &g_whd;
@@ -216,11 +287,12 @@ void whd_kick_setup(void)
     for (int k = 0; k < s->nkick; k++) { crcs[k] = s->kick[k].crc; names[k] = s->kick[k].name; }
     int k = load_image(s->kicksize, crcs, names, s->nkick, H(w->exp));
     if (s->kickcrc == 0xFFFF) wr16_raw(w->slave + 48, crcs[k]);   /* ws_kickcrc: which one was loaded */
+    mirror_setup(s->kicksize);
     whd_wrote(w->exp, s->kicksize);
 }
 
 /* resload_LoadKick(size D0, crc16 D1, name A0), from before ws_kickname:
- * ExpMem moves to the ROM's address first, if it is not there */
+ * ExpMem moves first to where it goes for kickemu, if it is not there */
 int whd_LoadKick(struct cpu *c)
 {
     whd_t *w = &g_whd;
@@ -234,9 +306,12 @@ int whd_LoadKick(struct cpu *c)
     if (w->expsize < size)
         whd_fail(TDREASON_ILLEGALARGS, w->it ? "resload_LoadKick: la ExpMem ($%X) è più piccola del Kickstart ($%X)"
                                              : "resload_LoadKick: ExpMem ($%X) is smaller than the Kickstart ($%X)", w->expsize, size);
-    if (w->exp != base) whd_move_expmem(base);
+    uint32_t to = whd_kick_exp(w->expsize);
+    if (!to) to = base;
+    if (w->exp != to) whd_move_expmem(to);
     const char *names[1] = { name };
     load_image(size, &crc, names, 1, H(w->exp));
+    mirror_setup(size);
     whd_wrote(w->exp, size);
     free(name);
     return 0;

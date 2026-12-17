@@ -91,7 +91,7 @@ none.
 
 **Tried**: The Addams Family, Oscar AGA, North & South, Another World (the
 Italian one asks for the code wheel: the Slave removes it only from the
-French and English versions), Cannon Fodder CD32, the demos "Announce" by Lemon, "Electrons at
+French and English versions), Cannon Fodder CD32, The Secret of Monkey Island (Italian), the demos "Announce" by Lemon, "Electrons at
 Work" by TEK, "Coma" by Rebels, "Elysium" by Sanity, "Captured Dreams" by
 TBL (AGA). The machine: OCS, ECS and AGA (8 planes, 256 colors in 24 bits,
 HAM8, wide sprites, scan doubling), PAL and NTSC, 31 kHz modes; RNC,

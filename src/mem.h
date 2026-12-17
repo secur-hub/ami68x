@@ -45,6 +45,7 @@ static inline void wr32_raw(uint32_t a, uint32_t v) { uint32_t x = __builtin_bsw
 
 /* Stores done by guest code: may hit a page that holds translated code. */
 void smc_write(uint32_t a, uint32_t len);
+extern void (*g_mirror_hook)(uint32_t a, uint32_t len);   /* bit 1 of g_codepage: a mirrored chunk */
 
 static inline void wr8(uint32_t a, uint32_t v)
 {

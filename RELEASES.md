@@ -11,6 +11,7 @@ Novità:
 
 Correzioni:
 - WHDLoad: Cannon Fodder CD32 parte e si gioca. Si fermava subito con `TDREASON_PATCHALIGN` ("PLCMD_L a un indirizzo dispari"): il controllo dell'allineamento delle patch list vale ora, come in WHDLoad, solo per gli Slave fatti per WHDLoad 17 o successivi. Poi un `PL_S` che salta 2 byte scrive un `NOP`, come fa WHDLoad, e non un `BRA.W` che finiva su un'istruzione illegale
+- WHDLoad: The Secret of Monkey Island (Slave v3.5 di JOTD) disegna gli sfondi delle stanze; prima si vedevano solo i personaggi su fondo nero, con delle strisce. Lo Slave legge i dati delle stanze solo da indirizzi con il byte alto 0 o quello della ExpMem, e la ExpMem dei giochi che vogliono il Kickstart stava a $FC0000 con la memoria fast oltre i 16 MB. Ora è a $200000, sotto i 16 MB come su un A500 espanso, con una copia del Kickstart all'indirizzo della ROM tenuta allineata
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -21,6 +22,7 @@ New:
 
 Fixes:
 - WHDLoad: Cannon Fodder CD32 starts and plays. It stopped at once with `TDREASON_PATCHALIGN` ("PLCMD_L at an odd address"): patch lists' alignment is now checked, as in WHDLoad, only for Slaves made for WHDLoad 17 or later. Then a `PL_S` skipping 2 bytes writes a `NOP`, as WHDLoad does, not a `BRA.W` that ended on an illegal instruction
+- WHDLoad: The Secret of Monkey Island (JOTD's Slave v3.5) draws the rooms' backgrounds; before only the characters showed, on black with stripes. The Slave reads the room data only from addresses whose top byte is 0 or ExpMem's, and the ExpMem of games that want the Kickstart was at $FC0000 with fast memory past 16 MB. Now it is at $200000, below 16 MB as on an expanded A500, with a copy of the Kickstart at the ROM's address kept in step
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 

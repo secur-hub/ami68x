@@ -1,13 +1,16 @@
 ; A WHDLoad Slave of ami68x's own for kickemu (tests/run_whd.sh): it asks
 ; for a Kickstart image by a table (ws_kickcrc = -1: the first name is not
-; there, the second is), finds ExpMem at the ROM's address ($FC0000 for
-; 256 KB) and the CRC16 of the image loaded in ws_kickcrc, patches the
-; image (resload_Patch at ExpMem) and jumps to its entry, as kick13.s does.
+; there, the second is), finds ExpMem at $200000 (below 16 MB: some Slaves
+; check that the top byte of an address is 0 or ExpMem's) and the CRC16 of
+; the image loaded in ws_kickcrc, patches the image (resload_Patch at
+; ExpMem) and jumps to its entry, as kick13.s does. The image also stays at
+; the ROM's address ($FC0000 for 256 KB), where its absolute jumps go: the
+; two copies are one, a write to either shows in the other.
 ; The image is not a Kickstart: tests/whdkick.py makes it, with a CRC16 of
 ; $C0DE. Its code at $D2 takes its own address with lea (pc), reads a long
 ; at $FC0010 and jumps to $FC0200, where an ILLEGAL is patched into a jmp
 ; back here. Assembled with -DOLD=1 it is a Slave from before ws_kickname
-; that calls resload_LoadKick: ExpMem moves to $FC0000 first. Built with
+; that calls resload_LoadKick: ExpMem moves to $200000 first. Built with
 ; vasm (vasmm68k_mot -Fhunkexe -nosym). A failed check ends it with
 ; TDREASON_FAILMSG; all good: TDREASON_OK.
 
@@ -79,15 +82,26 @@ start	move.l	a0,a5			; A5 = resload
 	BAD	m_crc
 .crc
 	endc
-	move.l	(expmem,pc),d0		; ExpMem where the ROM is
-	cmp.l	#$fc0000,d0
+	move.l	(expmem,pc),d0		; ExpMem below 16 MB
+	cmp.l	#$200000,d0
 	beq.s	.exp
 	BAD	m_exp
-.exp	move.l	#$a5a5a5a5,$1000000	; the fast memory after the image
-	cmp.l	#$a5a5a5a5,$1000000
+.exp	move.l	d0,a0
+	move.l	a0,a1
+	add.l	#KSIZE,a1
+	move.l	#$a5a5a5a5,(a1)	; the fast memory after the image
+	cmp.l	#$a5a5a5a5,(a1)
 	beq.s	.fast
 	BAD	m_fast
-.fast	lea	(plist,pc),a0
+.fast	move.l	#$5a5a1234,($20,a0)	; ExpMem -> the ROM's address
+	cmp.l	#$5a5a1234,$fc0020
+	beq.s	.mir1
+	BAD	m_mir1
+.mir1	move.w	#$4321,$fc0024		; the ROM's address -> ExpMem
+	cmp.w	#$4321,($24,a0)
+	beq.s	.mir2
+	BAD	m_mir2
+.mir2	lea	(plist,pc),a0
 	move.l	(expmem,pc),a1
 	jsr	(resload_Patch,a5)
 	move.l	(expmem,pc),a0
@@ -114,7 +128,9 @@ fail	move.l	a0,-(a7)
 _resload dc.l	0
 
 m_crc	dc.b	"ws_kickcrc is not the CRC16 of the image loaded",0
-m_exp	dc.b	"ExpMem is not at $FC0000",0
+m_exp	dc.b	"ExpMem is not at $200000",0
+m_mir1	dc.b	"a write to ExpMem is not at $FC0020",0
+m_mir2	dc.b	"a write to $FC0024 is not in ExpMem",0
 m_fast	dc.b	"no fast memory after the Kickstart",0
 m_pc	dc.b	"the image did not run at $FC0000",0
 m_data	dc.b	"the long at $FC0010 is wrong",0

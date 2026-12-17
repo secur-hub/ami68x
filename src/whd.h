@@ -180,6 +180,11 @@ void whd_cpu_setup(void);
 void whd_mem_off(uint32_t a, uint32_t end);                  /* [a, end) no longer accessible (whole pages) */
 /* kickemu (whd_kick.c): ExpMem at the ROM's address, the user's image there */
 uint32_t whd_kick_base(uint32_t size);                       /* $FC0000, $F80000; 0: no such ROM */
+#define KICK_EXP     0x00200000u                              /* kickemu's ExpMem: Zorro II fast RAM, below 16 MB */
+#define KICK_EXP_MAX 0x00800000u                              /* up to $A00000 */
+uint32_t whd_kick_exp(uint32_t expsize);                     /* KICK_EXP; 0: too big, at the ROM's address */
+void whd_kick_remirror(void);                                /* the image in ExpMem copied to the ROM's address again */
+int whd_kick_rom(uint32_t a, uint32_t *start, uint32_t *end); /* 1: a is in the image's copy at the ROM's address */
 void whd_kick_setup(void);
 void whd_kick_init(void);                                    /* at the start: AMI68X_KICKTMP removed at the end */
 void whd_move_expmem(uint32_t base);

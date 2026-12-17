@@ -146,7 +146,7 @@ quello che il modo WHDLoad di ami68x dovrà preparare:
 | Patch list (`resload_Patch`) | **supportato** | `whd_patch.c` (§10) |
 | Finestra host, tastiera, mouse | **supportato** | `display_sdl.c`: `disp_present`/`disp_present_rgb` vanno bene per un fotogramma per volta |
 | Uscita (QuitKey) e ripristino | **supportato** | QuitKey e DebugKey; il gioco gira in un processo suo (§13) |
-| Kickstart / kickemu | **supportato** | con la ROM dell'utente, all'indirizzo originale, senza `.RTB` (§20) |
+| Kickstart / kickemu | **supportato** | con la ROM dell'utente: ExpMem a $200000 e una copia all'indirizzo originale, senza `.RTB` (§20) |
 | AGA | **supportato** | con `WHDLF_ReqAGA`, "AGA" nel nome dello Slave o l'opzione `AGA` (§19) |
 
 ## 4. Architettura proposta
@@ -1013,13 +1013,22 @@ con `ws_kickcrc` = −1 una tabella di CRC16 e nomi. WHDLoad la carica da
 al suo ingresso (`jmp (2,a0)`).
 
 **Che cosa fa ami68x.** Lo spazio degli indirizzi è tutto suo: mette la
-ExpMem dove sta la ROM sull'Amiga ($FC0000 per 256 KB, $F80000 per 512
-KB; la memoria fast dello Slave segue, oltre $1000000). L'immagine gira
-così com'è, senza rilocazione e senza file `.RTB`, e le patch dello Slave a
-offset cadono sugli stessi byte. Dopo una tabella, `ws_kickcrc` dice quale
-immagine è stata caricata, come in WHDLoad. `resload_LoadKick` (degli
-Slave più vecchi, prima di `ws_kickname`) prima sposta la ExpMem
-all'indirizzo della ROM, con il suo contenuto.
+ExpMem a $200000, sotto i 16 MB come la fast RAM Zorro II di un A500 (la
+memoria fast dello Slave segue l'immagine), e tiene una seconda copia
+dell'immagine dove sta la ROM sull'Amiga ($FC0000 per 256 KB, $F80000 per
+512 KB). Le due copie sono una: ciò che si scrive in una (le patch dello
+Slave, `resload_Patch`, il gioco) compare subito nell'altra. L'immagine
+gira così com'è, senza rilocazione e senza file `.RTB`: i suoi salti
+assoluti vanno alla copia all'indirizzo della ROM, e le patch dello Slave a
+offset dalla ExpMem cadono sugli stessi byte. La ExpMem sotto i 16 MB
+serve agli Slave che guardano il byte alto di un indirizzo: quello di
+The Secret of Monkey Island (JOTD, v3.5) legge i dati delle stanze solo da
+indirizzi con il byte alto 0 o quello della ExpMem, e con la ExpMem a
+$FC0000 (fast oltre $1000000, byte alto $01) non disegnava gli sfondi. Una
+ExpMem oltre 8 MB, che lì non entra, torna all'indirizzo della ROM. Dopo
+una tabella, `ws_kickcrc` dice quale immagine è stata caricata, come in
+WHDLoad. `resload_LoadKick` (degli Slave più vecchi, prima di
+`ws_kickname`) prima sposta la ExpMem a $200000, con il suo contenuto.
 
 **Dove la cerca.** Le immagini sono dell'utente (Amiga Forever, o lette da
 un Amiga): ami68x non ne contiene e non ne scarica. Le cartelle di
@@ -1045,8 +1054,9 @@ Test:
 
 - `tests/whd/kick.s` su immagini di `tests/whdkick.py`: 256 KB che non sono
   un Kickstart, con un CRC16 di $C0DE; lo Slave chiede una tabella (il
-  primo nome manca), controlla `ws_kickcrc`, la ExpMem a $FC0000, la
-  memoria fast dopo, poi la modifica e ci salta; il codice dell'immagine
+  primo nome manca), controlla `ws_kickcrc`, la ExpMem a $200000, la
+  memoria fast dopo, che una scrittura nella ExpMem si legga a $FC0020 e
+  una a $FC0024 nella ExpMem, poi la modifica e ci salta; il codice dell'immagine
   prende il suo indirizzo con `lea (pc)` (deve essere $FC0000), legge una
   lunga a $FC0010 e salta a $FC0200, dove la patch lo riporta nello Slave.
   Per nome, per CRC16, a parole scambiate, cifrata con `rom.key`, e con
@@ -1054,7 +1064,8 @@ Test:
   devono fermarlo (`rom.key` mancante, un altro CRC16, nessuna immagine);
   infine dalla Shell di ami68x con `DEVS:` sull'host e su un HDF;
 - con un Kickstart vero non è provato qui: nessuna ROM nel repository né
-  sulla macchina dei test.
+  sulla macchina dei test. A mano, con la ROM dell'utente: North & South,
+  Another World, The Secret of Monkey Island.
 
 ## 21. Dopo M8: `resload_Delta`, PAL e NTSC, i modi a 31 kHz, scan doubling, sprite nel bordo, il joypad CD32
 

@@ -145,6 +145,7 @@ int whd_area(uint32_t a, uint32_t *start, uint32_t *end)
     if (a < g_whd.basemem) { *start = 0; *end = g_whd.basemem; return 1; }
     if (g_whd.expsize && a >= g_whd.exp && a - g_whd.exp < g_whd.expsize) { *start = g_whd.exp; *end = g_whd.exp + g_whd.expsize; return 2; }
     if (a >= g_whd.slave && a < g_whd.slave_end) { *start = g_whd.slave; *end = g_whd.slave_end; return 3; }
+    if (whd_kick_rom(a, start, end)) return 4;     /* kickemu: the image's copy at the ROM's address */
     return 0;
 }
 
@@ -575,8 +576,8 @@ static int r_Install(cpu_t *c)
     whd_finish(20);
 }
 
-/* resload_LoadKick: ExpMem moves to the Kickstart's address, its contents
- * with it; the old place is no longer accessible */
+/* resload_LoadKick: ExpMem moves to where kickemu has it (whd_kick.c), its
+ * contents with it; the old place is no longer accessible */
 void whd_move_expmem(uint32_t base)
 {
     whd_t *w = &g_whd;
@@ -926,8 +927,9 @@ int whd_run(int argc, char **argv)
     memcpy(H(w->slave), s->code, s->alloc_len);
     if (expsize) {
         w->exp = w->slave + slave_pages + 0x10000;     /* a gap: nothing runs from the Slave into it */
-        if (s->nkick) {                                /* kickemu: where the ROM is on the Amiga */
-            w->exp = whd_kick_base(s->kicksize);
+        if (s->nkick) {                                /* kickemu: below 16 MB, the image also at the ROM's address (whd_kick.c) */
+            w->exp = whd_kick_exp(expsize);
+            if (!w->exp) w->exp = whd_kick_base(s->kicksize);
             mem_map(w->exp, (expsize + 0xFFF) & ~0xFFFu);
         }
         w->expsize = expsize;

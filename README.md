@@ -91,7 +91,7 @@ contiene Kickstart e non ne scarica.
 
 **Provati**: The Addams Family, Oscar AGA, North & South, Another World
 (l'italiano chiede la ruota dei codici: lo Slave la toglie solo alle
-versioni francese e inglese), Cannon Fodder CD32, le demo "Announce" dei Lemon, "Electrons at
+versioni francese e inglese), Cannon Fodder CD32, The Secret of Monkey Island (italiano), le demo "Announce" dei Lemon, "Electrons at
 Work" dei TEK, "Coma" dei Rebels, "Elysium" dei Sanity, "Captured Dreams"
 dei TBL (AGA). La macchina: OCS, ECS e AGA (8 piani, 256 colori a 24 bit,
 HAM8, sprite larghi, scan doubling), PAL e NTSC, modi a 31 kHz;

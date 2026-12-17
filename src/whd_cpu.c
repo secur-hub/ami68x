@@ -348,12 +348,15 @@ void whd_cpu_setup(void)
     /* chip RAM past BaseMem: off, or under FullChip/S a pattern checked at the end */
     if (w->fullchip) memset(H(w->basemem), FULLCHIP_FILL, CHIP_SIZE - w->basemem);
     else protect(w->basemem, CHIP_SIZE);
-    protect(CHIP_SIZE, 0x00A00000u);                  /* the Zorro II space reads zeroes under AmigaOS */
+    if (w->expsize && w->exp >= CHIP_SIZE && w->exp < 0x00A00000u) {   /* ExpMem of kickemu (whd_kick.c) */
+        protect(CHIP_SIZE, w->exp);
+        protect(w->exp + w->expsize, 0x00A00000u);
+    } else protect(CHIP_SIZE, 0x00A00000u);           /* the Zorro II space reads zeroes under AmigaOS */
     /* fast RAM: only the tower and private data, the Slave and ExpMem */
     protect(w->priv + 0x1000, w->slave);
     uint32_t top = FAST_BASE + g_fast_size;
     if (w->expsize && w->exp >= FAST_BASE) { protect(w->slave_end, w->exp); protect(w->exp + w->expsize, top); }
-    else protect(w->slave_end, top);                  /* ExpMem at the Kickstart's address (whd_kick.c) */
+    else protect(w->slave_end, top);                  /* ExpMem of kickemu, below 16 MB (whd_kick.c) */
     g_exc_hook = on_exception;
     g_run_hook = on_block;
     g_fault_hook = on_fault;

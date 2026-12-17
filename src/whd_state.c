@@ -218,7 +218,7 @@ static int load(cpu_t *c, char *err, size_t errn)
         for (int i = 0; !bad && i < na; i++) {
             fst[i] = get32(&s); flen[i] = get32(&s);
             if (flen[i] != len[i] || (i < 3 && fst[i] != st[i]) ||
-                (i == 3 && fst[i] != st[i] && fst[i] != whd_kick_base(0x80000) && fst[i] != whd_kick_base(0x40000)
+                (i == 3 && fst[i] != st[i] && fst[i] != KICK_EXP && fst[i] != whd_kick_base(0x80000) && fst[i] != whd_kick_base(0x40000)
                         && fst[i] != w->slave + ((w->slave_end - w->slave + PAGE - 1) & ~(PAGE - 1)) + 0x10000))
                 bad = "";
             else if (!mem_in(&s, fst[i], flen[i], 0)) bad = "";
@@ -236,6 +236,7 @@ static int load(cpu_t *c, char *err, size_t errn)
     c->last_slot = NULL;
     c->exit_req = 0;
     blocks_flush_range(0, 0xFFFFFFFFu);                 /* the code in memory is another */
+    whd_kick_remirror();                                /* kickemu: the image at the ROM's address as in ExpMem */
     blocks_flush_dead();
     if (w->trace) fprintf(stderr, "[whd] state loaded: %s\n", path);
     return 1;
