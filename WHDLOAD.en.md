@@ -286,6 +286,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | smooth scrolling: vsync, the emulation locked to a 50/100 Hz display, 50 Hz full screen (`F12`, `Alt+Return`, `FullScreen`), `Blend` on 60 Hz displays, precise waits on Windows (§24) | `display.s` on simulated displays at 50, 100 and 60 Hz, with and without `Blend` |
 | after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
 | after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; `Turbo=Auto` only when the game is late; a button on the bar, the choice remembered for each game (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
+| after M8 ✅ | `SteadyColors`: the picture does not pulse with the pointer's colour (Monkey Island); a button on the bar, the choice remembered for each game (§27) | `tests/whd/steady.s`: the picture and the sprite at frame 50 |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -420,7 +421,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26), `SteadyColors` and `NoSteadyColors` (§27). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -1317,7 +1318,9 @@ log of the presents.
 
 At the top of the game's window there is a bar with four buttons:
 **Save state**, **Load state**, **Full screen (F12)** and the CPU's
-speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26). In full screen
+speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26); a
+fifth, **Colours: original** / **Colours: steady**, appears for games
+that make a sprite colour pulse (§27). In full screen
 the bar is not there: `F12` (or `Alt+Return`) goes back to the window. A
 click on the bar does not go to the game and does not take the mouse; if
 the game has the mouse already, `F11` frees it to reach the buttons. At
@@ -1438,3 +1441,46 @@ never waits. 13 cases: without the option, also with `Custom2=1`;
 times) and without waits (A500); `Turbo` without `Custom1=4` must fail,
 `Turbo=9` is refused; the file `turbo.ami68x` with `Turbo=Auto` and with
 `Turbo=2`, and `NoTurbo` counting more than the file.
+
+## 27. `SteadyColors`: the picture pulsing with the pointer
+
+On an Amiga the sprites' colours are the registers 16-31, the same as the
+playfield's colours 16-31 when there are five bitplanes. The Secret of
+Monkey Island (Amiga) draws the rooms with the colours 16-31 and its
+crosshair pointer is sprite 0, colour 17. At each frame the game writes
+in `COLOR17` the pointer's colour, which cycles white, white, grey, dark
+grey (the table 15, 15, 7, 8 of its palette), over the room's colour 1
+(black or very dark blue, written when the room is loaded). So in every
+room the pixels of that colour (outlines of ropes, roofs, lamps, faces)
+pulse with the pointer. That is what the game does on an Amiga: the code
+is the game's and the sprite has no other colours to use.
+
+**The option `SteadyColors`** (tool type or command line, `NoSteadyColors`
+to take it away) keeps the picture still: for a register 16-31 that the
+game cycles, the picture uses the last value that is not of the cycle,
+while the sprites see the cycle (the pointer keeps pulsing). A value is
+of the cycle when the register goes back to it twice, each time within
+100 frames of leaving it. Each register is followed apart for each copper
+`MOVE` that writes it (a list can write it more than once a frame, as
+Monkey Island's do) and for the CPU (`steady_write` in
+`src/whd_display.c`). Not with AGA.
+
+**The button** `Colours: original` / `Colours: steady` appears on the bar
+(§25) the first time the game cycles a sprite colour (in Monkey Island
+about frame 1244, when the pointer appears), or from the start if the
+option is on. The choice is remembered in the game's `<Slave>.ami68x`
+file (a line `SteadyColors=1`), as the CPU's (§26); the options count
+more than the file.
+
+A game that cycles a colour 16-31 for water or fire would see it still
+with the option on: that is why it is off by default and chosen game by
+game. Without the option the picture is the same as before (checked on
+Monkey Island and Oscar, frame by frame).
+
+Test: `tests/whd/steady.s` draws with five bitplanes colour 17 on the
+first 100 lines and colour 1 below, with sprite 0 in front; the VBL
+writes colour 17 in the copper list: `$00B` for 10 frames, then the
+pointer's cycle. At frame 50: without the option the picture is white as
+the sprite; with `SteadyColors`, and with the file `steady.ami68x`, the
+picture stays `$00B` and the sprite white; `NoSteadyColors` counts more
+than the file.

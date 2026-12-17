@@ -155,6 +155,8 @@ typedef struct {
     int      turbo;                  /* the CPU: 1 an A500's 68000 (the default), 2..8 that many times faster, 0 automatic */
     int      turbo_opt;              /* the option Turbo or NoTurbo was given: the game's .ami68x file does not count */
     int      turbo_fast;             /* the speed of Turbo when it is on: the option's, else 4 */
+    int      steady;                 /* SteadyColors: the picture does not take a sprite colour's cycle (whd_display.c) */
+    int      steady_opt;             /* the option SteadyColors or NoSteadyColors was given: the .ami68x file does not count */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */

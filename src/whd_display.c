@@ -129,6 +129,8 @@ static uint16_t cop_ir1, cop_ir2;
 #define MAXEV 512
 static struct { int h; uint16_t reg, val; } ev[MAXEV];
 static int nev;
+static uint32_t ev_src[MAXEV];                 /* the address of each one's copper MOVE (SteadyColors) */
+static uint32_t cur_src;                       /* the copper MOVE being applied now, 0 the CPU */
 
 static uint16_t dmacon(void) { return chip_dmacon() & 0x07FF; }
 
@@ -173,8 +175,8 @@ static void cop_line(int line)
             if (reg == 0x088) { cop_jump(1); h += 4; continue; }
             if (reg == 0x08A) { cop_jump(2); h += 4; continue; }
             if (nev < MAXEV && ((reg >= 0x180 && reg < 0x1C0) || (reg == 0x106 && g_whd.aga))) {   /* colours (and AGA's bank): at their place */
-                ev[nev].h = h; ev[nev].reg = reg; ev[nev].val = cop_ir2; nev++;
-            } else chip_write16(reg, cop_ir2);
+                ev[nev].h = h; ev[nev].reg = reg; ev[nev].val = cop_ir2; ev_src[nev] = cop_pc - 4; nev++;
+            } else { cur_src = cop_pc - 4; chip_write16(reg, cop_ir2); cur_src = 0; }
             h += 4;
         } else if (!(cop_ir2 & 1)) {                   /* WAIT */
             if ((cop_ir1 == 0xFFFF && cop_ir2 == 0xFFFE)) { cop_run = 0; break; }   /* the end of the list */
@@ -185,6 +187,14 @@ static void cop_line(int line)
             h += 6;
         }
     }
+}
+
+/* a copper write at its place in the line: the colours know which MOVE */
+static void ev_apply(int e)
+{
+    cur_src = ev_src[e];
+    chip_write16(ev[e].reg, ev[e].val);
+    cur_src = 0;
 }
 
 /* the CPU strobes COPJMP1/2; COP1LC written while the copper is idle */
@@ -294,9 +304,87 @@ static inline uint32_t rgb12(uint16_t c)
 static uint32_t cpal[256];
 static uint16_t pal12[32];
 
+/* SteadyColors (an option, a button on the bar). On an Amiga the sprites'
+ * colours are the registers 16-31, the same as the playfield's colours
+ * 16-31 with five bitplanes. A game can cycle one of them for its pointer
+ * and use it in the pictures too: The Secret of Monkey Island writes
+ * COLOR17 at each frame with its crosshair's colour (white, white, grey,
+ * dark grey), over the room's colour 1 (black or dark blue), so in every
+ * room the pixels of that colour pulse with the pointer, as on an Amiga.
+ * With SteadyColors the picture keeps, for such a register, its last value
+ * that is not of the cycle, the sprites still see the cycle. A value is of
+ * the cycle once the register went back to it twice, each time within 100
+ * frames of leaving it. The register is followed apart for each copper
+ * MOVE that writes it (a list can write it more than once a frame, as
+ * Monkey Island's do) and for the CPU. Not with AGA. */
+#define STEADY_SLOTS 64
+#define STEADY_VALS 8
+static struct steady_slot {
+    uint32_t src;                              /* the copper MOVE's address, 0 the CPU */
+    int n;                                     /* the register, 16-31 (0: free) */
+    uint16_t last, pf;                         /* what it holds, what the picture shows */
+    int nv;
+    struct { uint16_t v; uint64_t left; int back; } val[STEADY_VALS];
+} steady[STEADY_SLOTS];
+static int steady_next;                        /* the slot taken next when all are used */
+static int steady_seen;                        /* a register cycled: the bar shows the button */
+static uint32_t pfpal[32];                     /* the playfield's colours (16-31 may differ from the sprites') */
+static uint16_t pf12[32];
+static void toolbar(void);
+
+static int steady_val(struct steady_slot *s, uint16_t v)
+{
+    for (int i = 0; i < s->nv; i++) if (s->val[i].v == v) return i;
+    int i = s->nv;
+    if (i == STEADY_VALS) {                    /* full: the value that came back least */
+        i = 0;
+        for (int k = 1; k < STEADY_VALS; k++) if (s->val[k].back < s->val[i].back) i = k;
+    } else s->nv++;
+    s->val[i].v = v; s->val[i].left = 0; s->val[i].back = 0;
+    return i;
+}
+
+static uint16_t steady_write(int n, uint16_t v)
+{
+    struct steady_slot *s = NULL;
+    for (int i = 0; i < STEADY_SLOTS && !s; i++) if (steady[i].n == n && steady[i].src == cur_src) s = &steady[i];
+    if (!s) {
+        for (int i = 0; i < STEADY_SLOTS && !s; i++) if (!steady[i].n) s = &steady[i];
+        if (!s) { s = &steady[steady_next]; steady_next = (steady_next + 1) % STEADY_SLOTS; }
+        memset(s, 0, sizeof *s);
+        s->src = cur_src; s->n = n; s->last = s->pf = v;
+        steady_val(s, v);
+    } else if (v != s->last) {
+        s->val[steady_val(s, s->last)].left = frame_no;
+        int k = steady_val(s, v);
+        if (s->val[k].left && frame_no - s->val[k].left <= 100 && ++s->val[k].back == 2 && !steady_seen) {
+            steady_seen = 1;                   /* the first cycle: the bar shows the button */
+            if (g_whd.trace) fprintf(stderr, "[whd] frame %llu: COLOR%02d cycles (SteadyColors)\n", (unsigned long long)frame_no, n);
+            toolbar();
+        }
+        s->last = v;
+    }
+    if (s->val[steady_val(s, v)].back < 2) s->pf = v;
+    else {                                     /* of the cycle: the picture keeps the last value that is not */
+        int pk = -1, best = -1;
+        for (int i = 0; i < s->nv; i++) if (s->val[i].v == s->pf) pk = i;
+        if (pk < 0 || s->val[pk].back >= 2) {
+            for (int i = 0; i < s->nv; i++)
+                if (s->val[i].back < 2 && s->val[i].left && (best < 0 || s->val[i].left > s->val[best].left)) best = i;
+            if (best >= 0) s->pf = s->val[best].v;
+        }
+    }
+    return g_whd.steady ? s->pf : v;
+}
+
 static void pal_write(int n, uint16_t v)
 {
-    if (!g_whd.aga) { pal12[n] = v; cpal[n] = rgb12(v); return; }
+    if (!g_whd.aga) {
+        pal12[n] = v; cpal[n] = rgb12(v);
+        uint16_t p = n >= 16 ? steady_write(n, v) : v;
+        pf12[n] = p; pfpal[n] = rgb12(p);
+        return;
+    }
     uint16_t c3 = REG(0x106);
     int i = ((c3 >> 13) & 7) * 32 + n;
     uint32_t r = (v >> 8) & 15, g = (v >> 4) & 15, b = v & 15;
@@ -430,7 +518,7 @@ static void render_line(int line)
     }
     for (int x = 0; x < FW; x++) {
         int hpos = (vx0 * lpx + x) / (2 * lpx);         /* colour clock of this pixel */
-        while (e < nev && ev[e].h <= hpos) { chip_write16(ev[e].reg, ev[e].val); e++; }
+        while (e < nev && ev[e].h <= hpos) { ev_apply(e); e++; }
         if (!out) continue;
         uint8_t v = pix[x];
         uint32_t c;
@@ -439,8 +527,8 @@ static void render_line(int line)
         if (dpf) {
             int a = pf1v[x], b = pf2v[x];
             int pf2first = (con2 >> 6) & 1;
-            if (a && (!b || !pf2first)) { c = cpal[a]; front_pf = pf1p; }
-            else if (b) { c = cpal[(b + pf2of) & 255]; front_pf = pf2p; }
+            if (a && (!b || !pf2first)) { c = aga ? cpal[a] : pfpal[a & 31]; front_pf = pf1p; }
+            else if (b) { c = aga ? cpal[(b + pf2of) & 255] : pfpal[(b + pf2of) & 31]; front_pf = pf2p; }
             else c = cpal[0];
             if (!a && !b) front_pf = 8;
         } else if (ham && bpu == 8 && aga) {           /* HAM8: planes 1-2 the control, 3-8 six bits */
@@ -463,10 +551,10 @@ static void render_line(int line)
             front_pf = v ? pf2p : 8;
         } else if (bpu == 6 && v >= 32 && !killehb) {
             c = aga ? (cpal[(v ^ bplam) & 31] >> 1) & 0x7F7F7F
-                    : rgb12((uint16_t)((pal12[v - 32] >> 1) & 0x777));   /* extra half-brite: each level halved */
+                    : rgb12((uint16_t)((pf12[v - 32] >> 1) & 0x777));    /* extra half-brite: each level halved */
             front_pf = pf2p;
         } else {
-            c = aga ? cpal[(v ^ bplam) & 255] : cpal[v & 31];
+            c = aga ? cpal[(v ^ bplam) & 255] : pfpal[v & 31];
             front_pf = v ? pf2p : 8;
         }
         if (border && !ham) c = cpal[0];               /* the border: COLOR00 (no BPLAM there) */
@@ -477,7 +565,7 @@ static void render_line(int line)
         out[x] = c;
         if (rows == 2) out[x + FW] = c;
     }
-    while (e < nev) { chip_write16(ev[e].reg, ev[e].val); e++; }
+    while (e < nev) { ev_apply(e); e++; }
 }
 
 /* ---- the frame ---- */
@@ -527,7 +615,7 @@ void whd_display_line(int line)
     cop_line(line);
     spr_dma(line);
     if (line >= vy0 && (line - vy0) * rpl < FH) render_line(line);
-    else for (int i = 0; i < nev; i++) chip_write16(ev[i].reg, ev[i].val);   /* off the picture: the colours all the same */
+    else for (int i = 0; i < nev; i++) ev_apply(i);   /* off the picture: the colours all the same */
 }
 
 static double emu_rate(void) { return (double)whd_cpu_hz() / ((double)g_whd_line_cc * 2 * g_whd_lines); }
@@ -577,17 +665,22 @@ int64_t whd_display_paced(void)
     return (int64_t)(lock_k * 1e9 / disp_hz);
 }
 
-/* the toolbar: save, load, full screen, the CPU's speed */
+/* the toolbar: save, load, full screen, the CPU's speed; the colours
+ * (SteadyColors) once the game cycles a colour of the sprites, or with the
+ * option on */
 static void toolbar(void)
 {
+    if (!win) return;
     char cpu[32];
     int now = whd_turbo_now();
     if (g_whd.turbo == 0) snprintf(cpu, sizeof cpu, now > 1 ? "CPU: Auto (x%d)" : "CPU: Auto (A500)", now);
     else if (g_whd.turbo > 1) snprintf(cpu, sizeof cpu, "CPU: x%d (Turbo)", g_whd.turbo);
     else snprintf(cpu, sizeof cpu, "CPU: A500");
-    const char *it[4] = { "Salva stato", "Carica stato", "Schermo intero (F12)", cpu };
-    const char *en[4] = { "Save state", "Load state", "Full screen (F12)", cpu };
-    disp_toolbar(win, g_whd.it ? it : en, 4);
+    const char *it[5] = { "Salva stato", "Carica stato", "Schermo intero (F12)", cpu,
+                          g_whd.steady ? "Colori: fermi" : "Colori: originali" };
+    const char *en[5] = { "Save state", "Load state", "Full screen (F12)", cpu,
+                          g_whd.steady ? "Colours: steady" : "Colours: original" };
+    disp_toolbar(win, g_whd.it ? it : en, !g_whd.aga && (steady_seen || g_whd.steady) ? 5 : 4);
 }
 
 /* the automatic Turbo switched (whd_chips.c): the button says it */
@@ -612,6 +705,23 @@ static void toggle_turbo(void)
         snprintf(t, sizeof t, g_whd.it ? "CPU %d volte più veloce di un A500" : "CPU %d times as fast as an A500's", g_whd.turbo);
     else snprintf(t, sizeof t, g_whd.it ? "CPU di un A500 (7 MHz)" : "an A500's CPU (7 MHz)");
     whd_display_msg(t);
+}
+
+/* the colours button: SteadyColors on and off, from the next line, and
+ * remembered in the game's .ami68x file */
+static void toggle_steady(void)
+{
+    g_whd.steady = !g_whd.steady;
+    for (int i = 0; i < STEADY_SLOTS; i++)     /* the registers as they are now */
+        if (steady[i].n) {
+            uint16_t p = g_whd.steady ? steady[i].pf : steady[i].last;
+            pf12[steady[i].n] = p; pfpal[steady[i].n] = rgb12(p);
+        }
+    toolbar();
+    whd_game_prefs_save();
+    whd_display_msg(g_whd.steady
+        ? (g_whd.it ? "Colori fermi: lo sfondo non lampeggia con il puntatore" : "steady colours: the picture does not pulse with the pointer")
+        : (g_whd.it ? "Colori originali, come su un Amiga" : "original colours, as on an Amiga"));
 }
 
 static void toggle_fullscreen(void)
@@ -739,6 +849,7 @@ static void poll_host(void)
             if (e.button == 0 || e.button == 1) whd_state_request(e.button + 1);
             else if (e.button == 2) toggle_fullscreen();
             else if (e.button == 3) toggle_turbo();
+            else if (e.button == 4) toggle_steady();
             continue;
         }
         if (e.type == DE_BUTTON && e.down && !g_whd.grab) { set_grab(1); eaten = e.button; continue; }
@@ -821,5 +932,10 @@ void whd_display_state(whd_sio_t *s)
     WHD_SIO(s, frame_no); WHD_SIO(s, field); WHD_SIO(s, diwhigh_on);
     WHD_SIO(s, cop_pc); WHD_SIO(s, cop_run); WHD_SIO(s, cop_wait); WHD_SIO(s, cop_ir1); WHD_SIO(s, cop_ir2);
     WHD_SIO(s, nev); WHD_SIO(s, ev); WHD_SIO(s, spr); WHD_SIO(s, cpal); WHD_SIO(s, pal12);
-    if (whd_sio_loading(s)) view();
+    if (whd_sio_loading(s)) {
+        memset(ev_src, 0, sizeof ev_src);
+        memset(steady, 0, sizeof steady);      /* SteadyColors learns the cycles again */
+        for (int n = 0; n < 32; n++) { pf12[n] = pal12[n]; pfpal[n] = rgb12(pal12[n]); }
+        view();
+    }
 }

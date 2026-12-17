@@ -662,7 +662,7 @@ static void usage_whd(void)
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
-        "                       [Turbo[=<1..8>|Auto]] [NoTurbo]\n"
+        "                       [Turbo[=<1..8>|Auto]] [NoTurbo] [SteadyColors] [NoSteadyColors]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -670,8 +670,9 @@ static void usage_whd(void)
 
 /* The game's choices, in a file next to the Slave with its name and
  * .ami68x (OscarAGA.Slave -> OscarAGA.ami68x), lines of keyword=value:
- * for now Turbo= (Auto, 1..8), what the CPU button chose last time. The
- * options Turbo and NoTurbo count over it. A game copied from a disk
+ * Turbo= (Auto, 1..8) and SteadyColors= (0, 1), what the CPU and the
+ * colours buttons chose last time. The options Turbo and NoTurbo,
+ * SteadyColors and NoSteadyColors count over it. A game copied from a disk
  * image takes it back onto the image at the end, as its .state. */
 static void game_prefs_path(char *out, size_t n)
 {
@@ -691,6 +692,10 @@ static void game_prefs_load(void)
     if (!f) return;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
+        if (!strncasecmp(line, "SteadyColors=", 13)) {
+            if (!w->steady_opt) w->steady = line[13] == '1';
+            continue;
+        }
         if (strncasecmp(line, "Turbo=", 6) || w->turbo_opt) continue;
         const char *v = line + 6;
         if (!strcasecmp(v, "Auto")) w->turbo = 0;
@@ -698,7 +703,7 @@ static void game_prefs_load(void)
         if (w->turbo > 1) w->turbo_fast = w->turbo;
     }
     fclose(f);
-    if (w->trace) fprintf(stderr, "[whd] %s: Turbo=%d\n", path, w->turbo);
+    if (w->trace) fprintf(stderr, "[whd] %s: Turbo=%d SteadyColors=%d\n", path, w->turbo, w->steady);
 }
 
 void whd_game_prefs_save(void)
@@ -709,6 +714,7 @@ void whd_game_prefs_save(void)
     if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return; }
     if (g_whd.turbo == 0) fprintf(f, "Turbo=Auto\n");
     else fprintf(f, "Turbo=%d\n", g_whd.turbo);
+    fprintf(f, "SteadyColors=%d\n", g_whd.steady);
     fclose(f);
 }
 
@@ -828,7 +834,8 @@ int whd_run(int argc, char **argv)
         int tt = i < from_icon;               /* a tool type: only keywords (Slave=, not a name alone) */
         if (!tt && !eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys") && !KEY("NoJoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL") && !KEY("Turbo") && !KEY("NoTurbo")) path = a;
+            && !KEY("JoyKeys") && !KEY("NoJoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL") && !KEY("Turbo") && !KEY("NoTurbo")
+            && !KEY("SteadyColors") && !KEY("NoSteadyColors")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -857,6 +864,8 @@ int whd_run(int argc, char **argv)
             if (k > 1) w->turbo_fast = k;
         }
         else if (KEY("NoTurbo")) { w->turbo = 1; w->turbo_opt = 1; }
+        else if (KEY("SteadyColors")) { w->steady = 1; w->steady_opt = 1; }
+        else if (KEY("NoSteadyColors")) { w->steady = 0; w->steady_opt = 1; }
         else if (KEY("NTSC")) w->ntsc = 1;
         else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }

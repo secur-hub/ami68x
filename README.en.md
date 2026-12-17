@@ -63,7 +63,11 @@ switches to **CPU: Auto** (the 68000 four times as fast only when the
 game is late) and to **CPU: x4 (Turbo)** (always), as with an accelerator
 board, for games that are jerky on an A500 (The Secret of Monkey Island:
 from 6 to 15 pictures a second). The choice is remembered for each game,
-in a file next to the Slave (`SecretOfMonkeyIslandIt.ami68x`). The state (memory, CPU,
+in a file next to the Slave (`SecretOfMonkeyIslandIt.ami68x`). For games
+that make the picture pulse with the pointer (in Monkey Island, as on an
+Amiga, the pixels of one of the room's colours pulse with the cursor)
+**Colours: original** appears too, which switches to **Colours: steady**.
+The state (memory, CPU,
 chips, CIAs, copper, audio) goes to a file next to the Slave
 (`OscarAGA.state`), one per game, and stays from one game to the next; a
 game started from a disk image takes it back onto the image at the end.
@@ -83,7 +87,7 @@ game goes on. In full screen the bar goes away.
 **Options**, as the icon's tool types or on the command line: `AGA` and
 `ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
 `PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `Turbo` or `Turbo=2`...`8`
-(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `JoyKeys` and
+(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `JoyKeys` and
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
 a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
 
@@ -1289,7 +1293,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, strings | checksums identical to Python, to vamos/Musashi and to native x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | the `vc` frontend launches the compiler, assembler and linker by itself, as child processes, and deletes the temporary files; the resulting executable runs under ami68x | output identical to the one computed in Python; the whole compilation takes about 35 ms |
 | **vbcc + C library** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | an ordinary C program with `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` and `double` (via `-lmieee`) compiled by `vc` for 68000 | correct output; floating-point calculations go through `mathieeedoubbas`/`mathieeedoubtrans`, that is, through the native `libm` |
-| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states, patch lists, Turbo and automatic Turbo), checked on the frames and the WAV | 324/324 QA tests; 167 checks |
+| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states, patch lists, Turbo and automatic Turbo, steady colours), checked on the frames and the WAV | 324/324 QA tests; 171 checks |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | original Amiga binary: creates, lists, verifies and extracts archives | archives read correctly by Linux's `lha`, files identical byte for byte; 290 KB compressed in 63 ms |
 
 ```sh

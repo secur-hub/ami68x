@@ -23,6 +23,7 @@
 #     tests/whd/scan.s for AGA's scan doubling and the sprites in the border,
 #     tests/whd/ntsc.s for the PAL and NTSC machines (the NTSC and PAL options),
 #     tests/whd/turbo.s for the CPU's speed (Turbo, Turbo=Auto, the game's .ami68x),
+#     tests/whd/steady.s for SteadyColors (a sprite colour the game cycles, kept still in the picture),
 #     tests/whd/vga.s for the 31 kHz modes (productivity),
 #     tests/whd/cd32pad.s for the CD32 pad,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
@@ -391,6 +392,27 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd turbo.s $name (exit $rc, expected $want)"; echo "$out"; status=1; fi
         done
         rm -f "$W/turbo.ami68x"
+    fi
+    # SteadyColors: COLOR17 cycled for the pointer and used by the picture (Monkey Island);
+    # the option, the game's .ami68x file, NoSteadyColors over it (frame 50 saved)
+    cp tests/whd/steady.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o steady.slave steady.s >/dev/null); then
+        echo "FAIL whd steady.s: vasm"; status=1
+    else
+        for k in "the picture pulses, as on an Amiga||FFFFFF|" "SteadyColors|SteadyColors|0000BB|" \
+                 "steady.ami68x SteadyColors=1||0000BB|SteadyColors=1" \
+                 "steady.ami68x, NoSteadyColors over it|NoSteadyColors|FFFFFF|SteadyColors=1"; do
+            IFS='|'; set -- $k; unset IFS
+            name=$1; opts=$2; pf=$3; prefs=$4
+            if [ -n "$prefs" ]; then echo "$prefs" > "$W/steady.ami68x"; else rm -f "$W/steady.ami68x"; fi
+            rm -f "$W/shot.bmp"
+            out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload steady.slave $opts 2>&1); rc=$?
+            # colour 17 of the picture, colour 1 below it, the sprite (always the cycle)
+            got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 44,52=$pf 434,52=$pf 44,332=FF0000 170,106=FFFFFF 2>&1)
+            if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd steady.s $name"
+            else echo "FAIL whd steady.s $name (exit $rc): $got"; echo "$out"; status=1; fi
+        done
+        rm -f "$W/steady.ami68x"
     fi
     # the 31 kHz modes: BEAMCON0 VARBEAMEN, HTOTAL/VTOTAL, the blanking, ECS super hires
     cp tests/whd/vga.s "$W"/

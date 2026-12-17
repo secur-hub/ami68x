@@ -91,6 +91,9 @@ emulated for them.
   when the game is late) and to x4 (Turbo, always): for games that are
   jerky at 7 MHz (Monkey Island). The choice is remembered for each game,
   in a .ami68x file next to the Slave.
+  Monkey Island: the pixels of one of the room's colours pulse with the
+  pointer, as on an Amiga; the button Colours: steady keeps them still
+  (also remembered in the .ami68x file).
   F12 or Alt+Return: full screen and back (the bar goes away).
   F11: frees the mouse the game has taken, to reach the buttons; a
   click in the window takes it again.
@@ -99,8 +102,8 @@ emulated for them.
   Joystick: the gamepad, or the arrow keys with Ctrl as fire and right Alt
   as second button (with the JoyKeys option).
   Options (tool types or command line): AGA, ECS, NTSC, PAL, FullScreen,
-  Blend, Turbo (or Turbo=2..8, Turbo=Auto), NoTurbo, JoyKeys, NoJoyKeys,
-  QuitKey=, Custom1=..Custom5=, Data=.
+  Blend, Turbo (or Turbo=2..8, Turbo=Auto), NoTurbo, SteadyColors,
+  JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
   Slaves that want the Kickstart (as North & South or Another World) use
   the ROM you own (from Amiga Forever, for instance), put in
   ~/.ami68x/Kickstarts

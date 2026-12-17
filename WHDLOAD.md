@@ -285,6 +285,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | lo scorrimento fluido: vsync, l'emulazione agganciata a un monitor a 50/100 Hz, schermo intero a 50 Hz (`F12`, `Alt+Invio`, `FullScreen`), `Blend` sui monitor a 60 Hz, attese precise su Windows (§24) | `display.s` su monitor simulati a 50, 100 e 60 Hz, con e senza `Blend` |
 | dopo M8 ✅ | la barra della finestra: salva e carica lo stato, schermo intero (§25) | `tests/whd/state.s`: uno stato salvato e caricato in un'altra partita |
 | dopo M8 ✅ | `Turbo`: il 68000 da 2 a 8 volte più veloce, i chip al loro tempo; `Turbo=Auto` solo quando il gioco è in ritardo; un pulsante sulla barra, la scelta ricordata per ogni gioco (§26) | `tests/whd/turbo.s`: i giri di un ciclo in 10 fotogrammi |
+| dopo M8 ✅ | `SteadyColors`: lo sfondo non lampeggia con il colore del puntatore (Monkey Island); un pulsante sulla barra, la scelta ricordata per ogni gioco (§27) | `tests/whd/steady.s`: lo sfondo e lo sprite al fotogramma 50 |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -420,7 +421,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
+`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26), `SteadyColors` e `NoSteadyColors` (§27). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -1337,7 +1338,9 @@ refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 
 In cima alla finestra del gioco c'è una barra con quattro pulsanti:
 **Salva stato**, **Carica stato**, **Schermo intero (F12)** e la velocità
-della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4 (Turbo)** (§26). In schermo
+della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4 (Turbo)** (§26); un
+quinto, **Colori: originali** / **Colori: fermi**, compare per i giochi
+che fanno lampeggiare un colore degli sprite (§27). In schermo
 intero la barra non c'è: `F12` (o `Alt+Invio`) torna alla finestra. Un
 clic sulla barra non va al gioco e non prende il mouse; se il gioco ha
 già il mouse, `F11` lo libera per arrivare ai pulsanti. A destra della
@@ -1462,3 +1465,46 @@ registri), poi conta senza aspettare: è un gioco in ritardo; con
 in ritardo (4 volte) e senza attese (A500); `Turbo` senza `Custom1=4`
 deve fallire, `Turbo=9` viene rifiutata; il file `turbo.ami68x` con
 `Turbo=Auto` e con `Turbo=2`, e `NoTurbo` che vale più del file.
+
+## 27. `SteadyColors`: lo sfondo che lampeggia con il puntatore
+
+Su un Amiga i colori degli sprite sono i registri 16-31, gli stessi dei
+colori 16-31 del playfield quando ci sono cinque bitplane. The Secret of
+Monkey Island (Amiga) disegna le stanze con i colori 16-31 e il suo
+puntatore a croce è lo sprite 0, colore 17. A ogni fotogramma il gioco
+scrive in `COLOR17` il colore del puntatore, che cicla bianco, bianco,
+grigio, grigio scuro (la tabella 15, 15, 7, 8 della sua palette), sopra
+il colore 1 della stanza (nero o blu scurissimo, scritto quando la stanza
+si carica). Così in ogni stanza i pixel di quel colore (contorni di corde,
+tetti, lampioni, visi) pulsano insieme al puntatore. È quello che fa il
+gioco su un Amiga: il codice è del gioco e lo sprite non ha altri colori
+da usare.
+
+**L'opzione `SteadyColors`** (tooltype o riga di comando, `NoSteadyColors`
+per toglierla) tiene fermo lo sfondo: per un registro 16-31 che il gioco fa
+ciclare, l'immagine usa l'ultimo valore che non fa parte del ciclo, mentre
+gli sprite vedono il ciclo (il puntatore continua a lampeggiare). Un
+valore è del ciclo quando il registro ci torna per due volte, ogni volta
+entro 100 fotogrammi da quando l'ha lasciato. Ogni registro si segue a
+parte per ogni `MOVE` del copper che lo scrive (una lista può scriverlo
+più volte in un fotogramma, come quelle di Monkey Island) e per la CPU
+(`steady_write` in `src/whd_display.c`). Non con l'AGA.
+
+**Il pulsante** `Colori: originali` / `Colori: fermi` compare sulla barra
+(§25) la prima volta che il gioco fa ciclare un colore degli sprite (in
+Monkey Island verso il fotogramma 1244, quando appare il puntatore), o
+dall'inizio se l'opzione è accesa. La scelta si ricorda nel file
+`<Slave>.ami68x` del gioco (una riga `SteadyColors=1`), come quella della
+CPU (§26); le opzioni valgono più del file.
+
+Un gioco che fa ciclare un colore 16-31 per l'acqua o il fuoco con
+l'opzione accesa lo vedrebbe fermo: per questo è spenta di base e si
+sceglie gioco per gioco. Senza l'opzione l'immagine è identica a prima
+(verificato su Monkey Island e Oscar, fotogramma per fotogramma).
+
+Test: `tests/whd/steady.s` disegna con cinque bitplane il colore 17 nelle
+prime 100 righe e il colore 1 sotto, con lo sprite 0 davanti; il VBL
+scrive il colore 17 nella lista del copper: `$00B` per 10 fotogrammi, poi
+il ciclo del puntatore. Al fotogramma 50: senza opzione lo sfondo è bianco
+come lo sprite; con `SteadyColors`, e con il file `steady.ami68x`, lo sfondo
+resta `$00B` e lo sprite bianco; `NoSteadyColors` vale più del file.

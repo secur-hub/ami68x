@@ -64,7 +64,10 @@ il gioco è in ritardo) e a **CPU: x4 (Turbo)** (sempre), come con una
 scheda acceleratrice, per i giochi che su un A500 vanno a scatti (The
 Secret of Monkey Island: da 6 a 15 immagini al secondo). La scelta si
 ricorda per ogni gioco, in un file accanto allo Slave
-(`SecretOfMonkeyIslandIt.ami68x`). Lo stato
+(`SecretOfMonkeyIslandIt.ami68x`). Per i giochi che fanno lampeggiare lo
+sfondo insieme al puntatore (in Monkey Island, come su un Amiga, i pixel
+di un colore della stanza pulsano con il cursore) compare anche
+**Colori: originali**, che passa a **Colori: fermi**. Lo stato
 (memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo Slave
 (`OscarAGA.state`), uno per gioco, e resta fra una partita e l'altra; un
 gioco lanciato da un'immagine disco lo riporta sull'immagine alla fine. I
@@ -84,7 +87,7 @@ il gioco continua. A schermo intero la barra sparisce.
 **Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
 `ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
 `PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `Turbo` o `Turbo=2`...`8`
-(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `JoyKeys` e
+(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `JoyKeys` e
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
 un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
 
@@ -1290,7 +1293,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | il frontend `vc` lancia da sé, come processi figli, compilatore, assembler e linker e cancella i temporanei; l'eseguibile prodotto gira sotto ami68x | output identico a quello calcolato in Python; l'intera compilazione richiede circa 35 ms |
 | **vbcc + libreria C** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | un normale programma C con `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` e `double` (via `-lmieee`) compilato da `vc` per 68000 | output corretto; i calcoli in virgola mobile passano da `mathieeedoubbas`/`mathieeedoubtrans`, cioè dalla `libm` nativa |
-| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | la suite QA di WHDLoad (scaricata al momento del test, non nel repository) e gli Slave di prova di `tests/whd/` (CPU, chip, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, stati salvati, patch list, Turbo e Turbo automatico), controllati sui fotogrammi e sul WAV | 324/324 prove QA; 167 controlli |
+| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | la suite QA di WHDLoad (scaricata al momento del test, non nel repository) e gli Slave di prova di `tests/whd/` (CPU, chip, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, stati salvati, patch list, Turbo e Turbo automatico, colori fermi), controllati sui fotogrammi e sul WAV | 324/324 prove QA; 171 controlli |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | binario Amiga originale: crea, elenca, verifica ed estrae archivi | archivi letti correttamente dal `lha` di Linux, file identici byte per byte; 290 KB compressi in 63 ms |
 
 ```sh

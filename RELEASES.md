@@ -8,6 +8,7 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 
 Novità:
 - WHDLoad: un pulsante **CPU** sulla barra della finestra, e l'opzione `Turbo` (`Turbo=2`...`8`): il 68000 quattro volte più veloce, come con una scheda acceleratrice, mentre i chip restano al loro tempo. I giochi che su un A500 vanno a scatti diventano fluidi: The Secret of Monkey Island passa da circa 6 a 15 immagini al secondo quando Guybrush cammina o lo schermo scorre. Con **CPU: Auto** (`Turbo=Auto`) la CPU accelera solo quando il gioco è in ritardo e torna quella di un A500 quando il gioco è tranquillo; la scelta del pulsante si ricorda per ogni gioco (un file `.ami68x` accanto allo Slave); `NoTurbo` torna all'A500
+- WHDLoad: l'opzione `SteadyColors` e il pulsante **Colori: fermi**. In The Secret of Monkey Island, come su un Amiga, i pixel di un colore della stanza (contorni di corde, tetti, lampioni, visi) lampeggiano insieme al puntatore, perché il gioco scrive il colore del cursore nello stesso registro (`COLOR17`). Con l'opzione lo sfondo tiene il colore della stanza e lampeggia solo il puntatore. Il pulsante compare solo per i giochi che lo fanno; la scelta si ricorda nel file `.ami68x` del gioco
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -15,6 +16,7 @@ Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e A
 
 New:
 - WHDLoad: a **CPU** button on the window's bar, and the option `Turbo` (`Turbo=2`...`8`): the 68000 four times as fast, as with an accelerator board, while the chips keep their time. Games that are jerky on an A500 become smooth: The Secret of Monkey Island goes from about 6 to 15 pictures a second when Guybrush walks or the screen scrolls. With **CPU: Auto** (`Turbo=Auto`) the CPU speeds up only when the game is late and goes back to an A500's when the game is calm; the button's choice is remembered for each game (a `.ami68x` file next to the Slave); `NoTurbo` goes back to the A500
+- WHDLoad: the option `SteadyColors` and the button **Colours: steady**. In The Secret of Monkey Island, as on an Amiga, the pixels of one of the room's colours (outlines of ropes, roofs, lamps, faces) pulse with the pointer, because the game writes the cursor's colour in the same register (`COLOR17`). With the option the picture keeps the room's colour and only the pointer pulses. The button appears only for games that do it; the choice is remembered in the game's `.ami68x` file
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 
