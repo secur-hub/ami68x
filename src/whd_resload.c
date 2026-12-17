@@ -619,6 +619,12 @@ static int dispatch(cpu_t *c, uint32_t id)
     if (g_whd.trace && !again)
         fprintf(stderr, "[whd] resload_%s(d0=$%X d1=$%X d2=$%X a0=$%X a1=$%X a2=$%X) from $%08X\n", fnames[i],
                 c->d[0], c->d[1], c->d[2], c->a[0], c->a[1], c->a[2], rd32(c->a[7]));
+    if (g_whd.trace && !again && (i == 2 || i == 3 || i == 5 || i == 7 || i == 9 || i == 14 || i == 19 || i == 22
+                                  || i == 26 || i == 28 || i == 30)) {   /* the ones with a name in A0 */
+        char *nm = whd_gstr(c->a[0]);
+        fprintf(stderr, "[whd]   name \"%s\"\n", nm ? nm : "?");
+        free(nm);
+    }
     int in = g_in_insn;
     g_in_insn = 0;                                    /* resload_Protect*: what resload does is WHDLoad's */
     whd_prot_hold(1);

@@ -257,12 +257,18 @@ start	move.l	a0,a5			; A5 = resload
 	bne	.exbad
 	cmp.l	#3,d7
 	bne	.exbad
+	move.l	#$CAFEBABE,$5000+228.w	; fib_Reserved: WHDLoad leaves it alone (kickemu's
+	move.l	#$12345678,$5000+256.w	; kickfs.s keeps its lock's fields there)
 	lea	(n_subfile,pc),a0
 	lea	$5000.w,a1
 	jsr	(resload_Examine,a5)
 	tst.l	d0
 	beq	.exbad
 	cmp.l	#5,$5000+124.w		; fib_Size
+	bne	.exbad
+	cmp.l	#$CAFEBABE,$5000+228.w
+	bne	.exbad
+	cmp.l	#$12345678,$5000+256.w
 	bne	.exbad
 	cmp.b	#"a",$5000+8.w		; fib_FileName
 	beq	.exok

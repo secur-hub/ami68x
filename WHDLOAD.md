@@ -392,6 +392,10 @@ controllato come fa WHDLoad (aree fuori dalla memoria, aree scritte sopra
 lo stack, nomi di file non validi), con gli stessi motivi d'uscita e gli
 stessi messaggi. I file sono cercati senza distinguere maiuscole e
 minuscole; la protezione Amiga è emulata coi permessi dell'host.
+Examine ed ExNext scrivono il FileInfoBlock fino a `fib_Reserved` (228
+byte) e lasciano stare i 32 byte riservati, come WHDLoad: il filesystem di
+kickemu (`kickfs.s`) tiene lì subito dopo la posizione e la cache del file
+aperto.
 Con M3 (§11) anche Decrunch, LoadFileDecrunch e GetFileSizeDec.
 Non ancora: ReadJoyPort
 (M5), le funzioni Protect* (servono l'MMU: arrivate dopo M8, §18), LoadKick (§20) e Delta (§21). Uno Slave che
@@ -412,7 +416,8 @@ M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
 143 = `TDREASON_FAILMSG`, 121 = `TDREASON_ILLEGALARGS`), 20 se si ferma
 ami68x (funzione non ancora fatta, istruzione non valida, Slave rifiutato).
 Con `AMI68X_WHDTRACE=1` ogni chiamata resload è stampata su stderr con i
-suoi argomenti e il risultato.
+suoi argomenti e il risultato, e il nome del file per le funzioni che ne
+ricevono uno.
 
 Test (`tests/run_whd.sh`, dentro `make check`):
 
@@ -803,7 +808,8 @@ dati di Aminet (né gli uni né gli altri sono in questo repository):
 | TBL, "Captured Dreams" | no: chiede l'AGA (`TDREASON_REQAGA`); va dopo §19 |
 | Ocean, "The Addams Family" (Slave 1.3, immagine disco) | va: titoli, logo Ocean, menu, il gioco con lo scorrimento, la musica |
 | Flair, "Oscar" AGA (Slave 1.8) | va dopo §19: logo, comandi, caricamento, il gioco che scorre, la musica; l'AGA dal nome dello Slave |
-| Infogrames, "North & South"; Delphine, "Another World" | da provare: chiedono il Kickstart 1.3 originale (`kick34005.A500`, CRC16 $F9E3) |
+| Infogrames, "North & South" (Slave 1.5, Kickstart 1.3) | va: logo, crediti con la musica, la lingua scelta con il mouse, il titolo e il menu |
+| Delphine, "Another World" italiano (Slave 2.4, Kickstart 1.3) | va fino alla ruota dei codici (lo Slave la toglie solo alle versioni francese e inglese); prima si fermava con `TDREASON_DOSREAD` 103, perché `resload_Examine` scriveva i 32 byte riservati del FIB sopra il lock di `kickfs.s` |
 
 Test:
 

@@ -37,6 +37,9 @@
 #include <unistd.h>
 
 #define FIB_SIZE 260
+#define FIB_FILLED 228          /* up to fib_Reserved: WHDLoad leaves those 32 bytes alone, and
+                                 * kickemu's kickfs.s keeps its lock (position, cache) right
+                                 * after them */
 
 static void name_check(const char *n)
 {
@@ -524,7 +527,7 @@ static int cmp_names(const void *a, const void *b) { return strcasecmp(*(char *c
 
 static void fib_fill(uint32_t fib, const char *host, const char *name, const struct stat *st, uint32_t key)
 {
-    for (uint32_t i = 0; i < FIB_SIZE; i++) wr8(fib + i, 0);
+    for (uint32_t i = 0; i < FIB_FILLED; i++) wr8(fib + i, 0);
     int dir = S_ISDIR(st->st_mode);
     wr32(fib + 0, key);
     wr32(fib + 4, dir ? 2 : (uint32_t)-3);           /* ST_USERDIR / ST_FILE */
@@ -544,7 +547,7 @@ static void fib_fill(uint32_t fib, const char *host, const char *name, const str
     wr32(fib + 132, (uint32_t)(t / 86400));
     wr32(fib + 136, (uint32_t)(t % 86400 / 60));
     wr32(fib + 140, (uint32_t)(t % 60 * 50));
-    whd_wrote(fib, FIB_SIZE);
+    whd_wrote(fib, FIB_FILLED);
     (void)host;
 }
 
