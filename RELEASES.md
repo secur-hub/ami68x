@@ -2,13 +2,28 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.16
+
+### Italiano
+
+Novità:
+- WHDLoad: un pulsante **CPU** sulla barra della finestra, e l'opzione `Turbo` (`Turbo=2`...`8`): il 68000 quattro volte più veloce, come con una scheda acceleratrice, mentre i chip restano al loro tempo. I giochi che su un A500 vanno a scatti diventano fluidi: The Secret of Monkey Island passa da circa 6 a 15 immagini al secondo quando Guybrush cammina o lo schermo scorre. Con **CPU: Auto** (`Turbo=Auto`) la CPU accelera solo quando il gioco è in ritardo e torna quella di un A500 quando il gioco è tranquillo; la scelta del pulsante si ricorda per ogni gioco (un file `.ami68x` accanto allo Slave); `NoTurbo` torna all'A500
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- WHDLoad: a **CPU** button on the window's bar, and the option `Turbo` (`Turbo=2`...`8`): the 68000 four times as fast, as with an accelerator board, while the chips keep their time. Games that are jerky on an A500 become smooth: The Secret of Monkey Island goes from about 6 to 15 pictures a second when Guybrush walks or the screen scrolls. With **CPU: Auto** (`Turbo=Auto`) the CPU speeds up only when the game is late and goes back to an A500's when the game is calm; the button's choice is remembered for each game (a `.ami68x` file next to the Slave); `NoTurbo` goes back to the A500
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.15
 
 ### Italiano
 
 Novità:
 - Documentazione: il README ha una sezione sui giochi e le demo WHDLoad, con gli screenshot (Oscar AGA con la barra, The Addams Family, North & South, Another World, i giochi del Workbench), i tasti, le opzioni e dove mettere il Kickstart; i LEGGIMI/README negli zip spiegano come lanciarli
-- WHDLoad: un pulsante **CPU** sulla barra della finestra, e l'opzione `Turbo` (`Turbo=2`...`8`): il 68000 quattro volte più veloce, come con una scheda acceleratrice, mentre i chip restano al loro tempo. I giochi che su un A500 vanno a scatti diventano fluidi: The Secret of Monkey Island passa da circa 6 a 15 immagini al secondo quando Guybrush cammina o lo schermo scorre. Con **CPU: Auto** (`Turbo=Auto`) la CPU accelera solo quando il gioco è in ritardo e torna quella di un A500 quando il gioco è tranquillo; la scelta del pulsante si ricorda per ogni gioco (un file `.ami68x` accanto allo Slave); `NoTurbo` torna all'A500
 
 Correzioni:
 - WHDLoad: Cannon Fodder CD32 parte e si gioca. Si fermava subito con `TDREASON_PATCHALIGN` ("PLCMD_L a un indirizzo dispari"): il controllo dell'allineamento delle patch list vale ora, come in WHDLoad, solo per gli Slave fatti per WHDLoad 17 o successivi. Poi un `PL_S` che salta 2 byte scrive un `NOP`, come fa WHDLoad, e non un `BRA.W` che finiva su un'istruzione illegale
@@ -20,7 +35,6 @@ Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e A
 
 New:
 - Documentation: the README has a section on WHDLoad games and demos, with screenshots (Oscar AGA with the bar, The Addams Family, North & South, Another World, the Workbench games), the keys, the options and where to put the Kickstart; the LEGGIMI/README files in the zips explain how to start them
-- WHDLoad: a **CPU** button on the window's bar, and the option `Turbo` (`Turbo=2`...`8`): the 68000 four times as fast, as with an accelerator board, while the chips keep their time. Games that are jerky on an A500 become smooth: The Secret of Monkey Island goes from about 6 to 15 pictures a second when Guybrush walks or the screen scrolls. With **CPU: Auto** (`Turbo=Auto`) the CPU speeds up only when the game is late and goes back to an A500's when the game is calm; the button's choice is remembered for each game (a `.ami68x` file next to the Slave); `NoTurbo` goes back to the A500
 
 Fixes:
 - WHDLoad: Cannon Fodder CD32 starts and plays. It stopped at once with `TDREASON_PATCHALIGN` ("PLCMD_L at an odd address"): patch lists' alignment is now checked, as in WHDLoad, only for Slaves made for WHDLoad 17 or later. Then a `PL_S` skipping 2 bytes writes a `NOP`, as WHDLoad does, not a `BRA.W` that ended on an illegal instruction
