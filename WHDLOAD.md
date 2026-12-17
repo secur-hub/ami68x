@@ -272,7 +272,17 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | `resload_Protect*` e `ProtectSMC` con le pagine dell'host; modulazione di `ADKCON` e filtro del LED (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` con il WAV misurato |
 | dopo M8 ✅ | AGA: 8 piani, `FMODE`, la palette a 24 bit, HAM8, dual playfield a 4+4 piani, sprite larghi e i loro banchi (§19) | `tests/whd/aga.s`; `display.s` di nuovo sull'AGA |
 | dopo M8 ✅ | kickemu: il Kickstart dell'utente da `DEVS:Kickstarts`, all'indirizzo della ROM; `resload_LoadKick` (§20) | `tests/whd/kick.s` su immagini di `tests/whdkick.py` (non un Kickstart) |
-| poi | JIT nel modo WHDLoad | |
+| poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
+
+Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
+emulato si conta in cicli del 68000 (§16), quindi il gioco va alla stessa
+velocità con l'interprete e con il JIT; il JIT userebbe solo meno CPU
+dell'host. In cambio perderebbe quello che l'interprete dà per ogni
+istruzione: le aree di `resload_Protect*` (§18), il codice automodificante
+controllato, il PC esatto degli access fault, il trace. L'interprete va
+circa 10 volte più veloce del tempo reale (Captured Dreams: 8000
+fotogrammi, 160 secondi di Amiga, in 16 secondi con `AMI68X_WHDFAST=1`),
+quindi resta l'interprete.
 
 M1-M3 non hanno bisogno dei chip custom e danno già un sottosistema
 provato. M4-M7 sono il grosso. Propongo di cominciare da M1.
