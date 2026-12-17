@@ -257,7 +257,7 @@ static int r_Control(cpu_t *c)
         case T_BUTTONWAIT:   v = g_whd.buttonwait ? 0xFFFFFFFFu : 0; break;
         case T_CUSTOM1: case T_CUSTOM2: case T_CUSTOM3: case T_CUSTOM4: case T_CUSTOM5:
             v = (uint32_t)g_whd.custom[tag - WHDLTAG - T_CUSTOM1]; break;
-        case T_CHIPREVBITS:  v = 0x0F; break;        /* AGA, as the chips here say (Alice, Lisa) */
+        case T_CHIPREVBITS:  v = 0x03; break;        /* ECS (HR Agnus, HR Denise): the chips of the WHDLoad mode */
         case T_IOERR:        v = g_whd.ioerr; break;
         case T_VERSION:      v = WHD_MAX_VERSION; break;
         case T_REVISION:     v = 0; break;
@@ -633,6 +633,11 @@ int whd_run(int argc, char **argv)
                               : "%s: the Slave asks for WHDLoad %u, ami68x knows up to %u\n", path, s->version, WHD_MAX_VERSION);
         return 10;
     }
+    if (s->flags & WHDLF_ReqAGA) {                  /* as WHDLoad on a machine without AGA */
+        fprintf(stderr, w->it ? "WHDLoad: TDREASON_REQAGA: lo Slave chiede il chipset AGA; ami68x emula i chip OCS/ECS\n"
+                              : "WHDLoad: TDREASON_REQAGA: the Slave needs the AGA chipset; ami68x emulates the OCS/ECS chips\n");
+        return 100 + 12;
+    }
     if (s->nkick || s->kicksize) not_yet(w->it ? "l'emulazione del Kickstart (kickemu)" : "Kickstart emulation (kickemu)", "kickemu");
     snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
     *strrchr(w->slavedir, '/') = 0;
@@ -693,6 +698,7 @@ int whd_run(int argc, char **argv)
     chip_whd_reset();
     whd_cpu_setup();
     whd_chips_setup();
+    whd_display_setup();
 
     cpu_t *c = &g_cpu;
     cpu_reset(c);

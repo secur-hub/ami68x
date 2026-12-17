@@ -44,6 +44,7 @@
 static uint64_t cyc;                         /* emulated time, CPU cycles */
 static uint64_t seen_icount;
 static uint64_t next_vbl = FRAME_CYC;
+static uint64_t lines_done;                  /* lines drawn (whd_display.c) */
 static uint64_t frames;
 static uint64_t cia_done;                    /* E clocks the CIAs have counted */
 static int fast;
@@ -289,7 +290,11 @@ static void advance(void)
         for (int n = 0; n < 2; n++) timer_run(n, k);
         tod_add(1, (uint32_t)(cia_done * ECLK_DIV / LINE_CYC - l0));   /* CIA-B: lines */
     }
-    while (cyc >= next_vbl) {
+    for (;;) {                                               /* lines and frames, in their order */
+        uint64_t nl = (lines_done + 1) * LINE_CYC;
+        if (nl <= next_vbl && nl <= cyc) { whd_display_line((int)(lines_done % FRAME_LINES)); lines_done++; continue; }
+        if (cyc < next_vbl) break;
+        whd_display_frame();
         next_vbl += FRAME_CYC;
         frames++;
         chip_intreq(0x0020);                                 /* VERTB */

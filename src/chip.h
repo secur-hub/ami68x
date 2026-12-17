@@ -26,7 +26,10 @@ int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga);
 void chip_whd_reset(void);
 int  chip_irq_level(void);
 void chip_intreq(uint16_t bits);                 /* INTREQ |= bits (an interrupt source) */
-extern uint32_t (*g_beam_hook)(void);            /* WHDLoad mode: the beam from the emulated clock */
+extern uint32_t (*g_beam_hook)(void);
+extern void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);   /* after every register write (copper, display) */
+extern int g_beam_lof;
+uint16_t *chip_latch(void);                      /* the registers as last written, by reg / 2 */            /* WHDLoad mode: the beam from the emulated clock */
 extern uint8_t (*g_cia_rd)(uint32_t ga);         /* WHDLoad mode: the CIA page ($BFD000-$BFEFFF) */
 extern void (*g_cia_wr)(uint32_t ga, uint8_t v);   /* the interrupt level INTENA/INTREQ ask for (0: none) */
 extern int g_chip_in_blit;   /* set while the blitter runs */

@@ -24,6 +24,10 @@ int g_chip_log;
 static uint16_t latch[0x100];       /* last value written, by register */
 static uint16_t dmacon = 0x03F0;    /* as AmigaOS leaves it: DMAEN BPLEN COPEN BLTEN SPREN DSKEN */
 static uint16_t intena = 0x602C, intreq, adkcon;
+static int ecs;                     /* WHDLoad mode: an ECS machine (OCS/ECS display, M6) */
+void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);
+int g_beam_lof;                     /* VPOSR's LOF: a long frame (interlace) */
+uint16_t *chip_latch(void) { return latch; }
 static int bzero_flag = 1;
 
 /* ---- the beam ---- */
@@ -246,7 +250,7 @@ uint16_t chip_read16(uint32_t reg)
     reg &= 0x1FE;
     switch (reg) {
     case 0x002: return (uint16_t)(dmacon | (bzero_flag ? 0x2000 : 0));      /* DMACONR, never BBUSY */
-    case 0x004: { uint32_t b = beam(); return (uint16_t)(0x2300 | (b >> 24 & 1)); }   /* VPOSR: Alice PAL, V8 */
+    case 0x004: { uint32_t b = beam(); return (uint16_t)((ecs ? 0x2000 | (g_beam_lof ? 0x8000 : 0) : 0x2300) | (b >> 24 & 1)); }   /* VPOSR: Alice PAL (ECS Agnus PAL in the WHDLoad mode), V8 */
     case 0x006: { uint32_t b = beam(); return (uint16_t)((b >> 16 & 0xFF) << 8 | (b & 0xFF)); }   /* VHPOSR */
     case 0x00A: case 0x00C: return 0;           /* JOY0DAT, JOY1DAT: the mouse does not move here */
     case 0x00E: return 0;                       /* CLXDAT */
@@ -256,7 +260,7 @@ uint16_t chip_read16(uint32_t reg)
     case 0x018: return 0x3000;                  /* SERDATR: transmit buffer empty */
     case 0x01C: return intena;                  /* INTENAR */
     case 0x01E: return intreq;                  /* INTREQR */
-    case 0x07C: return 0x00F8;                  /* DENISEID: Lisa */
+    case 0x07C: return ecs ? 0x00FC : 0x00F8;   /* DENISEID: Lisa (ECS Denise in the WHDLoad mode) */
     }
     return latch[reg / 2];
 }
@@ -282,6 +286,7 @@ void chip_write16(uint32_t reg, uint16_t v)
     }
     case BLTCON0L: R(BLTCON0) = (uint16_t)((R(BLTCON0) & 0xFF00) | (v & 0xFF)); break;
     }
+    if (g_chip_wr_hook) g_chip_wr_hook(reg, v);
 }
 
 /* WHDLoad mode: the chips as WHDLoad leaves them for the Slave (autodoc,
@@ -289,6 +294,7 @@ void chip_write16(uint32_t reg, uint16_t v)
  * lists at $1000, where BaseMem holds the end of a copper list. */
 void chip_whd_reset(void)
 {
+    ecs = 1;
     dmacon = 0;
     intena = 0;
     intreq = 0;

@@ -264,7 +264,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | **M3** ✅ | decompressori: RNC1/RNC2 (vecchi e nuovi), Imploder (`IMP!`, `ATN!`), TPWM, Crunch-Mania (`CrM!`/`CrM2`, anche "sampled") | file `good.*`, `bad.*`, `100.*`, `alien.*` della suite QA |
 | **M4** ✅ | CPU: SSP/USP, interrupt e autovettori, STOP, trace, eccezioni alla tabella, flag `WHDLF_Emul*`, NoVBRMove, access fault, FullChip (§12) | `tests/whd/cpu.s`; prove QA 3020, 3032-3034, 3051-3053 |
 | **M5** ✅ | orologio emulato, VBL a 50 Hz, pennello, CIA (timer, TOD, ICR, porta seriale), tastiera, QuitKey/DebugKey, `Delay` con gli interrupt, `ReadJoyPort` (§13) | `tests/whd/chips.s`; prova QA 7000 |
-| **M6** | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM), sprite, fotogramma SDL | `readjoyport.slave` visibile; screenshot confrontati |
+| **M6** ✅ | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM, dual playfield), sprite, fotogramma SDL, identità ECS (§14) | `tests/whd/display.s` fotografato e controllato pixel per pixel |
 | **M7** | blitter (minterm, linee, riempimento), Paula audio DMA, joystick e mouse | Slave di prova per blitter e audio |
 | **M8** | primo gioco o demo vero; matrice di compatibilità; icone `WHDLoad` dal Workbench | gioco scelto fra quelli con dati liberamente distribuibili |
 | poi | AGA, JIT nel modo WHDLoad, `resload_Protect*`, kickemu con la ROM dell'utente | |
@@ -578,8 +578,8 @@ successivo aspetta l'handshake del programma (`SPMODE` in CRA) o 10 ms.
 Il tasto d'uscita (`ws_keyexit` o l'opzione `QuitKey=`, F10 se nessuno dei
 due) termina il programma come fa WHDLoad, il tasto di debug
 (`ws_keydebug`) con `TDREASON_DEBUG`; con `NoVBRMove` WHDLoad non li vede
-e deve pensarci lo Slave. Finché M6 non apre la finestra i tasti arrivano
-solo dai test: `AMI68X_WHDKEYS="fotogramma:codice,..."` (un codice con il
+e deve pensarci lo Slave. I tasti arrivano dalla finestra (M6, §14) e,
+per i test, da `AMI68X_WHDKEYS="fotogramma:codice,..."` (un codice con il
 bit 7 è un tasto che si alza).
 
 **resload.** `Delay` aspetta i decimi di secondo sul tempo emulato, o un
@@ -608,3 +608,61 @@ Test:
 
 Per fare la prova, una mutazione voluta (il timer one-shot che non si
 ferma) fa fallire `chips.s`.
+
+## 14. M6: l'immagine (copper, bitplane, sprite)
+
+Codice: `src/whd_display.c`. Riga per riga, man mano che l'orologio
+emulato le fa passare (313 righe di 227 colour clock), poi il fotogramma
+in una finestra SDL.
+
+**La macchina.** ami68x si presenta come un Amiga ECS PAL: Agnus ECS
+(`VPOSR` con l'identificativo $20 e il bit LOF), Denise ECS (`DENISEID` =
+$FC), `WHDLTAG_CHIPREVBITS_GET` = 3. Uno Slave che chiede AGA
+(`WHDLF_ReqAGA`) si ferma con `TDREASON_REQAGA`, come su un A500 con
+WHDLoad.
+
+**Il copper.** `MOVE` (4 colour clock ciascuno; i registri sotto $40 mai,
+$40-$7E solo con `CDANG` in `COPCON`: altrimenti il copper si ferma, come
+sul chip), `WAIT` e `SKIP` sulla posizione del pennello con le maschere (la
+posizione verticale confrontata su 8 bit, con il bit 7 sempre confrontato),
+`COPJMP1`/`COPJMP2` dalla lista o dalla CPU. A ogni fotogramma riparte da
+`COP1LC`. Un colore cambiato a metà riga vale da quella posizione.
+
+**I bitplane.** Fra la prima e l'ultima riga della finestra (`DIWSTRT`,
+`DIWSTOP`), da `DDFSTRT` a `DDFSTOP`, lowres o hires, da 1 a 6 piani, poi i
+moduli (`BPL1MOD` per i piani dispari, `BPL2MOD` per i pari). Denise: lo
+scorrimento di `BPLCON1` per ciascun playfield, la finestra orizzontale,
+32 colori, extra half-brite (6 piani), HAM (6 piani), dual playfield con
+`PF2PRI`, l'interlacciato (`LACE`) con fotogrammi lunghi e corti.
+
+**Gli sprite.** Il DMA dalla riga $19: le parole di controllo, poi due
+parole di dati a riga fra `VSTART` e `VSTOP`, poi le parole di controllo
+successive; anche gli sprite scritti dalla CPU (`SPRxDATA` li accende,
+`SPRxCTL` li spegne). Le coppie hanno i colori 16+4n, quelle "attached" 15
+colori; le priorità rispetto ai playfield vengono da `BPLCON2`.
+
+**La finestra.** Il fotogramma mostrato va dalla riga $1C alla $137 e
+dalla posizione lowres $70 alla $1CF (352 x 284, un po' di overscan intorno
+al classico 320 x 256), in pixel hires e con due righe dell'host per riga:
+704 x 568. I tasti della finestra arrivano alla tastiera emulata (§13),
+chiuderla termina il programma come il tasto d'uscita. Senza display, o
+con `AMI68X_WHDNODISP=1`, si va avanti senza finestra; per i test
+`AMI68X_WHDSHOT="fotogramma:file.bmp"` salva un fotogramma.
+
+Mancano ancora: il blitter con i tempi veri e la Paula (M7), i conflitti di
+DMA fra bitplane, sprite e CPU (la CPU non rallenta), le collisioni
+(`CLXDAT`), lo scorrimento e la finestra ECS oltre i limiti OCS
+(`DIWHIGH`, i modi productivity/superhires).
+
+Test:
+
+- la suite QA: 257 passate, 0 fallite, 67 rimandate, come con M5;
+- `tests/whd/display.s`, uno Slave nostro che il test fotografa al
+  fotogramma 50 controllando i pixel (`tests/bmppix.py`): lowres a 2 piani
+  con la finestra e il fetch dei dati, uno sprite davanti al playfield, il
+  copper che cambia il colore di fondo a una riga e a metà di un'altra;
+  con `Custom1` extra half-brite, dual playfield con il playfield 2 davanti
+  e HAM.
+
+Per fare la prova, una mutazione voluta (il `WAIT` del copper che non
+aspetta) fa fallire `display.s`.

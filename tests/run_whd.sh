@@ -10,6 +10,7 @@
 #     tests/whd/prova.s, a Slave of ours for what the suite leaves out, and
 #     tests/whd/cpu.s for the CPU (M4: exceptions, trace, interrupts, STOP),
 #     tests/whd/chips.s for the clock (M5: VBL, CIAs, keyboard, Delay),
+#     tests/whd/display.s for the picture (M6: copper, bitplanes, sprites),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -115,6 +116,23 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             case "$out" in *"$pat"*) ok=1 ;; *) ok=0 ;; esac
             if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd chips.s Custom1=$n keys $keys $opt (exit $rc)"
             else echo "FAIL whd chips.s Custom1=$n keys $keys $opt (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
+        done
+    fi
+    # M6: display.s, the picture: copper, bitplanes, sprites, EHB, dual playfield, HAM (frame 50 saved)
+    cp tests/whd/display.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o display.slave display.s >/dev/null); then
+        echo "FAIL whd display.s: vasm"; status=1
+    else
+        for t in "0|44,52=FFFF00 434,52=FF0000 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
+                 "1|44,52=770000 434,52=FF0000" \
+                 "2|44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF" \
+                 "3|44,52=FF0000 434,52=FF0011"; do
+            n=${t%%|*}; want=${t#*|}
+            rm -f "$W/shot.bmp"
+            out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload display.slave Custom1=$n 2>&1); rc=$?
+            got=$(python3 -I tests/bmppix.py "$W/shot.bmp" $want 2>&1)
+            if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd display.s Custom1=$n (copper, bitplanes, sprites)"
+            else echo "FAIL whd display.s Custom1=$n (exit $rc): $got"; echo "$out"; status=1; fi
         done
     fi
     rm -rf "$W"

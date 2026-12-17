@@ -162,6 +162,9 @@ int  whd_code_ok(uint32_t pc);
 int  whd_wait_irq(struct cpu *c);                            /* STOP: 1 when an interrupt may have come */
 /* whd_chips.c: the clock, VBL, CIAs, keyboard (M5) */
 void whd_chips_setup(void);
+void whd_display_setup(void);                                /* M6: copper, bitplanes, sprites, the window */
+void whd_display_line(int line);                             /* a line has gone by (0-312) */
+void whd_display_frame(void);                                /* the end of a frame */
 void whd_tick(struct cpu *c);                                /* before each block: time goes on */
 void whd_idle(uint64_t until);                               /* nothing runs: on to until or the next event */
 uint64_t whd_cycles(void);

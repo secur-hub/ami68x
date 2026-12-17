@@ -1249,14 +1249,15 @@ translated inline.
    Raspberry Pi.
 2. Minimal CIA and Paula, for module players such as HippoPlayer.
 3. WHDLoad, for games installed on hard disk: design, audit and status in
-   [WHDLOAD.en.md](WHDLOAD.en.md). For now the first five parts are there:
+   [WHDLOAD.en.md](WHDLOAD.en.md). For now the first six parts are there:
    `ami68x --whdinfo Game.slave` reads and checks a Slave and prints what it
    asks for (memory, exit key, Kickstart, configuration), and
    `ami68x --whdload Game.slave` runs it with the resload functions (files,
    patches, Relocate, CRC16, RNC/Imploder/TPWM/Crunch-Mania decrunchers...)
    and the CPU as WHDLoad leaves it (exceptions, interrupts, STOP, trace,
-   access faults, FullChip), the VBL, the CIAs and the keyboard, still with
-   no display or sound: 257 tests of the WHDLoad QA suite pass.
+   access faults, FullChip), the VBL, the CIAs, the keyboard and the picture
+   in a window (copper, bitplanes, sprites, EHB, HAM, dual playfield), still
+   with no full blitter or sound: 257 tests of the WHDLoad QA suite pass.
 
 ## Structure
 
@@ -1291,6 +1292,7 @@ src/whd_files.c      WHDLoad: resload file functions
 src/whd_patch.c      WHDLoad: Patch, PatchSeg and Relocate
 src/whd_cpu.c        WHDLoad: exceptions, interrupts, access faults, FullChip
 src/whd_chips.c      WHDLoad: clock, VBL, CIAs, keyboard
+src/whd_display.c    WHDLoad: copper, bitplanes, sprites, window
 src/decrunch.c       WHDLoad: RNC, Imploder, TPWM, Crunch-Mania decrunchers
 src/chip_custom.c    custom chips: registers at $DFF000 (MMIO faults) and blitter
 src/display_sdl.c    native windows, input and message boxes with SDL2
