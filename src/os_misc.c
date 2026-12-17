@@ -1243,7 +1243,8 @@ static const libspec_t known[] = {
     { "mathieeesingtrans.library", 34, 40, NULL },
     { "mathffp.library", 34, 40, NULL },
     { "mathtrans.library", 34, 40, NULL },
-    { "intuition.library", 80, 40, intui_lib_init },
+    { "intuition.library", 1024, 40, intui_lib_init },   /* 80 public bytes; the rest is private, and
+                                                            the Workbench 3.1 of a disk writes there (+$5C) */
     { "graphics.library", 552, 40, gfx_lib_init },
     { "gadtools.library", 64, 40, NULL },
     { "asl.library", 64, 40, NULL },

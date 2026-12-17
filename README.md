@@ -1249,7 +1249,7 @@ tradotta inline.
    Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
 3. WHDLoad, per i giochi installati su hard disk: progetto, audit e stato in
-   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime sette parti:
+   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime otto parti:
    `ami68x --whdinfo Gioco.slave` legge e controlla uno Slave e stampa
    quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione), e
    `ami68x --whdload Gioco.slave` lo esegue con le funzioni resload (file,
@@ -1258,7 +1258,10 @@ tradotta inline.
    access fault, FullChip), il VBL, i CIA, la tastiera, l'immagine in una
    finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), il
    blitter con i suoi tempi, il suono della Paula, joystick, gamepad e
-   mouse: 257 prove della suite QA di WHDLoad passate.
+   mouse, sui cicli di un 68000 vero: 257 prove della suite QA di WHDLoad
+   passate, e alcune demo di Aminet girano. L'icona di un gioco installato
+   si apre dal Workbench (doppio clic) o con `ami68x --whdload Gioco.info`:
+   i suoi tooltype sono le opzioni, e il gioco parte in un altro ami68x.
 
 ## Struttura
 
@@ -1298,6 +1301,7 @@ src/whd_paula.c      WHDLoad: audio DMA della Paula
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
+src/cputime.c        cicli 68000 delle istruzioni (l'orologio del modo WHDLoad)
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/app_icon.inc     il logo 48x48 per le finestre (da tools/gen_logo.py, che fa

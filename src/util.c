@@ -150,3 +150,45 @@ int png_write_rgb(const char *path, int w, int h, const uint32_t *rgb)
     free(z);
     return fclose(f) == 0;
 }
+
+#ifndef _WIN32
+#include <unistd.h>
+#include <limits.h>
+#include <sys/wait.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+int host_spawn_self(const char *const *args, int n, const char *cwd)
+{
+    char self[PATH_MAX];
+#ifdef __APPLE__
+    uint32_t sz = sizeof self;
+    if (_NSGetExecutablePath(self, &sz)) return -1;
+#else
+    ssize_t l = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (l <= 0) return -1;
+    self[l] = 0;
+#endif
+    char **av = calloc((size_t)n + 2, sizeof *av);
+    if (!av) return -1;
+    av[0] = self;
+    for (int i = 0; i < n; i++) av[i + 1] = (char *)args[i];
+    /* two forks: the program is the grandchild, adopted by init, so no
+       zombie is left for ami68x to wait for */
+    pid_t p = fork();
+    if (p < 0) { free(av); return -1; }
+    if (p == 0) {
+        if (fork() == 0) {
+            if (cwd && chdir(cwd)) _exit(127);
+            execv(self, av);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    int st;
+    waitpid(p, &st, 0);
+    free(av);
+    return 0;
+}
+#endif

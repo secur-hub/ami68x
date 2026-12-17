@@ -3,7 +3,8 @@
 ; STOP), its data (a clear and a shifted copy), Paula's audio DMA on the
 ; emulated clock (the AUD0 interrupt with STOP, its rate), the joystick
 ; (JOY1DAT, fire on CIA-A, ReadJoyPort) and the mouse (JOY0DAT, its button,
-; ReadJoyPort with RJPF_WANTMOUSE).
+; ReadJoyPort with RJPF_WANTMOUSE), and the CPU's time: a loop of NOP and
+; DBF, 14 cycles a turn on a 68000, measured in lines of 454 cycles.
 ; Built with vasm (vasmm68k_mot -Fhunkexe -nosym). Run with
 ; AMI68X_WHDJOY="5:1,10:18" (right at frame 5; up and fire at frame 10)
 ; and AMI68X_WHDMOUSE="15:10/-5/1" (the mouse moves by 10, -5 at frame 15
@@ -71,7 +72,23 @@ start	move.l	a0,a5			; A5 = resload
 	lea	(h_aud,pc),a0
 	move.l	a0,$70.w
 
+	; ---- the CPU's time: 8000 x (NOP 4 + DBF 10) = 112000 cycles, 246.7 lines ----
+.cw	bsr	getline
+	cmp.w	#20,d0
+	bne.s	.cw
+	move.w	#8000-1,d1
+.cl	nop
+	dbf	d1,.cl
+	bsr	getline
+	sub.w	#20,d0
+	cmp.w	#240,d0
+	blo.s	.cbad
+	cmp.w	#254,d0
+	bls.s	.blit
+.cbad	BAD	t_cpu
+
 	; ---- the blitter: a clear of 20 x 100 words, BBUSY while it runs ----
+.blit
 	lea	BUF,a0
 	move.w	#2000-1,d0
 .fill	move.w	#$ffff,(a0)+
@@ -213,6 +230,13 @@ start	move.l	a0,a5			; A5 = resload
 .ok	pea	TDREASON_OK
 	jmp	(resload_Abort,a5)
 
+; D0 = the beam's line (V8 from VPOSR, V7-V0 from VHPOSR)
+getline	move.w	($4,a6),d0
+	and.w	#1,d0
+	lsl.w	#8,d0
+	move.b	($6,a6),d0
+	rts
+
 ; the interrupt handlers
 h_blit	addq.w	#1,B_N.w
 	move.w	#$0040,$dff09c
@@ -239,6 +263,7 @@ fail	move.w	#$7fff,$dff09a
 	pea	TDREASON_FAILMSG
 	jmp	(resload_Abort,a5)
 
+t_cpu	dc.b	"the NOP/DBF loop took the wrong number of lines",0
 t_bbusy	dc.b	"BBUSY not set right after BLTSIZE",0
 t_bshort dc.b	"the blit was over at once",0
 t_blong	dc.b	"waiting for the blit took too many reads",0

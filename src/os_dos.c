@@ -2709,6 +2709,7 @@ NATIVE(dos_LoadSeg)
 {
     int err = 0, handled = 0;
     char *an = host_str(D(1));
+    if (dos_is_whdload_name(an)) { free(an); D(0) = dos_whdload_seglist(); return 0; }   /* the end of this file */
     uint32_t hs = dos_load_seg_handler(an, &err, &handled);
     free(an);
     if (handled) {
@@ -2871,6 +2872,7 @@ static char *path_command(const char *name);
 static char *find_command(const char *name)
 {
     char *p;
+    if (dos_is_whdload_name(name)) return strdup("\003");   /* ami68x's own WHDLoad (the end of this file) */
     if (strchr(name, ':') || strchr(name, '/')) {
         p = handler_command(name);
         if (p) return p;
@@ -2911,7 +2913,8 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
 {
     int err = 0, onh = hostpath[0] == 1;           /* on a handler's device (find_command) */
     uint32_t res = hostpath[0] == 2 ? (uint32_t)strtoul(hostpath + 1, NULL, 16) : 0;   /* resident */
-    uint32_t seg = res ? rd32(res + 8) : onh ? dos_load_seg_any(hostpath + 1, &err) : load_seg(hostpath, &err);
+    uint32_t seg = res ? rd32(res + 8) : hostpath[0] == 3 ? dos_whdload_seglist()
+                 : onh ? dos_load_seg_any(hostpath + 1, &err) : load_seg(hostpath, &err);
     if (res) wr32(res + 4, rd32(res + 4) + 1);     /* seg_UC: in use */
     if (!seg) { dos_ioerr_set(err ? (uint32_t)err : ERROR_OBJECT_NOT_FOUND); return -1; }
     if (child_depth >= 16) { if (!res) unload_seg(seg); dos_ioerr_set(ERROR_NO_FREE_STORE); return -1; }
@@ -2949,7 +2952,7 @@ static int32_t run_program(cpu_t *c, const char *hostpath, const char *name, con
     char dir[PATH_MAX];
     snprintf(dir, sizeof dir, "%s", hostpath);
     path_pop(dir);
-    uint32_t home = res ? 0 : onh ? hd_parent_lock(hostpath + 1) : lk_new(dir, SHARED_LOCK);
+    uint32_t home = res || hostpath[0] == 3 ? 0 : onh ? hd_parent_lock(hostpath + 1) : lk_new(dir, SHARED_LOCK);
     uint32_t cd = hd_lock_port(old_cd) ? hd_duplock(old_cd) : lk_new(cur_dir_host(), SHARED_LOCK);
     wr32(pr + PR_HOMEDIR, home);
     wr32(pr + PR_CURRENTDIR, cd);
@@ -3131,7 +3134,7 @@ static int32_t builtin_resident(const char *args, uint32_t out)
     if (old && !add && (int32_t)rd32(old + 4) > 0) { snprintf(msg, sizeof msg, "Resident: %s is in use\n", fp); out_str(out, msg); return 10; }
     char *host = find_command(file);
     int err = 0;
-    uint32_t seg = !host || host[0] == 2 ? 0 : host[0] == 1 ? dos_load_seg_any(host + 1, &err) : load_seg(host, &err);
+    uint32_t seg = !host || host[0] == 2 ? 0 : host[0] == 3 ? dos_whdload_seglist() : host[0] == 1 ? dos_load_seg_any(host + 1, &err) : load_seg(host, &err);
     free(host);
     if (!seg) { snprintf(msg, sizeof msg, "Resident: can't load %s\n", file); out_str(out, msg); dos_ioerr_set(err ? (uint32_t)err : ERROR_OBJECT_NOT_FOUND); return 20; }
     if (old && !add) {                             /* replace the old one */
@@ -5061,3 +5064,142 @@ static const native_def_t dos_pkt_natives[] = {
     { "DoPkt", dos_DoPkt }, { "SendPkt", dos_SendPkt }, { "WaitPkt", dos_WaitPkt }, { "ReplyPkt", dos_ReplyPkt }, { 0, 0 }
 };
 void dos_packets_init(void) { hle_register("dos.library", dos_pkt_natives); }
+
+/* ---- WHDLoad: an installed game's icon, from the Workbench or the Shell ----
+ * ami68x does not run WHDLoad, a program of its own author: a LoadSeg of
+ * any "WHDLoad" (C:WHDLoad, the default tool of the games' icons) gives
+ * this one instead. It starts another ami68x, on the host, with --whdload
+ * on the icon (whose tool types are WHDLoad's options) or on the Shell's
+ * arguments; that ami68x has a machine for itself, as WHDLoad takes the
+ * Amiga's, and this Workbench goes on. 68k glue around the native part:
+ * from the Workbench (no pr_CLI) it takes the WBStartup message from
+ * pr_MsgPort and replies to it at the end. */
+#include "display.h"
+
+int dos_is_whdload_name(const char *name)
+{
+    const char *b = name;
+    for (const char *p = name; *p; p++) if (*p == ':' || *p == '/' || *p == '\\') b = p + 1;
+    return !strcasecmp(b, "WHDLoad");
+}
+
+static void whdl_say(const char *it, const char *en)
+{
+    const char *t = host_italian() ? it : en, *ok = "OK";
+    fprintf(stderr, "ami68x: WHDLoad: %s\n", t);
+    if (!getenv("AMI68X_WHDNODISP")) disp_message_box("WHDLoad", t, &ok, 1);
+}
+
+/* the Shell's arguments, as words: "a b" in quotes is one */
+static int whdl_words(char *s, const char **out, int max)
+{
+    int n = 0;
+    while (*s && n < max) {
+        while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+        if (!*s) break;
+        char *w = s, *o = s;
+        int q = 0;
+        for (; *s && (q || (*s != ' ' && *s != '\t' && *s != '\n' && *s != '\r')); s++) {
+            if (*s == '"') { q = !q; continue; }
+            *o++ = *s;
+        }
+        if (*s) s++;
+        *o = 0;
+        out[n++] = w;
+    }
+    return n;
+}
+
+static void whdl_spawn(const char **args, int n, const char *cwd)
+{
+    if (host_spawn_self(args, n, cwd))
+        whdl_say("non riesco ad avviare un altro ami68x per il gioco", "cannot start another ami68x for the game");
+}
+
+NATIVE(dos_whdload_run)
+{
+    uint32_t msg = D(1), len = D(0), ap = A(0);
+    D(0) = 0;
+    if (msg) {                                     /* the Workbench: WBArg 1 is the game's icon */
+        if (rd32(msg + 28) < 2) {
+            whdl_say("WHDLoad si avvia dall'icona di un gioco installato, che lo ha come programma (Default Tool)",
+                     "WHDLoad starts from the icon of an installed game, which has it as its Default Tool");
+            D(0) = 20;
+            return 0;
+        }
+        uint32_t wa = rd32(msg + 36) + 8, lock = rd32(wa);
+        if (nmounts && hd_lock_port(lock)) {
+            whdl_say("il gioco e' su un'immagine disco: ami68x avvia i giochi WHDLoad dalle cartelle del computer (Work:)",
+                     "the game is on a disk image: ami68x starts WHDLoad games from the computer's folders (Work:)");
+            D(0) = 20;
+            return 0;
+        }
+        const char *dir = lk_path(lock);
+        char *nm = host_str(rd32(wa + 4)), an[600];
+        snprintf(an, sizeof an, "%.590s.info", nm);
+        free(nm);
+        char *icon = amiga_to_host(an, dir), full[PATH_MAX], fdir[PATH_MAX];
+        if (!is_file(icon) || !realpath(icon, full) || !realpath(dir, fdir)) {
+            whdl_say("l'icona del gioco non c'e'", "the game's icon is missing");
+            D(0) = 20;
+        } else {
+            const char *args[2] = { "--whdload", full };
+            whdl_spawn(args, 2, fdir);
+        }
+        free(icon);
+        return 0;
+    }
+    /* the Shell: WHDLoad Slave=game.slave PreLoad ..., the current directory
+       the game's; Amiga names with a device (Work:Games/x.slave) made host ones */
+    char *line = malloc(len + 1);
+    for (uint32_t i = 0; i < len; i++) line[i] = (char)rd8(ap + i);
+    line[len] = 0;
+    const char *w[64];
+    int n = whdl_words(line, w + 1, 63);
+    w[0] = "--whdload";
+    char *conv[64] = { 0 };
+    for (int i = 1; i <= n; i++) {
+        const char *eq = strchr(w[i], '='), *v = eq ? eq + 1 : w[i];
+        if (!strchr(v, ':')) continue;
+        char *h = amiga_to_host(v, cur_dir_host());
+        if (!h) continue;
+        size_t kl = eq ? (size_t)(eq - w[i] + 1) : 0;
+        conv[i] = malloc(kl + strlen(h) + 1);
+        memcpy(conv[i], w[i], kl);
+        strcpy(conv[i] + kl, h);
+        free(h);
+        w[i] = conv[i];
+    }
+    char cwd[PATH_MAX];
+    if (!realpath(cur_dir_host(), cwd)) snprintf(cwd, sizeof cwd, "%s", cur_dir_host());
+    if (n) whdl_spawn(w, n + 1, cwd);
+    else {
+        fprintf(stderr, host_italian() ? "uso: WHDLoad <gioco.slave>|<gioco.info> [Slave=<file>] [Data=<dir>] [PreLoad] ...\n"
+                                       : "usage: WHDLoad <game.slave>|<game.info> [Slave=<file>] [Data=<dir>] [PreLoad] ...\n");
+        D(0) = 10;
+    }
+    for (int i = 0; i < 64; i++) free(conv[i]);
+    free(line);
+    return 0;
+}
+
+static const native_def_t whdl_natives[] = { { "Run", dos_whdload_run }, { 0, 0 } };
+
+uint32_t dos_whdload_seglist(void)
+{
+    static const uint16_t glue[] = {           /* see the comment above: vasm's output */
+        0x48E7, 0x3F3E, 0x2400, 0x2448, 0x2C78, 0x0004, 0x93C9, 0x4EAE, 0xFEDA, 0x2840, 0x7E00, 0x4AAC, 0x00AC,
+        0x6612, 0x41EC, 0x005C, 0x4EAE, 0xFE80, 0x41EC, 0x005C, 0x4EAE, 0xFE8C, 0x2E00, 0x2002, 0x204A, 0x2207,
+        0x4EB9, 0x0000, 0x0000, 0x2C00, 0x4A87, 0x670A, 0x4EAE, 0xFF7C, 0x2247, 0x4EAE, 0xFE86, 0x2006, 0x4CDF,
+        0x7CFC, 0x4E75
+    };
+    static int reg;
+    if (!reg) { hle_register("ami68x-whdload", whdl_natives); reg = 1; }
+    uint32_t stub = hle_stub_for("ami68x-whdload", "Run");
+    uint32_t n = sizeof glue, a = mem_alloc(8 + n, MEMF_PUBLIC | MEMF_CLEAR);
+    wr32(a, 8 + n);                                /* the size, for UnLoadSeg */
+    wr32(a + 4, 0);                                /* no next segment */
+    for (uint32_t i = 0; i < n / 2; i++) wr16(a + 8 + 2 * i, glue[i]);
+    wr32(a + 8 + 54, stub);                        /* jsr Run */
+    return MKBADDR(a + 4);
+}

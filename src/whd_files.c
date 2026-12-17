@@ -150,7 +150,7 @@ int whd_LoadFile(cpu_t *c)
         if (S_ISDIR(st.st_mode)) err = WERR_OBJECT_WRONG_TYPE;
         else {
             size = (uint32_t)st.st_size;
-            whd_chk(c, dest, size, "A1", g_whd.it ? "lunghezza del file" : "file size", 1);
+            whd_chk(c, dest, size, "A1", g_whd.it ? "lunghezza del file" : "file size", 2);   /* no size argument: the stacks are not checked */
             err = read_part(host, 0, size, dest);
         }
     }
@@ -190,7 +190,7 @@ static uint32_t unpack_to(cpu_t *c, const uint8_t *p, size_t n, uint32_t dest, c
     if (r < 0) whd_fail(TDREASON_DECRUNCH, g_whd.it ? "%s: dati compressi rovinati (%s)" : "%s: damaged packed data (%s)",
                         dc_format(p, n), why);
     if (!r) return 0;
-    whd_chk(c, dest, (uint32_t)r, areg, g_whd.it ? "lunghezza decompressa" : "unpacked length", 1);
+    whd_chk(c, dest, (uint32_t)r, areg, g_whd.it ? "lunghezza decompressa" : "unpacked length", 2);
     to_guest(dest, o, (uint32_t)r);
     free(o);
     return (uint32_t)r;
@@ -228,7 +228,7 @@ int whd_LoadFileDecrunch(cpu_t *c)
         uint32_t r = unpack_to(c, buf, size, dest, "A1", &packed);
         if (packed) size = r;
         else {
-            whd_chk(c, dest, size, "A1", g_whd.it ? "lunghezza del file" : "file size", 1);
+            whd_chk(c, dest, size, "A1", g_whd.it ? "lunghezza del file" : "file size", 2);
             to_guest(dest, buf, size);
         }
         free(buf);

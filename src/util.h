@@ -20,4 +20,9 @@ int host_italian(void);
 /* a PNG of 0xRRGGBB pixels, with no library: zlib "stored" blocks */
 int png_write_rgb(const char *path, int w, int h, const uint32_t *rgb);
 
+/* start ami68x again, as another program on the host, with these
+ * arguments (args[0..n-1], after the program's own name) in the directory
+ * cwd; ami68x does not wait for it. 0 = started */
+int host_spawn_self(const char *const *args, int n, const char *cwd);
+
 #endif

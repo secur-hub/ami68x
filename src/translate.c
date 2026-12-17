@@ -19,6 +19,7 @@ int exec_mt_active(void);
 #define HSIZE (1u << HBITS)
 #define MAX_BLOCK_INSNS 128
 
+int g_cpu_timing;
 int g_use_jit = 1;
 
 static block_t *htab[HSIZE];
@@ -115,6 +116,7 @@ static block_t *translate(uint32_t pc)
     while (n < MAX_BLOCK_INSNS) {
         if (!mem_valid(p, 2)) break;
         decode_insn(p, &tmp[n]);
+        if (g_cpu_timing) tmp[n].cyc = (uint16_t)insn_cycles(&tmp[n]);
         p = tmp[n].next;
         if (tmp[n++].flow) break;
     }

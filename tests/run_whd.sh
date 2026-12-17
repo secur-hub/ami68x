@@ -12,6 +12,8 @@
 #     tests/whd/chips.s for the clock (M5: VBL, CIAs, keyboard, Delay),
 #     tests/whd/display.s for the picture (M6: copper, bitplanes, sprites),
 #     tests/whd/blitpaula.s for M7 (the blitter's time, audio DMA, ports),
+#     a game's icon (M8: its tool types; from the Workbench and the Shell,
+#     with tests/whdicon.py and tests/whd/shellcmd.s),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -135,8 +137,27 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd display.s Custom1=$n (copper, bitplanes, sprites)"
             else echo "FAIL whd display.s Custom1=$n (exit $rc): $got"; echo "$out"; status=1; fi
         done
+        # M8: the game's icon (its tool types are the options; "(Custom1=3)" is off), from the
+        # host, as the Workbench starts it (WBStartup to ami68x's own WHDLoad) and from the Shell
+        mkdir -p "$W/game"
+        cp "$W/display.slave" "$W/game/"
+        python3 -I tests/whdicon.py "$W/game/Game.info" WHDLoad "Slave=display.slave" "(Custom1=3)" "Custom1=2" "PreLoad"
+        cp tests/whd/shellcmd.s "$W"/
+        (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o shellcmd shellcmd.s >/dev/null)
+        for t in "--whdload game/Game.info|game/shot.bmp" \
+                 "-w WHDLoad $W/game/Game|game/shot.bmp" \
+                 "./shellcmd WHDLoad Slave=game/display.slave Custom1=2|shot.bmp"; do
+            cmd=${t%%|*}; shot=${t#*|}
+            rm -f "$W/shot.bmp" "$W/game/shot.bmp"
+            # the WHDLoad of the Workbench and of the Shell starts another ami68x and does not
+            # wait: the output's pipe closes when that one ends
+            out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" $cmd 2>&1); rc=$?
+            got=$(python3 -I tests/bmppix.py "$W/$shot" 44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF 2>&1)
+            if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd icon: ami68x ${cmd%% *} ... (tool types, Custom1=2)"
+            else echo "FAIL whd icon: ami68x $cmd (exit $rc): $got"; echo "$out"; status=1; fi
+        done
     fi
-    # M7: blitpaula.s, the blitter's time, Paula's audio DMA (the WAV measured), joystick and mouse
+    # M7: blitpaula.s, the CPU's cycles, the blitter's time, Paula's audio DMA (the WAV measured), joystick and mouse
     cp tests/whd/blitpaula.s "$W"/
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o blitpaula.slave blitpaula.s >/dev/null); then
         echo "FAIL whd blitpaula.s: vasm"; status=1

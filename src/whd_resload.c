@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <errno.h>
 
 whd_t g_whd;
 extern int g_sv_stacks;                      /* cpu.c: SR's S bit switches A7 */
@@ -163,9 +164,11 @@ void whd_chk(cpu_t *c, uint32_t a, uint32_t n, const char *areg, const char *nre
         whd_fail(TDREASON_ILLEGALARGS, it ? "%s = $%X: l'area $%X-$%X va oltre la fine della memoria ($%X)"
                                           : "%s = $%X: the area $%X-$%X goes past the end of its memory ($%X)",
                  nreg, n, a, (uint32_t)((uint64_t)a + n - 1), e);
-    if (!write) return;
+    if (write != 1) return;
     /* WHDLoad keeps the stacks for itself: 64 bytes below the active one
-     * (and the return address on it), 64 below the other one */
+     * (and the return address on it), 64 below the other one. Only for the
+     * functions given a length (write == 1): LoadFile, LoadFileDecrunch and
+     * Decrunch have none, and WHDLoad does not check them (write == 2) */
     int super = c->sr_hi & 0x2000;
     uint32_t sp = c->a[7], osp = c->other_sp;
     if (overlap(a, n, (uint64_t)sp - 64, (uint64_t)sp + 4))
@@ -563,7 +566,7 @@ static int parse_num(const char *s, int32_t *v)
 static void usage_whd(void)
 {
     fprintf(stderr,
-        "usage: ami68x --whdload <file.slave> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
+        "usage: ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys]\n"
@@ -577,11 +580,97 @@ static void join(char *out, size_t n, const char *dir, const char *rel)
     if (k < 0 || (size_t)k >= n) out[0] = 0;
 }
 
+/* The tool types of an icon (.info) on the host: n strings in *out, or -1
+ * when it is not an icon. The layout is in os_icon.c: the DiskObject (78
+ * bytes), the drawer data, one or two images, the default tool, the tool
+ * types. */
+static uint32_t ibe32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+static int info_tooltypes(const char *path, char ***out)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    uint8_t *b = malloc(1u << 20);
+    size_t len = b ? fread(b, 1, 1u << 20, f) : 0, p = 78;
+    fclose(f);
+    int n = -1;
+    *out = NULL;
+    if (len < 78 || b[0] != 0xE3 || b[1] != 0x10) goto done;
+    if (ibe32(b + 66)) p += 56;                                /* do_DrawerData */
+    for (int k = 0; k < 2; k++) {                              /* gg_GadgetRender, gg_SelectRender */
+        if (!ibe32(b + (k ? 26 : 22))) continue;
+        if (p + 20 > len) goto done;
+        int w = (int16_t)(b[p + 4] << 8 | b[p + 5]), h = (int16_t)(b[p + 6] << 8 | b[p + 7]), d = (int16_t)(b[p + 8] << 8 | b[p + 9]);
+        int data = ibe32(b + p + 10) != 0;
+        p += 20;
+        if (data && w > 0 && h > 0 && d > 0) p += (size_t)((w + 15) / 16 * 2 * h * d);
+    }
+    if (ibe32(b + 50)) {                                       /* do_DefaultTool */
+        if (p + 4 > len) goto done;
+        p += 4 + ibe32(b + p);
+    }
+    n = 0;
+    if (!ibe32(b + 54)) goto done;                             /* do_ToolTypes */
+    if (p + 4 > len) { n = -1; goto done; }
+    uint32_t cnt = ibe32(b + p) / 4;
+    p += 4;
+    if (!cnt || cnt > 4096) { n = -1; goto done; }
+    *out = calloc(cnt, sizeof **out);
+    for (uint32_t k = 0; k + 1 < cnt && *out; k++) {
+        if (p + 4 > len) break;
+        uint32_t l = ibe32(b + p);
+        p += 4;
+        if (p + l > len) break;
+        char *t = malloc(l + 1);
+        memcpy(t, b + p, l);
+        t[l] = 0;
+        p += l;
+        (*out)[n++] = t;
+    }
+done:
+    free(b);
+    return n;
+}
+
+static int ends_with_info(const char *a)
+{
+    size_t l = strlen(a);
+    return !strchr(a, '=') && l > 5 && !strcasecmp(a + l - 5, ".info");
+}
+
 int whd_run(int argc, char **argv)
 {
     whd_t *w = &g_whd;
     const char *path = NULL, *data = NULL, *savepath = NULL, *savedir = NULL;
     w->it = host_italian();
+    /* an icon, as WHDLoad started from the Workbench: the current directory
+       is the icon's, its tool types are the options (Slave=, Data=,
+       PreLoad, ...), the other arguments come after them and win */
+    for (int i = 0; i < argc; i++) {
+        if (!ends_with_info(argv[i])) continue;
+        char **tt;
+        int n = info_tooltypes(argv[i], &tt);
+        if (n < 0) {
+            fprintf(stderr, w->it ? "ami68x: %s: non è un'icona\n" : "ami68x: %s: not an icon\n", argv[i]);
+            return 20;
+        }
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof dir, "%s", argv[i]);
+        char *sl = strrchr(dir, '/');
+#ifdef _WIN32
+        char *bs = strrchr(dir, '\\');
+        if (bs && (!sl || bs > sl)) sl = bs;
+#endif
+        if (sl) { *sl = 0; if (*dir && chdir(dir)) { fprintf(stderr, "ami68x: %s: %s\n", dir, strerror(errno)); return 20; } }
+        char **nv = calloc((size_t)(n + argc), sizeof *nv);
+        int nc = 0;
+        for (int k = 0; k < n; k++)
+            if (tt[k][0] && tt[k][0] != '(' && tt[k][0] != ';') nv[nc++] = tt[k];   /* "(PreLoad)": turned off */
+        for (int k = 0; k < argc; k++) if (k != i) nv[nc++] = argv[k];
+        argc = nc;
+        argv = nv;
+        break;
+    }
     w->quitkey = -1;
     const char *tr = getenv("AMI68X_WHDTRACE");
     w->trace = tr && *tr == '1';
@@ -591,7 +680,8 @@ int whd_run(int argc, char **argv)
         const char *v = eq ? eq + 1 : NULL;
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
         if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
-            && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")) path = a;
+            && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
+            && !KEY("JoyKeys")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -674,6 +764,7 @@ int whd_run(int argc, char **argv)
     translate_init();
     jit_init();
     g_use_jit = 0;
+    g_cpu_timing = 1;                               /* the clock counts 68000 cycles */
 
     uint32_t m = s->flags & WHDLF_ClearMem ? 0 : 0xCCCCCCCCu;
     for (uint32_t a = 0; a < w->basemem; a += 4) wr32_raw(a, m);

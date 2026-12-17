@@ -254,6 +254,8 @@ uint32_t dos_load_seg_handler(const char *aname, int *err, int *handled);
 uint32_t dos_load_seg_any(const char *aname, int *err);
 void     dos_home_from(const char *aname);
 uint32_t dos_boot_seglist(const char *aname, uint32_t seg);   /* aname on a device, or seg */
+int dos_is_whdload_name(const char *name);   /* "WHDLoad", "C:WHDLoad": ami68x's own instead */
+uint32_t dos_whdload_seglist(void);
 void     dos_defer_assign(const char *name, const char *target, int quiet);
 int      dos_deferred_assigns(void);  /* the main program on a mounted device */
 /* the entries of a directory a handler serves (-1: not a handler's name) */

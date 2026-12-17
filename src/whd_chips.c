@@ -1,10 +1,10 @@
 /* WHDLoad mode, M5: time, the vertical blank, the CIAs and the keyboard
  * (WHDLOAD.md).
  *
- * The clock. ami68x counts instructions, not cycles: the emulated time is
- * the number of instructions the interpreter has run times CPI cycles of a
- * 7.09 MHz PAL 68000 (an A500 does about 0.9 million instructions a
- * second), and it moves ahead at once to the next event while the CPU is
+ * The clock. The emulated time is the 68000 cycles of the instructions
+ * the interpreter has run (the timing tables of the M68000 manual, worked
+ * out per instruction in cputime.c) on a 7.09 MHz PAL 68000, and it moves
+ * ahead at once to the next event while the CPU is
  * stopped (STOP) or WHDLoad waits (resload_Delay). At every frame the
  * emulated time is held back to the host's clock: a frame is 20 ms of real
  * time, unless AMI68X_WHDFAST=1 (tests).
@@ -35,14 +35,13 @@
 #include <string.h>
 #include <time.h>
 
-#define CPI         8u                       /* cycles per instruction, on average */
 #define LINE_CYC    (227u * 2u)              /* a line: 227 colour clocks, 2 CPU cycles each */
 #define FRAME_LINES 313u
 #define FRAME_CYC   (LINE_CYC * FRAME_LINES) /* 142102: 50 frames a second */
 #define ECLK_DIV    10u                      /* the E clock: CPU / 10 */
 
 static uint64_t cyc;                         /* emulated time, CPU cycles */
-static uint64_t seen_icount;
+static uint64_t seen_cycles;
 static uint64_t next_vbl = FRAME_CYC;
 static uint64_t lines_done;                  /* lines drawn (whd_display.c) */
 static uint64_t blit_end;                    /* the blit going on ends then (0: none) */
@@ -328,8 +327,8 @@ static void advance(void)
 /* the run hook's clock: called before each block */
 void whd_tick(cpu_t *c)
 {
-    cyc += (c->icount - seen_icount) * CPI;
-    seen_icount = c->icount;
+    cyc += c->cycles - seen_cycles;
+    seen_cycles = c->cycles;
     advance();
 }
 

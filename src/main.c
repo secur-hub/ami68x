@@ -192,7 +192,7 @@ static void usage(void)
         "  host directory, with ami68x's own LhA reader, and exits\n"
         "\n"
         "       ami68x --whdinfo <file.slave>\n"
-        "       ami68x --whdload <file.slave> [Data=<dir>] [Custom1=<n>...] [WHDLoad options]\n"
+        "       ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>...] [WHDLoad options]\n"
         "  checks a WHDLoad Slave and prints what it asks for (memory, keys,\n"
         "  Kickstart, configuration); nothing of it is run\n");
     exit(10);
@@ -364,7 +364,10 @@ int main(int argc, char **argv)
     const char *prog = argv[i];
     char progpath[PATH_MAX], progdir[PATH_MAX];
     int on_device = 0;                            /* the program is on a mounted device: DF0:c/Dir */
-    if (!realpath(prog, progpath)) {
+    if (!realpath(prog, progpath) && dos_is_whdload_name(prog)) {   /* ami68x's own WHDLoad: ami68x -w WHDLoad game */
+        if (!getcwd(progdir, sizeof progdir)) snprintf(progdir, sizeof progdir, "/");
+        snprintf(progpath, sizeof progpath, "%.4000s/WHDLoad", progdir);
+    } else if (!realpath(prog, progpath)) {
         if (!nmount || !strchr(prog, ':')) { fprintf(stderr, "ami68x: %s: not found\n", prog); return 20; }
         on_device = 1;
         snprintf(progpath, sizeof progpath, "%s", prog);
@@ -476,7 +479,8 @@ int main(int argc, char **argv)
     g_ret_stub = stubs;
 
     int err = 0;
-    uint32_t seglist = on_device ? dos_boot_seglist(prog, 0) : load_seg(progpath, &err);
+    uint32_t seglist = on_device ? dos_boot_seglist(prog, 0)
+                     : dos_is_whdload_name(prog) ? dos_whdload_seglist() : load_seg(progpath, &err);
     if (seglist && !on_device && dos_deferred_assigns()) seglist = dos_boot_seglist(NULL, seglist);
     if (!seglist) {
         fprintf(stderr, "ami68x: %s: %s (error %d)\n", prog,

@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <conio.h>
 #include <errno.h>
+#include <string.h>
 #include "win/sys/mman.h"
 #include "win/sys/statvfs.h"
 #include "win/sys/select.h"
@@ -15,6 +16,43 @@ int win_dclick_ms(void) { return (int)GetDoubleClickTime(); }
 int win_lang_italian(void) { return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ITALIAN; }
 
 static void slashes(char *p) { for (; *p; p++) if (*p == '\\') *p = '/'; }
+
+/* --- another ami68x (util.h: host_spawn_self) --- */
+
+static void cmd_quote(char *out, size_t max, size_t *o, const char *a)
+{
+    /* CommandLineToArgvW's rules: backslashes double only before a quote */
+    if (*o + 1 < max) out[(*o)++] = '"';
+    for (const char *p = a; *p; p++) {
+        size_t bs = 0;
+        while (*p == '\\') { bs++; p++; }
+        size_t times = !*p ? bs * 2 : *p == '"' ? bs * 2 + 1 : bs;
+        for (size_t k = 0; k < times && *o + 1 < max; k++) out[(*o)++] = '\\';
+        if (!*p) break;
+        if (*o + 1 < max) out[(*o)++] = *p;
+    }
+    if (*o + 2 < max) { out[(*o)++] = '"'; out[(*o)++] = ' '; }
+    out[*o] = 0;
+}
+
+int host_spawn_self(const char *const *args, int n, const char *cwd)
+{
+    char self[MAX_PATH];
+    DWORD l = GetModuleFileNameA(NULL, self, sizeof self);
+    if (!l || l >= sizeof self) return -1;
+    char line[32768];
+    size_t o = 0;
+    cmd_quote(line, sizeof line, &o, self);
+    for (int i = 0; i < n; i++) cmd_quote(line, sizeof line, &o, args[i]);
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessA(self, line, NULL, NULL, FALSE, 0, NULL, cwd, &si, &pi)) return -1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
+}
 
 /* --- memory --- */
 

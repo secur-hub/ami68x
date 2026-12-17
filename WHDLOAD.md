@@ -266,8 +266,8 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | **M5** ✅ | orologio emulato, VBL a 50 Hz, pennello, CIA (timer, TOD, ICR, porta seriale), tastiera, QuitKey/DebugKey, `Delay` con gli interrupt, `ReadJoyPort` (§13) | `tests/whd/chips.s`; prova QA 7000 |
 | **M6** ✅ | copper, bitplane (lowres/hires, 1-6 piani, EHB, HAM, dual playfield), sprite, fotogramma SDL, identità ECS (§14) | `tests/whd/display.s` fotografato e controllato pixel per pixel |
 | **M7** ✅ | tempi del blitter (`BBUSY`, interrupt `BLIT`), Paula audio DMA, joystick, gamepad e mouse (§15) | `tests/whd/blitpaula.s`; il WAV misurato |
-| **M8** | primo gioco o demo vero; matrice di compatibilità; icone `WHDLoad` dal Workbench | gioco scelto fra quelli con dati liberamente distribuibili |
-| poi | AGA, JIT nel modo WHDLoad, `resload_Protect*`, kickemu con la ROM dell'utente | |
+| **M8** ✅ | demo vere da Aminet; i cicli del 68000; matrice di compatibilità; icone `WHDLoad` dal Workbench e dalla Shell (§16) | `blitpaula.s` misura i cicli; un'icona con i tooltype lanciata dall'host, dal Workbench e dalla Shell |
+| poi | AGA, `Data=` come archivio LhA/Zip, giochi su immagini disco, JIT nel modo WHDLoad, `resload_Protect*`, `ADKCON`, kickemu con la ROM dell'utente | |
 
 M1-M3 non hanno bisogno dei chip custom e danno già un sottosistema
 provato. M4-M7 sono il grosso. Propongo di cominciare da M1.
@@ -551,9 +551,9 @@ Codice: `src/whd_chips.c`; i registri dei CIA passano dallo stesso gestore
 degli accessi dei chip custom (`chip_mmio_x86`), perché la loro pagina
 non è mappata.
 
-**L'orologio.** ami68x conta le istruzioni, non i cicli: il tempo emulato
-è il numero di istruzioni eseguite per 8 cicli di un 68000 PAL a 7,09 MHz
-(un A500 fa circa 0,9 milioni di istruzioni al secondo). Quando la CPU è
+**L'orologio.** Il tempo emulato sono i cicli di un 68000 PAL a 7,09 MHz
+spesi dalle istruzioni eseguite, presi dalle tabelle del manuale del 68000
+(da M8, §16; prima era un numero fisso di 8 cicli per istruzione). Quando la CPU è
 ferma (`STOP`) o WHDLoad aspetta (`resload_Delay`) il tempo salta subito
 al prossimo evento. A ogni fotogramma il tempo emulato è tenuto al passo
 con l'orologio dell'host: un fotogramma dura 20 ms veri (con
@@ -726,3 +726,78 @@ Test:
 
 Per fare la prova, due mutazioni volute (il blit che finisce subito,
 l'interrupt audio che non arriva) fanno fallire `blitpaula.s`.
+
+## 16. M8: demo vere, i cicli del 68000, le icone
+
+Codice: `src/cputime.c` (i cicli), `info_tooltypes` e `whd_run` in
+`src/whd_resload.c` (le icone), il comando `WHDLoad` in fondo a
+`src/os_dos.c`, `host_spawn_self` in `src/util.c` e `src/win32.c`.
+
+**I cicli.** Con un numero fisso di cicli per istruzione la CPU era troppo
+veloce nei cicli stretti: in "Electrons at Work" di TEK l'interrupt `BLIT`
+arrivava mentre il player (P61) si inizializzava, con A6 non ancora a
+`$DFF000`, e la demo restava sul caricamento. Ora ogni istruzione, quando
+viene decodificata, riceve i suoi cicli dalle tabelle del manuale del
+68000 (modo d'indirizzamento, dimensione, registro o memoria); per quelle
+che dipendono dai dati si prende un valore tipico (`Bcc` preso 10,
+scorrimento di 4 bit, `MULU` 70, `DIVU` 140). Il blocco interpretato somma
+i cicli e l'orologio dei chip li usa (solo nel modo WHDLoad, che non usa il
+JIT). `tests/whd/blitpaula.s` misura un ciclo `NOP`/`DBF` di 8000 giri
+(112000 cicli, 246,7 righe di 454 cicli) col pennello: una CPU più lenta o
+più veloce del 12% fa fallire la prova.
+
+**Lo stack.** WHDLoad tiene per sé 64 byte sotto lo stack attivo (e
+l'indirizzo di ritorno) e 64 sotto l'altro: un'area di file che li tocca è
+un errore. Solo però per le funzioni a cui si passa una lunghezza;
+`LoadFile`, `LoadFileDecrunch` e `Decrunch` non ne hanno e WHDLoad non le
+controlla (lo Slave di "Elysium" di Sanity carica il file decompresso in
+una memoria che arriva allo stack). ami68x ora fa lo stesso.
+
+**Le icone.** Un gioco installato è una cartella con lo Slave, i dati e
+un'icona progetto il cui programma (Default Tool) è `WHDLoad`; i tooltype
+sono le opzioni (`Slave=`, `Data=`, `PreLoad`, `Custom1=`...). ami68x non
+esegue WHDLoad: chi carica un programma di nome `WHDLoad` (il Workbench
+con `LoadSeg`, la Shell, `ami68x -w WHDLoad`) riceve un piccolo programma
+di ami68x che avvia un altro ami68x sull'host, con `--whdload` sull'icona
+(dal Workbench) o sugli argomenti (dalla Shell, dove i nomi Amiga con un
+dispositivo diventano percorsi dell'host). Quell'ami68x ha una macchina per
+sé, come WHDLoad prende l'Amiga; il Workbench resta aperto.
+`ami68x --whdload Gioco.info` fa la stessa cosa dall'host: la cartella
+corrente diventa quella dell'icona, i tooltype vengono prima delle opzioni
+date a mano, quelli fra parentesi ("`(PreLoad)`") sono spenti. Per ora il
+gioco deve stare in una cartella del computer (per esempio Work:): da
+un'immagine disco ami68x dice di copiarlo.
+
+Lungo la strada: avviando l'HDF con il Workbench 3.1, il Workbench del
+disco scriveva oltre gli 80 byte pubblici di IntuitionBase e, dal commit di
+ABasiC, finiva sopra uno stub di ami68x (Guru "unknown line-A opcode"):
+IntuitionBase ha ora 1024 byte.
+
+**Matrice di compatibilità.** Provate con le installazioni di whdload.de e i
+dati di Aminet (né gli uni né gli altri sono in questo repository):
+
+| Programma | Risultato |
+|---|---|
+| Lemon, "Announce" | va: immagini, testo, crediti, parte 3D, musica; il clic del mouse fa andare avanti |
+| TEK, "Electrons at Work" | va: viso, logo, musica (dopo i cicli veri) |
+| Rebels, "Coma" | va: vettori, figura 3D |
+| Sanity, "Elysium" | va: la prima volta decomprime e salva il file, poi immagini con zoom e musica |
+| TSL, "Announcetro" | no: `TDREASON_WRONGVER`, il file di Aminet non è la versione dell'installazione |
+| TBL, "Captured Dreams" | no: chiede l'AGA (`TDREASON_REQAGA`) |
+
+Test:
+
+- la suite QA: 257 passate, 0 fallite, 67 rimandate;
+- `blitpaula.s` con la misura dei cicli;
+- un'icona fatta da `tests/whdicon.py` (un'immagine, il Default Tool,
+  i tooltype `Slave=display.slave`, `(Custom1=3)`, `Custom1=2`, `PreLoad`)
+  lanciata con `ami68x --whdload Game.info`, con `ami68x -w WHDLoad Game`
+  (il messaggio WBStartup del Workbench) e dalla Shell con
+  `tests/whd/shellcmd.s` (`SystemTagList("WHDLoad Slave=... Custom1=2")`):
+  ogni volta il fotogramma 50 di `display.s` in EHB, controllato pixel per
+  pixel.
+
+Per fare la prova: un 68000 più lento del 12% fa fallire `blitpaula.s`, un
+`WHDLoad` non riconosciuto fa fallire le prove dal Workbench e dalla Shell.
+In locale, il doppio clic sull'icona nel vero Workbench 3.1 di un HDF ha
+avviato il gioco con i suoi tooltype.

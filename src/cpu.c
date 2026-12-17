@@ -1431,7 +1431,9 @@ done:
 void exec_block_interp(cpu_t *c, block_t *b)
 {
     const insn_t *in = b->ins, *last = b->ins + b->ninsn - 1;
+    uint32_t cy = 0;
     for (;; in++) {
+        cy += in->cyc;
         c->cur = in;
         c->pc = in->next;
         uint16_t t = c->sr_hi & 0x8000;     /* trace: set only in the WHDLoad mode */
@@ -1440,6 +1442,7 @@ void exec_block_interp(cpu_t *c, block_t *b)
         if (in == last || c->exit_req) break;
     }
     c->icount += (uint64_t)(in - b->ins) + 1;
+    c->cycles += cy;
 }
 
 void cpu_call(cpu_t *c, uint32_t addr)

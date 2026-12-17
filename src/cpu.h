@@ -30,7 +30,8 @@ struct cpu {
     uint32_t fpcr, fpsr, fpiar;
     void   **last_slot;     /* JIT: exit slot to patch for block chaining */
     uint8_t  stopped;       /* STOP: waiting for an interrupt (WHDLoad mode) */
-    uint64_t icount;        /* instructions run by the interpreter (the WHDLoad mode's clock) */
+    uint64_t icount;        /* instructions run by the interpreter */
+    uint64_t cycles;        /* their 68000 cycles, with g_cpu_timing (the WHDLoad mode's clock) */
 };
 
 extern cpu_t g_cpu;
@@ -70,6 +71,7 @@ struct insn {
     ea_t     src, dst;
     uint8_t  flow;     /* ends a block: branch, jump, return, trap */
     uint8_t  jkind;    /* hint for the JIT */
+    uint16_t cyc;      /* 68000 cycles (g_cpu_timing, cputime.c) */
 };
 
 typedef struct block {
@@ -96,6 +98,8 @@ void     translate_stats(void);
 void     translate_init(void);
 void     blocks_flush_range(uint32_t a, uint32_t len);
 extern int g_use_jit;
+extern int g_cpu_timing;                /* blocks carry each instruction's 68000 cycles */
+int insn_cycles(const insn_t *in);      /* cputime.c */
 
 /* cpu.c */
 void cpu_reset(cpu_t *c);

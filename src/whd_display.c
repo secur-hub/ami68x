@@ -25,7 +25,7 @@
  * pixels and two rows a line: 704 x 568.
  *
  * No window with AMI68X_WHDNODISP=1 or without a display;
- * AMI68X_WHDSHOT="frame:file.bmp" saves one frame (tests). */
+ * AMI68X_WHDSHOT="frame:file.bmp,..." saves frames (tests). */
 #include "whd.h"
 #include "cpu.h"
 #include "chip.h"
@@ -46,8 +46,10 @@ static disp_t *win;
 static int headless;
 static uint64_t frame_no;
 static int field;                     /* interlace: 0 long frame, 1 short */
-static uint64_t shot_frame;
-static char shot_path[1024];
+#define MAXSHOT 32
+static uint64_t shot_frame[MAXSHOT];
+static char shot_path[MAXSHOT][256];
+static int nshot;
 
 static uint16_t *R;                   /* chip_latch() */
 #define REG(o) R[(o) / 2]
@@ -368,9 +370,9 @@ void whd_display_frame(void)
 {
     frame_no++;
     if (REG(0x100) & 4) { field ^= 1; g_beam_lof = !field; } else { field = 0; g_beam_lof = 1; }
-    if (*shot_path && frame_no == shot_frame) {
-        if (!disp_save_bmp_rgb(shot_path, fb, FW, FH)) fprintf(stderr, "ami68x: cannot write %s\n", shot_path);
-    }
+    for (int i = 0; i < nshot; i++)
+        if (frame_no == shot_frame[i] && !disp_save_bmp_rgb(shot_path[i], fb, FW, FH))
+            fprintf(stderr, "ami68x: cannot write %s\n", shot_path[i]);
     if (win) {
         disp_present_rgb(win, fb, FW, FH);
         poll_host();
@@ -383,10 +385,17 @@ void whd_display_setup(void)
     R = chip_latch();
     g_chip_wr_hook = on_write;
     const char *s = getenv("AMI68X_WHDSHOT");
-    if (s) {
+    while (s && *s && nshot < MAXSHOT) {                /* "frame:file.bmp,frame:file.bmp..." */
         char *end;
-        shot_frame = strtoull(s, &end, 10);
-        if (*end == ':') snprintf(shot_path, sizeof shot_path, "%s", end + 1);
+        shot_frame[nshot] = strtoull(s, &end, 10);
+        if (*end != ':') break;
+        const char *p = end + 1, *c = strchr(p, ',');
+        size_t n = c ? (size_t)(c - p) : strlen(p);
+        if (n >= sizeof shot_path[0]) n = sizeof shot_path[0] - 1;
+        memcpy(shot_path[nshot], p, n);
+        shot_path[nshot][n] = 0;
+        nshot++;
+        s = c ? c + 1 : p + n;
     }
     const char *nd = getenv("AMI68X_WHDNODISP");
     g_disp_scale = 1;                                  /* the frame is already in hires pixels and doubled lines */
