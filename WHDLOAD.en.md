@@ -285,7 +285,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | `AMI68X_WHDSTATS`: speed, late frames, audio latency and gaps; audio without gaps (prefill and a rate that follows the card) (§23) | `display.s` with `AMI68X_WHDSTATS=1`; games and demos measured by hand |
 | after M8 ✅ | smooth scrolling: vsync, the emulation locked to a 50/100 Hz display, 50 Hz full screen (`F12`, `Alt+Return`, `FullScreen`), `Blend` on 60 Hz displays, precise waits on Windows (§24) | `display.s` on simulated displays at 50, 100 and 60 Hz, with and without `Blend` |
 | after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
-| after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; a button on the bar (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
+| after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; `Turbo=Auto` only when the game is late; a button on the bar, the choice remembered for each game (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -420,7 +420,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo` (§26). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -1317,7 +1317,7 @@ log of the presents.
 
 At the top of the game's window there is a bar with four buttons:
 **Save state**, **Load state**, **Full screen (F12)** and the CPU's
-speed, **CPU: A500** or **CPU: x4 (Turbo)** (§26). In full screen
+speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26). In full screen
 the bar is not there: `F12` (or `Alt+Return`) goes back to the window. A
 click on the bar does not go to the game and does not take the mouse; if
 the game has the mouse already, `F11` frees it to reach the buttons. At
@@ -1386,22 +1386,55 @@ change; the 68000 runs more instructions in that time. In `whd_tick`
 before they become emulated time (the remainder is kept for the next
 block, so nothing is lost).
 
-**The button** `CPU: A500` / `CPU: x4 (Turbo)` on the bar (§25) switches
-between the two while playing, without starting again: with `Turbo=N` it
-goes back to N. A message on the bar says the speed chosen. A saved state
-does not hold the speed.
+**Automatic Turbo** (`Turbo=Auto`, or `CPU: Auto` on the bar): the CPU
+goes 4 times as fast (or as `Turbo=N` says, if given) only when the game
+is late, and goes back to an A500's when the game is calm. At each frame
+`turbo_frame` (`src/whd_chips.c`) looks at whether the CPU waited in the
+frame before: a `STOP`, `resload_Delay`, or the same block run three
+times in a row with the same registers or after reading `DMACONR`,
+`VPOSR`, `VHPOSR`, `INTENAR`, `INTREQR` or a CIA (the loop that waits for
+the beam or the VBL). A frame without a wait is "late". Faster if in the
+last 100 frames the game waited at least once (that is, it has a pace to
+keep) and in the last 25 it was late at least once; else A500. So a
+loading or a loop that counts without waiting does not turn Turbo on,
+and a scene the game makes in time goes back to the A500 at once.
+
+**The button** on the bar (§25) goes round `CPU: A500` →
+`CPU: Auto (A500)` / `CPU: Auto (x4)` (in brackets the speed of that
+moment) → `CPU: x4 (Turbo)` → `CPU: A500`, while playing, without
+starting again. A message on the bar says the choice. **The choice is
+remembered for each game**: it goes in the file `<Slave>.ami68x` next to
+the Slave (for Monkey Island `SecretOfMonkeyIslandIt.ami68x`, one line
+`Turbo=Auto`), which is read at the next start. The options `Turbo`,
+`Turbo=N`, `Turbo=Auto` and `NoTurbo` (A500) count more than the file. A
+saved state does not hold the choice.
 
 Measures on Monkey Island (different pictures a second, in the same part
 of the introduction): A500 5.8; `Turbo=2` 12.3; `Turbo=3` 15.6; `Turbo`
 15.3 (the game makes no more). The host's work grows little: from 2.1 to
 3 ms a frame on average, of 20.
 
-A game that counts time with the CPU's cycles instead of the VBL or the
-CIAs (few: Slaves usually fix that) runs too fast with `Turbo`; that is
-why it is not the default.
+With `Turbo=Auto`, on the first frames (frames faster than an A500's):
+Monkey Island 8570 of 9000, North & South 2700 of 3000, Oscar 1596 of
+3000, The Addams Family 571 of 3000.
 
-Test: `tests/whd/turbo.s` counts the turns of a loop in 10 frames with
-the interrupts off (41787 on an A500: 34 cycles a turn) and checks that
-with `Custom1=N` they are N times as many, within 5 %: without the
-option, `Turbo` (4), `Turbo=2`, `Turbo=8`, `Turbo=1`; `Turbo` without
-`Custom1=4` must fail, `Turbo=9` is refused.
+**Why it is not the default.** Many games make one step for each picture
+drawn: if the CPU is faster they draw more pictures and the game runs
+faster than on an A500. With `Turbo=Auto` the introductions of North &
+South and of Oscar go on faster than on an A500 (at frame 2900 they are
+further on), and North & South costs the host from 1.7 to about 9 ms a
+frame. The same for a game that counts time with the CPU's cycles (few:
+Slaves usually fix that). Monkey Island instead follows the VBL: faster
+is only smoother. That is why it starts as an A500 and the choice is made
+game by game, once.
+
+Test: `tests/whd/turbo.s` counts the frames with the VBL and the turns of
+a loop in 10 frames (44378 on an A500: 32 cycles a turn, plus the VBL)
+and checks that with `Custom1=N` they are N times as many, within 5 %.
+With `Custom2=0` it first waits 3 frames (a loop that changes no
+register), then counts without waiting: a late game; with `Custom2=1` it
+never waits. 13 cases: without the option, also with `Custom2=1`;
+`Turbo` (4), `Turbo=2`, `Turbo=8`, `Turbo=1`; `Turbo=Auto` late (4
+times) and without waits (A500); `Turbo` without `Custom1=4` must fail,
+`Turbo=9` is refused; the file `turbo.ami68x` with `Turbo=Auto` and with
+`Turbo=2`, and `NoTurbo` counting more than the file.

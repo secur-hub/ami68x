@@ -58,6 +58,13 @@ static uint64_t cia_done;                    /* E clocks the CIAs have counted *
 static int fast;
 /* AMI68X_WHDSTATS: the host's time per frame */
 static struct { uint64_t n, late, over, cyc0; int64_t work_sum, work_max, late_max, t0, wake; } st;
+/* the automatic Turbo (turbo_frame) */
+static int turbo_now = 1;                    /* the speed in effect */
+static int idle_seen;                        /* this frame: the CPU waited */
+static int64_t last_idle = -1000000, last_late = -1000000;
+static uint32_t loop_pc, loop_regs[16];
+static int loop_n;
+static struct { uint64_t fast, all; } tst;   /* AMI68X_WHDSTATS: the frames at more than an A500's speed */
 
 static int64_t host_ns(void)
 {
@@ -363,6 +370,9 @@ void whd_stats_print(void)
                 avg > 0 ? frame_ms / avg : 0.0, avg > 0 ? 1000.0 / avg : 0.0);
     }
     if (!fast) fprintf(o, "  frames late: %llu, the worst by %.1f ms\n", (unsigned long long)st.late, st.late_max / 1e6);
+    fprintf(o, "  CPU: %s, faster than an A500's in %llu of %llu frames\n",
+            g_whd.turbo == 0 ? "automatic" : g_whd.turbo == 1 ? "an A500's" : "Turbo",
+            (unsigned long long)tst.fast, (unsigned long long)tst.all);
     if (cpu >= 0 && wall) fprintf(o, "  host CPU: %.1f s, %.0f%% of one core\n", cpu, cpu * 1e11 / wall);
     whd_display_stats(o);
     whd_paula_stats(o);
@@ -398,6 +408,35 @@ void whd_key(int code, int down)
     if (nh == kq_tail) return;                              /* full: dropped, as the real buffer does */
     kq[kq_head] = (uint8_t)((code & 0x7F) | (down ? 0 : 0x80));
     kq_head = nh;
+}
+
+/* The automatic Turbo (Turbo=Auto, or the CPU button on Auto). A frame in which
+ * the CPU waited (STOP, resload_Delay, a loop that changes no register) is
+ * one the game was on time for; one without a wait, a frame it was late
+ * for. When a game that waits (in the last 2 seconds) is late (in the last
+ * half second), the 68000 goes 4 times as fast (turbo_fast), as with an
+ * accelerator board; when it is on time again, back to an A500's. A game
+ * that never waits (one that counts its time with the CPU) stays an
+ * A500's, so it does not run too fast. Decided at each frame's start. */
+#define AUTO_WAITS 100                       /* frames: a wait this recent, a game that waits */
+#define AUTO_LATE  25                        /* frames: late this recently, faster */
+
+int whd_turbo_now(void) { return turbo_now; }
+
+static void turbo_frame(void)
+{
+    if (idle_seen) last_idle = (int64_t)frames; else last_late = (int64_t)frames;
+    idle_seen = 0;
+    int fast4 = g_whd.turbo_fast > 1 ? g_whd.turbo_fast : 4;
+    int t = g_whd.turbo >= 1 ? g_whd.turbo
+          : (int64_t)frames - last_idle <= AUTO_WAITS && (int64_t)frames - last_late <= AUTO_LATE ? fast4 : 1;
+    tst.all++;
+    if (t > 1) tst.fast++;
+    if (t != turbo_now) {
+        turbo_now = t;
+        if (g_whd.trace) fprintf(stderr, "[whd] frame %llu: CPU x%d\n", (unsigned long long)frames, t);
+        whd_display_turbo();
+    }
 }
 
 /* everything up to the emulated time cyc */
@@ -441,6 +480,7 @@ static void advance(void)
         line_no = 0;
         geometry();
         frames++;
+        turbo_frame();
         chip_intreq(0x0020);                                 /* VERTB */
         tod_add(0, 1);                                       /* CIA-A: frames */
         while (script_pos < nscript && script[script_pos].frame <= frames) {
@@ -457,8 +497,27 @@ void whd_tick(cpu_t *c)
     static uint64_t rest;                    /* Turbo: the cycles not counted yet */
     uint64_t d = c->cycles - seen_cycles;
     seen_cycles = c->cycles;
-    if (g_whd.turbo > 1) { d += rest; rest = d % (unsigned)g_whd.turbo; d /= (unsigned)g_whd.turbo; }
+    if (turbo_now > 1) { d += rest; rest = d % (unsigned)turbo_now; d /= (unsigned)turbo_now; }
     cyc += d;
+    /* the automatic Turbo: the same block again, with the same registers or
+       after reading the beam, INTREQR, DMACONR or a CIA, is a loop that
+       waits (for a flag set by the VBL, a line, the blitter...); a loop
+       that works changes registers and reads no such register */
+    static uint32_t polls0;
+    int polled = g_chip_polls != polls0;
+    polls0 = g_chip_polls;
+    if (c->pc == loop_pc) {
+        if (polled || (!memcmp(loop_regs, c->d, sizeof c->d) && !memcmp(loop_regs + 8, c->a, sizeof c->a))) {
+            if (++loop_n >= 3) idle_seen = 1;
+        } else {
+            memcpy(loop_regs, c->d, sizeof c->d); memcpy(loop_regs + 8, c->a, sizeof c->a);
+            loop_n = 0;
+        }
+    } else {
+        loop_pc = c->pc;
+        memcpy(loop_regs, c->d, sizeof c->d); memcpy(loop_regs + 8, c->a, sizeof c->a);
+        loop_n = 0;
+    }
     advance();
 }
 
@@ -467,6 +526,7 @@ uint64_t whd_cycles(void) { return cyc; }
 /* nothing to run until 'until' (cycles) or the next event, whichever is first */
 void whd_idle(uint64_t until)
 {
+    idle_seen = 1;                                           /* the automatic Turbo: a wait */
     uint64_t t = frame_start + frame_cyc();
     uint64_t ce = cia_next_event();
     if (ce < t) t = ce;
@@ -521,6 +581,7 @@ void whd_chips_setup(void)
         nscript++;
         if (*ks == ',') ks++;
     }
+    turbo_now = g_whd.turbo >= 1 ? g_whd.turbo : 1;
     g_beam_hook = beam_now;
     g_cia_rd = cia_rd;
     g_cia_wr = cia_wr;
@@ -550,5 +611,6 @@ void whd_chips_state(whd_sio_t *s)
     WHD_SIO(s, blit_end); WHD_SIO(s, frames); WHD_SIO(s, cia_done); WHD_SIO(s, cia);
     WHD_SIO(s, key_ready); WHD_SIO(s, key_wait_hs);
     WHD_SIO(s, g_whd_line_cc); WHD_SIO(s, g_whd_lines);
+    WHD_SIO(s, turbo_now); WHD_SIO(s, idle_seen); WHD_SIO(s, last_idle); WHD_SIO(s, last_late);
     if (whd_sio_loading(s)) { kq_head = kq_tail = 0; due_ns = host_ns(); }
 }

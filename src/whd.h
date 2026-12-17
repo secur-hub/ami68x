@@ -152,8 +152,9 @@ typedef struct {
     int      grab;                   /* the window has the mouse (a click in it; F11 frees it) */
     int      fullscreen;             /* option FullScreen: full screen, in a mode at the game's rate if there is one */
     int      blend;                  /* option Blend: on a display at another rate, frames blended at each refresh */
-    int      turbo;                  /* option Turbo: the 68000 this many times faster (0 or 1: an A500's) */
-    int      turbo_on;               /* the toolbar's CPU button: the speed Turbo goes to (4 without the option) */
+    int      turbo;                  /* the CPU: 1 an A500's 68000 (the default), 2..8 that many times faster, 0 automatic */
+    int      turbo_opt;              /* the option Turbo or NoTurbo was given: the game's .ami68x file does not count */
+    int      turbo_fast;             /* the speed of Turbo when it is on: the option's, else 4 */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
@@ -254,6 +255,9 @@ void whd_input_state(whd_sio_t *s);
 int  whd_prot_active(void);                                  /* resload_Protect areas: no state then */
 void whd_state_request(int op);                              /* 1 save, 2 load: before the next block */
 void whd_state_run(struct cpu *c);                           /* whd_cpu.c, before each block */
+void whd_game_prefs_save(void);                             /* the game's .ami68x file: the CPU button's choice */
+void whd_display_turbo(void);                               /* the CPU's speed changed: the toolbar's button */
+int  whd_turbo_now(void);                                   /* the speed in effect: 1 an A500's (whd_chips.c) */
 void whd_display_msg(const char *text);                      /* on the toolbar (and stderr) */
 
 int whd_LoadFile(struct cpu *c), whd_LoadFileOffset(struct cpu *c), whd_GetFileSize(struct cpu *c),

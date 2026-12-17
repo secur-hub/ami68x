@@ -40,6 +40,7 @@ uint16_t *chip_latch(void);                      /* the registers as last writte
 extern uint8_t (*g_cia_rd)(uint32_t ga);         /* WHDLoad mode: the CIA page ($BFD000-$BFEFFF) */
 extern void (*g_cia_wr)(uint32_t ga, uint8_t v);   /* the interrupt level INTENA/INTREQ ask for (0: none) */
 extern int g_chip_in_blit;
+extern uint32_t g_chip_polls;                     /* reads of DMACONR, VPOSR, VHPOSR, INTENAR, INTREQR, the CIAs */
 void chip_host_init(void);
 uint32_t chip_host_joyport(int port);   /* lowlevel.library's ReadJoyPort, from the host */   /* not WHDLoad: the CIAs and game ports from the host's mouse, pad and keys (chip_host.c) */   /* set while the blitter runs */
 

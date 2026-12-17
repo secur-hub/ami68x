@@ -581,21 +581,34 @@ int64_t whd_display_paced(void)
 static void toolbar(void)
 {
     char cpu[32];
-    if (g_whd.turbo > 1) snprintf(cpu, sizeof cpu, "CPU: x%d (Turbo)", g_whd.turbo);
+    int now = whd_turbo_now();
+    if (g_whd.turbo == 0) snprintf(cpu, sizeof cpu, now > 1 ? "CPU: Auto (x%d)" : "CPU: Auto (A500)", now);
+    else if (g_whd.turbo > 1) snprintf(cpu, sizeof cpu, "CPU: x%d (Turbo)", g_whd.turbo);
     else snprintf(cpu, sizeof cpu, "CPU: A500");
     const char *it[4] = { "Salva stato", "Carica stato", "Schermo intero (F12)", cpu };
     const char *en[4] = { "Save state", "Load state", "Full screen (F12)", cpu };
     disp_toolbar(win, g_whd.it ? it : en, 4);
 }
 
-/* the CPU button: an A500's 68000, or Turbo (the option's speed, else 4) */
+/* the automatic Turbo switched (whd_chips.c): the button says it */
+void whd_display_turbo(void)
+{
+    if (win) toolbar();
+}
+
+/* the CPU button: an A500's, then automatic, then always Turbo (the
+ * option's speed, else 4), then an A500's again; from the next frame, and
+ * remembered in the game's .ami68x file */
 static void toggle_turbo(void)
 {
     char t[120];
-    if (!g_whd.turbo_on) g_whd.turbo_on = g_whd.turbo > 1 ? g_whd.turbo : 4;
-    g_whd.turbo = g_whd.turbo > 1 ? 1 : g_whd.turbo_on;
+    int fast = g_whd.turbo_fast > 1 ? g_whd.turbo_fast : 4;
+    g_whd.turbo = g_whd.turbo == 1 ? 0 : g_whd.turbo == 0 ? fast : 1;
     toolbar();
-    if (g_whd.turbo > 1)
+    whd_game_prefs_save();
+    if (g_whd.turbo == 0)
+        snprintf(t, sizeof t, g_whd.it ? "CPU automatica: più veloce quando il gioco è in ritardo" : "automatic CPU: faster when the game is late");
+    else if (g_whd.turbo > 1)
         snprintf(t, sizeof t, g_whd.it ? "CPU %d volte più veloce di un A500" : "CPU %d times as fast as an A500's", g_whd.turbo);
     else snprintf(t, sizeof t, g_whd.it ? "CPU di un A500 (7 MHz)" : "an A500's CPU (7 MHz)");
     whd_display_msg(t);

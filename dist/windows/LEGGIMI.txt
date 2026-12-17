@@ -85,8 +85,10 @@ non serve e non è incluso; i chip dell'Amiga sono emulati per loro.
   In cima alla finestra del gioco ci sono Salva stato, Carica stato e
   Schermo intero: lo stato va in un file accanto allo Slave
   (OscarAGA.state), uno per gioco, e resta fra una partita e l'altra.
-  Il pulsante CPU passa da A500 a x4 (Turbo): un 68000 quattro volte più
-  veloce, per i giochi che a 7 MHz vanno a scatti (Monkey Island).
+  Il pulsante CPU passa da A500 ad Auto (quattro volte più veloce solo
+  quando il gioco è in ritardo) e a x4 (Turbo, sempre): per i giochi che
+  a 7 MHz vanno a scatti (Monkey Island). La scelta si ricorda per ogni
+  gioco, in un file .ami68x accanto allo Slave.
   F12 o Alt+Invio: schermo intero e ritorno (la barra sparisce).
   F11: libera il mouse preso dal gioco, per arrivare ai pulsanti; un
   clic nella finestra lo riprende.
@@ -95,8 +97,8 @@ non serve e non è incluso; i chip dell'Amiga sono emulati per loro.
   Joystick: il gamepad, o le frecce con Ctrl come fuoco e Alt destro come
   secondo pulsante (NoJoyKeys le lascia alla tastiera).
   Opzioni (tooltype o riga di comando): AGA, ECS, NTSC, PAL, FullScreen,
-  Blend, Turbo (o Turbo=2..8), JoyKeys, NoJoyKeys, QuitKey=,
-  Custom1=..Custom5=, Data=.
+  Blend, Turbo (o Turbo=2..8, Turbo=Auto), NoTurbo, JoyKeys, NoJoyKeys,
+  QuitKey=, Custom1=..Custom5=, Data=.
   Gli Slave che vogliono il Kickstart (come North & South o Another World)
   usano la ROM che possiedi (per esempio da Amiga Forever), messa in
   %USERPROFILE%\.ami68x\Kickstarts

@@ -662,10 +662,54 @@ static void usage_whd(void)
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
-        "                       [Turbo[=<2..8>]]\n"
+        "                       [Turbo[=<1..8>|Auto]] [NoTurbo]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
+}
+
+/* The game's choices, in a file next to the Slave with its name and
+ * .ami68x (OscarAGA.Slave -> OscarAGA.ami68x), lines of keyword=value:
+ * for now Turbo= (Auto, 1..8), what the CPU button chose last time. The
+ * options Turbo and NoTurbo count over it. A game copied from a disk
+ * image takes it back onto the image at the end, as its .state. */
+static void game_prefs_path(char *out, size_t n)
+{
+    char base[256];
+    snprintf(base, sizeof base, "%s", g_whd.slavefile);
+    char *dot = strrchr(base, '.');
+    if (dot && dot != base) *dot = 0;
+    snprintf(out, n, "%.3800s/%.200s.ami68x", g_whd.slavedir, base);
+}
+
+static void game_prefs_load(void)
+{
+    whd_t *w = &g_whd;
+    char path[4096], line[256];
+    game_prefs_path(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncasecmp(line, "Turbo=", 6) || w->turbo_opt) continue;
+        const char *v = line + 6;
+        if (!strcasecmp(v, "Auto")) w->turbo = 0;
+        else if (*v >= '1' && *v <= '8' && !v[1]) w->turbo = *v - '0';
+        if (w->turbo > 1) w->turbo_fast = w->turbo;
+    }
+    fclose(f);
+    if (w->trace) fprintf(stderr, "[whd] %s: Turbo=%d\n", path, w->turbo);
+}
+
+void whd_game_prefs_save(void)
+{
+    char path[4096];
+    game_prefs_path(path, sizeof path);
+    FILE *f = fopen(path, "w");
+    if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return; }
+    if (g_whd.turbo == 0) fprintf(f, "Turbo=Auto\n");
+    else fprintf(f, "Turbo=%d\n", g_whd.turbo);
+    fclose(f);
 }
 
 static void join(char *out, size_t n, const char *dir, const char *rel)
@@ -770,6 +814,7 @@ int whd_run(int argc, char **argv)
         break;
     }
     w->quitkey = -1;
+    w->turbo = 1;                           /* an A500's 68000, unless Turbo or the game's .ami68x file says otherwise */
 #ifdef _WIN32
     w->joykeys = 1;                         /* Windows: the keyboard is a joystick too, NoJoyKeys takes it away */
 #endif
@@ -783,7 +828,7 @@ int whd_run(int argc, char **argv)
         int tt = i < from_icon;               /* a tool type: only keywords (Slave=, not a name alone) */
         if (!tt && !eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
-            && !KEY("JoyKeys") && !KEY("NoJoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL") && !KEY("Turbo")) path = a;
+            && !KEY("JoyKeys") && !KEY("NoJoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL") && !KEY("Turbo") && !KEY("NoTurbo")) path = a;
         else if (v && KEY("Slave")) path = v;
         else if (v && KEY("Data")) data = v;
         else if (v && KEY("Custom")) w->custom_str = strdup(v);
@@ -803,11 +848,15 @@ int whd_run(int argc, char **argv)
         else if (KEY("ECS")) chips = 0;
         else if (KEY("FullScreen")) w->fullscreen = 1;
         else if (KEY("Blend")) w->blend = 1;
-        else if (KEY("Turbo")) {              /* Turbo: 4 times; Turbo=2..8 */
+        else if (KEY("Turbo")) {              /* Turbo: 4 times always; Turbo=2..8; Turbo=1 an A500; Turbo=Auto */
             int32_t k = 4;
-            if (v && (parse_num(v, &k) || k < 1 || k > 8)) usage_whd();
+            if (v && !strcasecmp(v, "Auto")) k = 0;
+            else if (v && (parse_num(v, &k) || k < 1 || k > 8)) usage_whd();
             w->turbo = k;
+            w->turbo_opt = 1;
+            if (k > 1) w->turbo_fast = k;
         }
+        else if (KEY("NoTurbo")) { w->turbo = 1; w->turbo_opt = 1; }
         else if (KEY("NTSC")) w->ntsc = 1;
         else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
@@ -878,6 +927,7 @@ int whd_run(int argc, char **argv)
     snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
     *strrchr(w->slavedir, '/') = 0;
     if (!*w->slavedir) snprintf(w->slavedir, sizeof w->slavedir, "/");
+    game_prefs_load();
     if (data) join(w->data, sizeof w->data, w->slavedir, data);
     else if (s->currentdir) join(w->data, sizeof w->data, w->slavedir, s->currentdir);
     else memcpy(w->data, w->slavedir, sizeof w->data);

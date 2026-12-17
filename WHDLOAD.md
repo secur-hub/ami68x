@@ -284,7 +284,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | `AMI68X_WHDSTATS`: velocità, fotogrammi in ritardo, latenza e buchi dell'audio; l'audio senza buchi (pre-riempimento e frequenza che segue la scheda) (§23) | `display.s` con `AMI68X_WHDSTATS=1`; giochi e demo misurati a mano |
 | dopo M8 ✅ | lo scorrimento fluido: vsync, l'emulazione agganciata a un monitor a 50/100 Hz, schermo intero a 50 Hz (`F12`, `Alt+Invio`, `FullScreen`), `Blend` sui monitor a 60 Hz, attese precise su Windows (§24) | `display.s` su monitor simulati a 50, 100 e 60 Hz, con e senza `Blend` |
 | dopo M8 ✅ | la barra della finestra: salva e carica lo stato, schermo intero (§25) | `tests/whd/state.s`: uno stato salvato e caricato in un'altra partita |
-| dopo M8 ✅ | `Turbo`: il 68000 da 2 a 8 volte più veloce, i chip al loro tempo; un pulsante sulla barra (§26) | `tests/whd/turbo.s`: i giri di un ciclo in 10 fotogrammi |
+| dopo M8 ✅ | `Turbo`: il 68000 da 2 a 8 volte più veloce, i chip al loro tempo; `Turbo=Auto` solo quando il gioco è in ritardo; un pulsante sulla barra, la scelta ricordata per ogni gioco (§26) | `tests/whd/turbo.s`: i giri di un ciclo in 10 fotogrammi |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -420,7 +420,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo` (§26). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
+`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -1337,7 +1337,7 @@ refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 
 In cima alla finestra del gioco c'è una barra con quattro pulsanti:
 **Salva stato**, **Carica stato**, **Schermo intero (F12)** e la velocità
-della CPU, **CPU: A500** o **CPU: x4 (Turbo)** (§26). In schermo
+della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4 (Turbo)** (§26). In schermo
 intero la barra non c'è: `F12` (o `Alt+Invio`) torna alla finestra. Un
 clic sulla barra non va al gioco e non prende il mouse; se il gioco ha
 già il mouse, `F11` lo libera per arrivare ai pulsanti. A destra della
@@ -1409,22 +1409,56 @@ tempo. In `whd_tick` (`src/whd_chips.c`) i cicli delle istruzioni si
 dividono per il fattore prima di diventare tempo emulato (il resto si
 tiene per il blocco dopo, così niente si perde).
 
-**Il pulsante** `CPU: A500` / `CPU: x4 (Turbo)` sulla barra (§25) passa
-dall'uno all'altro mentre si gioca, senza ripartire: con `Turbo=N` torna a
-N. Un messaggio sulla barra dice la velocità scelta. Lo stato salvato non
-contiene la velocità.
+**Turbo automatico** (`Turbo=Auto`, o `CPU: Auto` sulla barra): la CPU
+va a 4 volte (o a quanto dice `Turbo=N`, se data) solo quando il gioco è
+in ritardo, e torna quella di un A500 quando il gioco è tranquillo. A ogni
+fotogramma `turbo_frame` (`src/whd_chips.c`) guarda se nel fotogramma
+prima la CPU ha aspettato: un `STOP`, `resload_Delay`, o lo stesso blocco
+eseguito tre volte di fila con i registri uguali o dopo aver letto
+`DMACONR`, `VPOSR`, `VHPOSR`, `INTENAR`, `INTREQR` o un CIA (il ciclo che
+aspetta il raggio o il VBL). Un fotogramma senza attesa è "in ritardo".
+Più veloce se negli ultimi 100 fotogrammi il gioco ha aspettato almeno
+una volta (cioè ha un ritmo da tenere) e negli ultimi 25 è stato in
+ritardo almeno una volta; altrimenti A500. Così un caricamento o un ciclo
+che conta senza aspettare non accende il Turbo, e una scena che il gioco
+fa in tempo torna subito all'A500.
+
+**Il pulsante** sulla barra (§25) passa in giro `CPU: A500` →
+`CPU: Auto (A500)` / `CPU: Auto (x4)` (tra parentesi la velocità di quel
+momento) → `CPU: x4 (Turbo)` → `CPU: A500`, mentre si gioca, senza
+ripartire. Un messaggio sulla barra dice la scelta. **La scelta si
+ricorda per ogni gioco**: va nel file `<Slave>.ami68x` accanto allo
+Slave (per Monkey Island `SecretOfMonkeyIslandIt.ami68x`, una riga
+`Turbo=Auto`), che si legge alla partenza dopo. Le opzioni `Turbo`,
+`Turbo=N`, `Turbo=Auto` e `NoTurbo` (A500) valgono più del file. Lo stato
+salvato non contiene la scelta.
 
 Misure su Monkey Island (immagini diverse al secondo, nella stessa parte
 dell'introduzione): A500 5,8; `Turbo=2` 12,3; `Turbo=3` 15,6; `Turbo` 15,3
 (il gioco non ne fa di più). Il lavoro dell'host sale poco: da 2,1 a 3 ms
 per fotogramma in media su 20.
 
-Un gioco che conta il tempo con i cicli della CPU invece che con il VBL o
-i CIA (pochi: gli Slave di solito lo correggono) con `Turbo` va troppo
-veloce; per questo non è il valore predefinito.
+Con `Turbo=Auto`, sui primi fotogrammi (fotogrammi più veloci di un
+A500): Monkey Island 8570 su 9000, North & South 2700 su 3000, Oscar
+1596 su 3000, The Addams Family 571 su 3000.
 
-Test: `tests/whd/turbo.s` conta i giri di un ciclo in 10 fotogrammi a
-interrupt spenti (41787 su un A500: 34 cicli a giro) e controlla che con
-`Custom1=N` siano N volte tanti, entro il 5 %: senza opzione, `Turbo`
-(4), `Turbo=2`, `Turbo=8`, `Turbo=1`; `Turbo` senza `Custom1=4` deve
-fallire, `Turbo=9` viene rifiutata.
+**Perché non è il valore predefinito.** Molti giochi fanno un passo per
+ogni immagine disegnata: se la CPU è più veloce disegnano più immagini e
+il gioco va più veloce di un A500. Con `Turbo=Auto` le introduzioni di
+North & South e di Oscar vanno avanti più in fretta che su un A500 (al
+fotogramma 2900 sono più avanti), e North & South costa all'host da 1,7 a
+circa 9 ms per fotogramma. Lo stesso per un gioco che conta il tempo con i
+cicli della CPU (pochi: gli Slave di solito lo correggono). Monkey Island
+invece segue il VBL: più veloce è solo più fluido. Per questo si parte
+come un A500 e la scelta si fa gioco per gioco, una volta sola.
+
+Test: `tests/whd/turbo.s` conta i fotogrammi con il VBL e i giri di un
+ciclo in 10 fotogrammi (44378 su un A500: 32 cicli a giro, più il VBL) e
+controlla che con `Custom1=N` siano N volte tanti, entro il 5 %. Con
+`Custom2=0` prima aspetta 3 fotogrammi (un ciclo che non cambia i
+registri), poi conta senza aspettare: è un gioco in ritardo; con
+`Custom2=1` non aspetta mai. 13 casi: senza opzione, anche con
+`Custom2=1`; `Turbo` (4), `Turbo=2`, `Turbo=8`, `Turbo=1`; `Turbo=Auto`
+in ritardo (4 volte) e senza attese (A500); `Turbo` senza `Custom1=4`
+deve fallire, `Turbo=9` viene rifiutata; il file `turbo.ami68x` con
+`Turbo=Auto` e con `Turbo=2`, e `NoTurbo` che vale più del file.

@@ -266,9 +266,16 @@ static void blit(int w, int h)
 
 /* ---- registers ---- */
 
+/* reads by the 68000's instructions of the registers a program waits on
+ * (DMACONR, VPOSR, VHPOSR, INTENAR, INTREQR) and of the CIAs: the WHDLoad
+ * mode's automatic Turbo
+ * tells a loop that waits from one that works (whd_chips.c) */
+uint32_t g_chip_polls;
+
 uint16_t chip_read16(uint32_t reg)
 {
     reg &= 0x1FE;
+    if (g_in_insn && (reg <= 0x006 || reg == 0x01C || reg == 0x01E)) g_chip_polls++;
     switch (reg) {
     case 0x002: return (uint16_t)(dmacon | (bzero_flag ? 0x2000 : 0) | (g_blit_busy && g_blit_busy() ? 0x4000 : 0));   /* DMACONR: BBUSY only in the WHDLoad mode */
     case 0x004: { uint32_t b = beam(); return (uint16_t)((ecs ? 0x2000 : 0x2300) | (ntsc ? 0x1000 : 0) | (g_beam_lof ? 0x8000 : 0) | (b >> 24 & 7)); }   /* VPOSR: Alice PAL (ECS Agnus in the WHDLoad mode, NTSC with its option), LOF, V10-V8 */
@@ -339,7 +346,7 @@ static uint8_t peek_custom(uint32_t ga) { uint16_t w = chip_read16((ga - CHIP_RE
 
 static uint8_t peek(uint32_t ga)
 {
-    if (ga < CHIP_REGS && g_cia_rd) return g_cia_rd(ga);
+    if (ga < CHIP_REGS && g_cia_rd) { g_chip_polls += (uint32_t)g_in_insn; return g_cia_rd(ga); }
     return peek_custom(ga);
 }
 
