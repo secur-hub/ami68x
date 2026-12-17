@@ -92,6 +92,15 @@ non serve e non è incluso; i chip dell'Amiga sono emulati per loro.
   Monkey Island: i pixel di un colore della stanza lampeggiano con il
   puntatore, come su un Amiga; il pulsante Colori: fermi li tiene fermi
   (anche questo si ricorda nel file .ami68x).
+  Il pulsante Filtro cambia come si vede l'immagine: nitido (pixel netti,
+  il predefinito), CRT (le righe e la morbidezza di un televisore: il
+  dithering si fonde come su un Amiga attaccato alla TV), liscio (i bordi
+  dei pixel arrotondati) e morbido (sfumato). Il pulsante Formato:
+  originale (tutto il quadro, con il bordo), zoom (solo l'immagine del
+  gioco, senza il bordo nero) e pieno (su tutto lo schermo). Le due
+  scelte valgono per tutti i giochi (nel file
+  %USERPROFILE%\.ami68x\whdload.prefs);
+  scegli nella finestra, poi F12 per lo schermo intero.
   F12 o Alt+Invio: schermo intero e ritorno (la barra sparisce).
   F11: libera il mouse preso dal gioco, per arrivare ai pulsanti; un
   clic nella finestra lo riprende.
@@ -101,7 +110,7 @@ non serve e non è incluso; i chip dell'Amiga sono emulati per loro.
   secondo pulsante (NoJoyKeys le lascia alla tastiera).
   Opzioni (tooltype o riga di comando): AGA, ECS, NTSC, PAL, FullScreen,
   Blend, Turbo (o Turbo=2..8, Turbo=Auto), NoTurbo, SteadyColors,
-  JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
+  Filter=, Fit=, JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
   Gli Slave che vogliono il Kickstart (come North & South o Another World)
   usano la ROM che possiedi (per esempio da Amiga Forever), messa in
   %USERPROFILE%\.ami68x\Kickstarts

@@ -59,6 +59,36 @@ static uint32_t fb[FWMAX * FHMAX];
 static disp_t *win;
 static int headless;
 
+/* the game's picture in the frame: where the display window shows
+ * bitplanes, this frame, in the last 100 frames so far and in the 100
+ * before. Fit=Zoom and Stretch show their union: it grows at once, and
+ * shrinks only when a smaller picture has stayed for 100 to 200 frames */
+typedef struct { int x0, y0, x1, y1; } box_t;
+static box_t bb_now = { 1 << 30, 1 << 30, 0, 0 }, bb_win = { 1 << 30, 1 << 30, 0, 0 }, bb_prev = { 1 << 30, 1 << 30, 0, 0 };
+static int fb_rpl = 2;                /* the frame's rows a line: 1 interlaced */
+
+static void box_add(box_t *b, const box_t *a)
+{
+    if (a->x0 < b->x0) b->x0 = a->x0;
+    if (a->y0 < b->y0) b->y0 = a->y0;
+    if (a->x1 > b->x1) b->x1 = a->x1;
+    if (a->y1 > b->y1) b->y1 = a->y1;
+}
+
+static void box_clear(box_t *b) { b->x0 = b->y0 = 1 << 30; b->x1 = b->y1 = 0; }
+
+/* the filter and the part shown, before each present */
+static void video_set(void)
+{
+    if (!win) return;
+    box_t c = bb_prev;
+    box_add(&c, &bb_win);
+    box_add(&c, &bb_now);
+    int cw = c.x1 - c.x0, ch = c.y1 - c.y0;
+    if (!g_whd.fit || cw < 64 || ch < 32) disp_video(win, g_whd.filter, 0, 0, 0, 0, 0, fb_rpl);
+    else disp_video(win, g_whd.filter, g_whd.fit == 2, c.x0, c.y0, cw, ch, fb_rpl);
+}
+
 /* the pace of the picture. The window waits for the vertical blank; its
  * refresh is measured (measure). When it is the game's frame rate, or two to
  * four times it (within 0.8%: 50 Hz for PAL, 60 Hz for NTSC, 100 Hz...), the
@@ -97,7 +127,7 @@ static int64_t pres_t0;
 
 static void show(const uint32_t *p, int w, int h, uint64_t frame, int weight)
 {
-    if (win) disp_present_rgb(win, p, w, h);
+    if (win) { video_set(); disp_present_rgb(win, p, w, h); }
     if (fake_hz > 0) {
         int64_t per = (int64_t)(1e9 / fake_hz), now = whd_host_ns();
         whd_sleep_until(fake_t0 + ((now - fake_t0) / per + 1) * per);
@@ -510,6 +540,13 @@ static void render_line(int line)
     int rows = rpl, row0 = (line - vy0) * rpl;
     if ((con0 & 4) && rpl == 2) { rows = 1; row0 += field; }   /* interlace */
     uint32_t *out = row0 >= 0 && row0 < FH ? fb + (size_t)row0 * FW : NULL;
+    fb_rpl = rows;
+    if (out && inwin && bpu && wl < wr && (dmacon() & (DMACON_EN | BPLEN)) == (DMACON_EN | BPLEN)) {
+        box_t b = { wl < 0 ? 0 : wl, row0 & ~1, wr > FW ? FW : wr, (row0 & ~1) + 2 };
+        if (rpl == 1) { b.y0 = row0; b.y1 = row0 + 1; }
+        if (b.y1 > FH) b.y1 = FH;
+        if (b.x0 < b.x1) box_add(&bb_now, &b);
+    }
     uint32_t hold = cpal[0];
     int pf2of = 8, bplam = 0, killehb = 0;
     if (aga) {
@@ -601,6 +638,7 @@ static void view(void)
     if (nw != FW || nh != FH) {
         FW = nw; FH = nh;
         memset(fb, 0, sizeof fb);
+        box_clear(&bb_now); box_clear(&bb_win); box_clear(&bb_prev);
         if (win) disp_resize(win, FW, FH);
     }
 }
@@ -665,22 +703,29 @@ int64_t whd_display_paced(void)
     return (int64_t)(lock_k * 1e9 / disp_hz);
 }
 
-/* the toolbar: save, load, full screen, the CPU's speed; the colours
- * (SteadyColors) once the game cycles a colour of the sprites, or with the
- * option on */
+/* the toolbar: save, load, full screen, the filter, the format, the CPU's
+ * speed; the colours (SteadyColors) once the game cycles a colour of the
+ * sprites, or with the option on */
+static const char *const filter_it[4] = { "morbido", "nitido", "CRT", "liscio" };
+static const char *const filter_en[4] = { "soft", "sharp", "CRT", "smooth" };
+static const char *const fit_it[3] = { "originale", "zoom", "pieno" };
+static const char *const fit_en[3] = { "frame", "zoom", "stretch" };
+
 static void toolbar(void)
 {
     if (!win) return;
-    char cpu[32];
+    char cpu[32], flt[32], fit[32];
+    snprintf(flt, sizeof flt, g_whd.it ? "Filtro: %s" : "Filter: %s", (g_whd.it ? filter_it : filter_en)[g_whd.filter & 3]);
+    snprintf(fit, sizeof fit, g_whd.it ? "Formato: %s" : "Fit: %s", (g_whd.it ? fit_it : fit_en)[g_whd.fit % 3]);
     int now = whd_turbo_now();
     if (g_whd.turbo == 0) snprintf(cpu, sizeof cpu, now > 1 ? "CPU: Auto (x%d)" : "CPU: Auto (A500)", now);
     else if (g_whd.turbo > 1) snprintf(cpu, sizeof cpu, "CPU: x%d (Turbo)", g_whd.turbo);
     else snprintf(cpu, sizeof cpu, "CPU: A500");
-    const char *it[5] = { "Salva stato", "Carica stato", "Schermo intero (F12)", cpu,
+    const char *it[7] = { "Salva stato", "Carica stato", "Schermo intero (F12)", flt, fit, cpu,
                           g_whd.steady ? "Colori: fermi" : "Colori: originali" };
-    const char *en[5] = { "Save state", "Load state", "Full screen (F12)", cpu,
+    const char *en[7] = { "Save state", "Load state", "Full screen (F12)", flt, fit, cpu,
                           g_whd.steady ? "Colours: steady" : "Colours: original" };
-    disp_toolbar(win, g_whd.it ? it : en, !g_whd.aga && (steady_seen || g_whd.steady) ? 5 : 4);
+    disp_toolbar(win, g_whd.it ? it : en, !g_whd.aga && (steady_seen || g_whd.steady) ? 7 : 6);
 }
 
 /* the automatic Turbo switched (whd_chips.c): the button says it */
@@ -722,6 +767,44 @@ static void toggle_steady(void)
     whd_display_msg(g_whd.steady
         ? (g_whd.it ? "Colori fermi: lo sfondo non lampeggia con il puntatore" : "steady colours: the picture does not pulse with the pointer")
         : (g_whd.it ? "Colori originali, come su un Amiga" : "original colours, as on an Amiga"));
+}
+
+/* the filter button: sharp, CRT, smooth, soft, sharp again; the format
+ * button: the whole frame, zoomed, stretched. From the next frame, and
+ * remembered for every game in ~/.ami68x/whdload.prefs */
+static void toggle_filter(void)
+{
+    static const char *const say_it[4] = {
+        "Filtro morbido: l'immagine scalata e sfumata",
+        "Filtro nitido: pixel quadrati e netti",
+        "Filtro CRT: le righe e la morbidezza di un televisore",
+        "Filtro liscio: i bordi dei pixel arrotondati (Scale2x)" };
+    static const char *const say_en[4] = {
+        "soft filter: the picture scaled and blurred",
+        "sharp filter: square pixels with clean edges",
+        "CRT filter: a television's lines and softness",
+        "smooth filter: the pixels' stairs rounded (Scale2x)" };
+    static const int next[4] = { DISP_SHARP, DISP_CRT, DISP_SMOOTH, DISP_SOFT };
+    g_whd.filter = next[g_whd.filter & 3];
+    toolbar();
+    whd_video_prefs_save();
+    whd_display_msg((g_whd.it ? say_it : say_en)[g_whd.filter]);
+}
+
+static void toggle_fit(void)
+{
+    static const char *const say_it[3] = {
+        "Formato originale: tutto il quadro, con il bordo",
+        "Zoom: solo l'immagine del gioco, con le sue proporzioni",
+        "Pieno: l'immagine del gioco su tutta la finestra o lo schermo" };
+    static const char *const say_en[3] = {
+        "frame: the whole picture, with the border",
+        "zoom: only the game's picture, with its proportions",
+        "stretch: the game's picture over the whole window or screen" };
+    g_whd.fit = (g_whd.fit + 1) % 3;
+    toolbar();
+    whd_video_prefs_save();
+    whd_display_msg((g_whd.it ? say_it : say_en)[g_whd.fit]);
 }
 
 static void toggle_fullscreen(void)
@@ -848,8 +931,10 @@ static void poll_host(void)
         if (e.type == DE_TOOL) {                        /* the toolbar: save, load, full screen */
             if (e.button == 0 || e.button == 1) whd_state_request(e.button + 1);
             else if (e.button == 2) toggle_fullscreen();
-            else if (e.button == 3) toggle_turbo();
-            else if (e.button == 4) toggle_steady();
+            else if (e.button == 3) toggle_filter();
+            else if (e.button == 4) toggle_fit();
+            else if (e.button == 5) toggle_turbo();
+            else if (e.button == 6) toggle_steady();
             continue;
         }
         if (e.type == DE_BUTTON && e.down && !g_whd.grab) { set_grab(1); eaten = e.button; continue; }
@@ -871,6 +956,9 @@ void whd_display_frame(void)
         if (frame_no == shot_frame[i] && !disp_save_bmp_rgb(shot_path[i], fb, FW, FH))
             fprintf(stderr, "ami68x: cannot write %s\n", shot_path[i]);
     if (win || fake_hz > 0) present();
+    box_add(&bb_win, &bb_now);
+    box_clear(&bb_now);
+    if (frame_no % 100 == 0) { bb_prev = bb_win; box_clear(&bb_win); }
     if (win) poll_host();
     for (int i = 0; i < nst_script; i++)
         if (!st_script[i].done && frame_no == st_script[i].frame) { st_script[i].done = 1; whd_state_request(st_script[i].op); }

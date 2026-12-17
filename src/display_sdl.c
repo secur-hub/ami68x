@@ -33,12 +33,22 @@ struct disp {
     /* disp_toolbar: a bar of buttons above the picture, in the window only */
     int tb_n, tb_hot, tb_down;         /* buttons; the one under the pointer, the one pressed (-1: none) */
     char tb_lab[8][64];
-    int tb_x0[8], tb_x1[8];            /* where they were drawn (window coordinates) */
+    int tb_x0[8], tb_x1[8];            /* where they go (window coordinates), in rows if one is not enough */
+    int tb_y0[8], tb_y1[8];
     char tb_msg[128];                  /* a message at the right, until tb_until (SDL ticks) */
     Uint32 tb_until;
     SDL_Texture *font;
     SDL_Rect dst;                      /* the picture in the window (window coordinates) */
     float rx, ry;                      /* the grabbed mouse: movement not counted yet */
+    /* disp_video: how disp_present_rgb draws the picture */
+    int filter, fit, rpl;              /* DISP_SOFT.., 1 = stretched over the window, picture rows a line */
+    SDL_Rect crop;                     /* the part of the picture shown (its pixels), w 0: all of it */
+    SDL_Rect src;                      /* the part shown by the last present */
+    SDL_Texture *tex2;                 /* the picture made bigger: nearest (sharp), CRT lines, Scale2x */
+    int t2w, t2h, t2target;
+    uint32_t *buf, *buf2;              /* the filters made by the CPU */
+    size_t bufn, buf2n;
+    int maxtex;                        /* the renderer's largest texture */
 };
 
 extern const uint8_t font8x8[95][8];
@@ -46,16 +56,34 @@ extern const uint8_t font8x8[95][8];
 /* the toolbar's height for a window ww wide (window coordinates): 0 without
  * one or in full screen; the letters twice as big in a large window */
 static int tb_scale(int ww) { return ww >= 1200 ? 2 : 1; }
+static int tb_rowh(int ww) { return 8 * tb_scale(ww) + 12; }
+
+/* where the buttons go across a window ww wide: a new row when the next
+ * one does not fit. The rows */
+static int tb_layout(disp_t *d, int ww)
+{
+    int cw = 8 * tb_scale(ww), rh = tb_rowh(ww), x = 4, row = 0;
+    for (int i = 0; i < d->tb_n; i++) {
+        int bw = (int)strlen(d->tb_lab[i]) * cw + 16;
+        if (x > 4 && x + bw > ww - 4) { row++; x = 4; }
+        d->tb_x0[i] = x; d->tb_x1[i] = x + bw;
+        d->tb_y0[i] = row * rh; d->tb_y1[i] = row * rh + rh;
+        x += bw + 6;
+    }
+    return row + 1;
+}
+
 static int tb_height(disp_t *d, int ww)
 {
     if (!d || !d->ren || !d->tb_n || d->fs) return 0;
-    return 8 * tb_scale(ww) + 12;
+    return tb_layout(d, ww) * tb_rowh(ww);
 }
 
-/* the button at x (window coordinates), -1 none */
-static int tb_hit(disp_t *d, int x)
+/* the button at (x, y) (window coordinates), -1 none */
+static int tb_hit(disp_t *d, int x, int y)
 {
-    for (int i = 0; i < d->tb_n; i++) if (x >= d->tb_x0[i] && x < d->tb_x1[i]) return i;
+    for (int i = 0; i < d->tb_n; i++)
+        if (x >= d->tb_x0[i] && x < d->tb_x1[i] && y >= d->tb_y0[i] && y < d->tb_y1[i]) return i;
     return -1;
 }
 
@@ -84,10 +112,13 @@ static void tb_text(disp_t *d, const char *t, double x, double y, double px, Uin
     }
 }
 
-/* the bar, th high, across a window ww wide; k output pixels a window pixel */
-static void tb_draw(disp_t *d, int ww, int th, double k)
+/* the bar, th high, across a window ww x wh; k output pixels a window
+ * pixel. The message at the right of the last row, or where it does not
+ * fit, on a dark strip at the bottom of the picture */
+static void tb_draw(disp_t *d, int ww, int wh, int th, double k)
 {
-    int gs = tb_scale(ww), cw = 8 * gs, x = 4;
+    int gs = tb_scale(ww), cw = 8 * gs, rh = tb_rowh(ww), x = 4, y = 0;
+    tb_layout(d, ww);
     SDL_Rect bar = { 0, 0, (int)(ww * k + 0.5), (int)(th * k + 0.5) };
     SDL_SetRenderDrawColor(d->ren, 0x2A, 0x2D, 0x34, 255);
     SDL_RenderFillRect(d->ren, &bar);
@@ -95,21 +126,32 @@ static void tb_draw(disp_t *d, int ww, int th, double k)
     SDL_SetRenderDrawColor(d->ren, 0x10, 0x10, 0x14, 255);
     SDL_RenderFillRect(d->ren, &line);
     for (int i = 0; i < d->tb_n; i++) {
-        int len = (int)strlen(d->tb_lab[i]), bw = len * cw + 16;
-        d->tb_x0[i] = x; d->tb_x1[i] = x + bw;
-        SDL_Rect r = { (int)(x * k + 0.5), (int)(3 * k + 0.5), (int)(bw * k + 0.5), (int)((th - 7) * k + 0.5) };
+        int bw = d->tb_x1[i] - d->tb_x0[i];
+        x = d->tb_x0[i]; y = d->tb_y0[i];
+        SDL_Rect r = { (int)(x * k + 0.5), (int)((y + 3) * k + 0.5), (int)(bw * k + 0.5), (int)((rh - 7) * k + 0.5) };
         int hot = i == d->tb_hot, down = i == d->tb_down && hot;
         SDL_SetRenderDrawColor(d->ren, down ? 0x30 : hot ? 0x5A : 0x44, down ? 0x50 : hot ? 0x62 : 0x48,
                                down ? 0x90 : hot ? 0x70 : 0x52, 255);
         SDL_RenderFillRect(d->ren, &r);
         SDL_SetRenderDrawColor(d->ren, 0x6A, 0x70, 0x7C, 255);
         SDL_RenderDrawRect(d->ren, &r);
-        tb_text(d, d->tb_lab[i], (x + 8) * k, (th - 1 - cw) / 2.0 * k, cw * k, 0xF0, 0xF0, 0xF0);
+        tb_text(d, d->tb_lab[i], (x + 8) * k, (y + (rh - 1 - cw) / 2.0) * k, cw * k, 0xF0, 0xF0, 0xF0);
         x += bw + 6;
     }
     if (*d->tb_msg && SDL_TICKS_PASSED(SDL_GetTicks(), d->tb_until)) *d->tb_msg = 0;
     int len = (int)strlen(d->tb_msg), mx = ww - 8 - len * cw;
-    if (len && mx >= x + 4) tb_text(d, d->tb_msg, mx * k, (th - 1 - cw) / 2.0 * k, cw * k, 0xFF, 0xD8, 0x60);
+    if (len && mx >= x + 4) tb_text(d, d->tb_msg, mx * k, (y + (rh - 1 - cw) / 2.0) * k, cw * k, 0xFF, 0xD8, 0x60);
+    else if (len) {
+        while (len > 1 && len * cw + 16 > ww) len--;
+        char t[128];
+        snprintf(t, sizeof t, "%.*s", len, d->tb_msg);
+        SDL_Rect r = { 0, (int)((wh - rh) * k + 0.5), bar.w, (int)(rh * k + 0.5) };
+        SDL_SetRenderDrawBlendMode(d->ren, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(d->ren, 0x10, 0x10, 0x14, 0xC0);
+        SDL_RenderFillRect(d->ren, &r);
+        SDL_SetRenderDrawBlendMode(d->ren, SDL_BLENDMODE_NONE);
+        tb_text(d, t, 8 * k, (wh - rh + (rh - 1 - cw) / 2.0) * k, cw * k, 0xFF, 0xD8, 0x60);
+    }
 }
 
 void disp_toolbar(disp_t *d, const char *const *labels, int n)
@@ -286,6 +328,8 @@ void disp_close(disp_t *d)
     if (!d) return;
     if (d->tex) SDL_DestroyTexture(d->tex);
     if (d->font) SDL_DestroyTexture(d->font);
+    if (d->tex2) SDL_DestroyTexture(d->tex2);
+    free(d->buf); free(d->buf2);
     if (d->ren) SDL_DestroyRenderer(d->ren);
     SDL_DestroyWindow(d->win);
     free(d);
@@ -388,6 +432,168 @@ int disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pa
     return fits;
 }
 
+void disp_video(disp_t *d, int filter, int fit, int cx, int cy, int cw, int ch, int rpl)
+{
+    if (!d) return;
+    d->filter = filter; d->fit = fit; d->rpl = rpl > 0 ? rpl : 1;
+    d->crop.x = cx; d->crop.y = cy; d->crop.w = cw; d->crop.h = ch;
+}
+
+/* the second texture, w x h, a render target or streamed into; 0 none */
+static int tex2_get(disp_t *d, int w, int h, int target)
+{
+    if (d->tex2 && d->t2w == w && d->t2h == h && d->t2target == target) return 1;
+    if (d->tex2) SDL_DestroyTexture(d->tex2);
+    d->tex2 = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_RGB888,
+                                target ? SDL_TEXTUREACCESS_TARGET : SDL_TEXTUREACCESS_STREAMING, w, h);
+    d->t2w = w; d->t2h = h; d->t2target = target;
+    if (d->tex2) SDL_SetTextureScaleMode(d->tex2, SDL_ScaleModeLinear);
+    return d->tex2 != NULL;
+}
+
+static uint32_t *buf_get(uint32_t **b, size_t *have, size_t n)
+{
+    if (*have < n) {
+        uint32_t *nb = realloc(*b, n * 4);
+        if (!nb) return NULL;
+        *b = nb; *have = n;
+    }
+    return *b;
+}
+
+/* CRT: a television's lines. Each line of the game is R rows (as many as
+ * fit in the height it gets, 2 to 6), bright in the middle and dark at the
+ * bottom, the dark row lighter where the line is bright (the beam is
+ * wider); across, each pixel mixed with its neighbours [1 4 6 4 1] / 16, so
+ * the dithering melts into the colours it stands for, as on a TV. The GPU
+ * then scales it into the window */
+static int crt_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr, int toh)
+{
+    int rpl = d->rpl, L = sr.h / rpl;
+    if (L < 1) L = 1;
+    int R = (toh + L / 2) / L;
+    if (R < 2) R = 2;
+    if (R > 6) R = 6;
+    int W = sr.w, H = L * R;
+    if (W > d->maxtex || H > d->maxtex) return 0;
+    uint32_t *o = buf_get(&d->buf, &d->bufn, (size_t)W * H);
+    uint32_t *hb = buf_get(&d->buf2, &d->buf2n, (size_t)W * 3);
+    if (!o || !hb) return 0;
+    static uint8_t lut[7][256];                  /* per row of a line; [R - 1] the dark one */
+    static int lut_r;
+    int wt[6];
+    double m = (R - 2) / 2.0;
+    for (int i = 0; i < R - 1; i++) {
+        double t = m > 0 ? (i - m) / m : 0;
+        wt[i] = (int)((1.0 - 0.25 * t * t) * 1000);
+    }
+    wt[R - 1] = -1;
+    if (lut_r != R) {
+        for (int i = 0; i < R; i++)
+            for (int v = 0; v < 256; v++) {
+                double f = wt[i] >= 0 ? wt[i] / 1000.0 : 0.35 + 0.30 * v / 255.0;
+                int q = (int)(v * f * 1.2 + 0.5);
+                lut[i][v] = (uint8_t)(q > 255 ? 255 : q);
+            }
+        lut_r = R;
+    }
+    for (int l = 0; l < L; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        uint32_t *c = hb;
+        for (int x = 0; x < W; x++) {
+            int a = x > 1 ? x - 2 : 0, b = x > 0 ? x - 1 : 0, e = x < W - 1 ? x + 1 : W - 1, f = x < W - 2 ? x + 2 : W - 1;
+            uint32_t pa = row[a], pb = row[b], pc = row[x], pe = row[e], pf = row[f];
+            uint32_t rb = (pa & 0xFF00FF) + (pf & 0xFF00FF) + ((pb & 0xFF00FF) + (pe & 0xFF00FF)) * 4 + (pc & 0xFF00FF) * 6;
+            uint32_t g = (pa & 0xFF00) + (pf & 0xFF00) + ((pb & 0xFF00) + (pe & 0xFF00)) * 4 + (pc & 0xFF00) * 6;
+            c[0] = (rb >> 20) & 0xFF; c[1] = (g >> 12) & 0xFF; c[2] = (rb >> 4) & 0xFF;
+            c += 3;
+        }
+        for (int i = 0; i < R; i++) {
+            uint32_t *out = o + (size_t)(l * R + i) * W;
+            int same = -1;
+            for (int j = 0; j < i; j++) if (wt[j] == wt[i]) { same = j; break; }
+            if (same >= 0) { memcpy(out, o + (size_t)(l * R + same) * W, (size_t)W * 4); continue; }
+            const uint8_t *t = lut[i];
+            const uint32_t *q = hb;
+            for (int x = 0; x < W; x++, q += 3) out[x] = (uint32_t)t[q[0]] << 16 | (uint32_t)t[q[1]] << 8 | t[q[2]];
+        }
+    }
+    if (!tex2_get(d, W, H, 0)) return 0;
+    SDL_UpdateTexture(d->tex2, NULL, o, W * 4);
+    return 1;
+}
+
+/* Scale2x (EPX): a pixel becomes four, its corners taking the colour of two
+ * neighbours that agree, so stairs become diagonals and curves rounder;
+ * nothing new is invented, the colours stay the game's */
+static void scale2x(const uint32_t *s, int w, int h, uint32_t *o)
+{
+    for (int y = 0; y < h; y++) {
+        const uint32_t *r = s + (size_t)y * w, *u = y ? r - w : r, *n = y < h - 1 ? r + w : r;
+        uint32_t *o0 = o + (size_t)y * 2 * (2 * w), *o1 = o0 + 2 * w;
+        for (int x = 0; x < w; x++) {
+            uint32_t E = r[x], B = u[x], H = n[x], D = x ? r[x - 1] : E, F = x < w - 1 ? r[x + 1] : E;
+            if (B != H && D != F) {
+                o0[2 * x] = D == B ? D : E; o0[2 * x + 1] = B == F ? F : E;
+                o1[2 * x] = D == H ? D : E; o1[2 * x + 1] = H == F ? F : E;
+            } else o0[2 * x] = o0[2 * x + 1] = o1[2 * x] = o1[2 * x + 1] = E;
+        }
+    }
+}
+
+/* smooth: a line a row; a lores picture (pixels two wide) at its own
+ * pixels and Scale2x twice, else once. The GPU then scales it */
+static int smooth_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
+{
+    int rpl = d->rpl, L = sr.h / rpl;
+    if (L < 1) L = 1;
+    int lores = !(sr.x & 1) && sr.w >= 2;
+    for (int l = 0; l < L && lores; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        for (int x = 0; x + 1 < sr.w; x += 2) if (row[x] != row[x + 1]) { lores = 0; break; }
+    }
+    int bw = lores ? sr.w / 2 : sr.w;
+    int W = bw * 2, H = L * 2;
+    if (lores) { W *= 2; H *= 2; }
+    if (W > d->maxtex || H > d->maxtex) return 0;
+    size_t nb = (size_t)bw * L, n1 = nb * 4;
+    uint32_t *a = buf_get(&d->buf2, &d->buf2n, nb + n1);
+    uint32_t *o = buf_get(&d->buf, &d->bufn, (size_t)W * H);
+    if (!a || !o) return 0;
+    uint32_t *one = a + nb;
+    for (int l = 0; l < L; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        uint32_t *t = a + (size_t)l * bw;
+        if (lores) for (int x = 0; x < bw; x++) t[x] = row[2 * x];
+        else memcpy(t, row, (size_t)bw * 4);
+    }
+    if (lores) { scale2x(a, bw, L, one); scale2x(one, bw * 2, L * 2, o); }
+    else scale2x(a, bw, L, o);
+    if (!tex2_get(d, W, H, 0)) return 0;
+    SDL_UpdateTexture(d->tex2, NULL, o, W * 4);
+    return 1;
+}
+
+/* sharp: each pixel made a whole number of pixels bigger, nearest, until
+ * the picture is at least as big as where it goes, then scaled there
+ * linearly: square pixels with clean edges, and no pixel wider than its
+ * neighbour at sizes that are not a multiple */
+static int sharp_draw(disp_t *d, SDL_Rect sr, SDL_Rect to)
+{
+    int nx = (to.w + sr.w - 1) / sr.w, ny = (to.h + sr.h - 1) / sr.h;
+    if (nx < 1) nx = 1;
+    if (ny < 1) ny = 1;
+    while (nx > 1 && sr.w * nx > d->maxtex) nx--;
+    while (ny > 1 && sr.h * ny > d->maxtex) ny--;
+    SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeNearest);
+    if ((to.w == sr.w * nx && to.h == sr.h * ny) || !SDL_RenderTargetSupported(d->ren)
+        || !tex2_get(d, sr.w * nx, sr.h * ny, 1)) return 0;
+    if (SDL_SetRenderTarget(d->ren, d->tex2)) return 0;
+    SDL_RenderCopy(d->ren, d->tex, &sr, NULL);
+    SDL_SetRenderTarget(d->ren, NULL);
+    return 1;
+}
+
 int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
     if (!d) return 1;
@@ -398,21 +604,51 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
             d->tw = w; d->th = h;
         }
         if (rgb && d->tex) SDL_UpdateTexture(d->tex, NULL, rgb, w * 4);
-        /* the picture keeps its proportions below the toolbar, black bars around */
+        /* the part shown: the crop of disp_video, else all */
+        SDL_Rect sr = { 0, 0, w, h };
+        if (d->crop.w > 0 && d->crop.h > 0) {
+            int x0 = d->crop.x < 0 ? 0 : d->crop.x, y0 = d->crop.y < 0 ? 0 : d->crop.y;
+            int x1 = d->crop.x + d->crop.w > w ? w : d->crop.x + d->crop.w;
+            int y1 = d->crop.y + d->crop.h > h ? h : d->crop.y + d->crop.h;
+            if (x1 - x0 >= 16 && y1 - y0 >= 16) { sr.x = x0; sr.y = y0; sr.w = x1 - x0; sr.h = y1 - y0; }
+        }
+        /* below the toolbar: with its proportions, black bars around, or stretched over it all */
         int ww, wh, ow, oh;
         SDL_GetWindowSize(d->win, &ww, &wh);
         if (SDL_GetRendererOutputSize(d->ren, &ow, &oh) || ww <= 0 || wh <= 0) { ow = ww; oh = wh; }
         double k = ww > 0 ? (double)ow / ww : 1;
         int th = tb_height(d, ww), ah = wh - th;
         if (ah < 1) ah = 1;
-        double sc = (double)ww / w < (double)ah / h ? (double)ww / w : (double)ah / h;
-        int dw = (int)(w * sc + 0.5), dh = (int)(h * sc + 0.5);
-        d->dst.x = (ww - dw) / 2; d->dst.y = th + (ah - dh) / 2; d->dst.w = dw; d->dst.h = dh;
+        if (d->fit) { d->dst.x = 0; d->dst.y = th; d->dst.w = ww; d->dst.h = ah; }
+        else {
+            double sc = (double)ww / sr.w < (double)ah / sr.h ? (double)ww / sr.w : (double)ah / sr.h;
+            int dw = (int)(sr.w * sc + 0.5), dh = (int)(sr.h * sc + 0.5);
+            d->dst.x = (ww - dw) / 2; d->dst.y = th + (ah - dh) / 2; d->dst.w = dw; d->dst.h = dh;
+        }
+        d->src = sr;
+        SDL_Rect to = { (int)(d->dst.x * k + 0.5), (int)(d->dst.y * k + 0.5), (int)(d->dst.w * k + 0.5), (int)(d->dst.h * k + 0.5) };
+        if (!d->maxtex) {
+            SDL_RendererInfo ri;
+            d->maxtex = !SDL_GetRendererInfo(d->ren, &ri) && ri.max_texture_width > 0 ? ri.max_texture_width : 4096;
+            if (ri.max_texture_height > 0 && ri.max_texture_height < d->maxtex) d->maxtex = ri.max_texture_height;
+        }
+        /* the filter: what goes into the window, the picture or tex2 */
+        SDL_Texture *t = d->tex;
+        const SDL_Rect *from = &sr;
+        if (d->tex) {
+            int made = 0;
+            if (d->filter == DISP_SHARP) made = sharp_draw(d, sr, to);
+            else if (d->filter == DISP_CRT || d->filter == DISP_SMOOTH) {
+                made = !rgb && d->tex2 && !d->t2target;              /* the same frame again: as made last time */
+                if (rgb) made = d->filter == DISP_CRT ? crt_make(d, rgb, w, sr, to.h) : smooth_make(d, rgb, w, sr);
+            }
+            if (made) { t = d->tex2; from = NULL; }
+            else if (d->filter != DISP_SHARP) SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeLinear);   /* sharp: nearest */
+        }
         SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
         SDL_RenderClear(d->ren);
-        SDL_Rect to = { (int)(d->dst.x * k + 0.5), (int)(d->dst.y * k + 0.5), (int)(dw * k + 0.5), (int)(dh * k + 0.5) };
-        if (d->tex) SDL_RenderCopy(d->ren, d->tex, NULL, &to);
-        if (th) tb_draw(d, ww, th, k);
+        if (t) SDL_RenderCopy(d->ren, t, from, &to);
+        if (th) tb_draw(d, ww, wh, th, k);
         SDL_RenderPresent(d->ren);
         return 1;
     }
@@ -610,9 +846,9 @@ static int win_w(disp_t *d)
 /* a point of a window of disp_vsync, in the picture's pixels */
 static void to_picture(disp_t *d, int wx, int wy, int *x, int *y)
 {
-    if (d->dst.w <= 0 || d->dst.h <= 0) { *x = wx; *y = wy; return; }
-    *x = (int)floor((double)(wx - d->dst.x) * d->tw / d->dst.w);
-    *y = (int)floor((double)(wy - d->dst.y) * d->th / d->dst.h);
+    if (d->dst.w <= 0 || d->dst.h <= 0 || d->src.w <= 0 || d->src.h <= 0) { *x = wx; *y = wy; return; }
+    *x = d->src.x + (int)floor((double)(wx - d->dst.x) * d->src.w / d->dst.w);
+    *y = d->src.y + (int)floor((double)(wy - d->dst.y) * d->src.h / d->dst.h);
 }
 
 int disp_poll(disp_event_t *ev, int timeout_ms)
@@ -654,14 +890,14 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             if (ev->d && ev->d->ren) {
                 disp_t *d = ev->d;
                 if (!SDL_GetRelativeMouseMode() && e.motion.y < tb_height(d, win_w(d))) {
-                    d->tb_hot = tb_hit(d, e.motion.x);      /* over the toolbar: not the program's */
+                    d->tb_hot = tb_hit(d, e.motion.x, e.motion.y);      /* over the toolbar: not the program's */
                     break;
                 }
                 d->tb_hot = -1;
                 to_picture(d, e.motion.x, e.motion.y, &ev->x, &ev->y);
-                if (d->dst.w > 0 && d->dst.h > 0) {         /* the movement in the picture's pixels */
-                    d->rx += (float)e.motion.xrel * d->tw / d->dst.w;
-                    d->ry += (float)e.motion.yrel * d->th / d->dst.h;
+                if (d->dst.w > 0 && d->dst.h > 0 && d->src.w > 0) {   /* the movement in the picture's pixels */
+                    d->rx += (float)e.motion.xrel * d->src.w / d->dst.w;
+                    d->ry += (float)e.motion.yrel * d->src.h / d->dst.h;
                     ev->dx = (int)d->rx; ev->dy = (int)d->ry;
                     d->rx -= (float)ev->dx; d->ry -= (float)ev->dy;
                 }
@@ -678,11 +914,11 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
                 disp_t *d = ev->d;
                 int in_bar = e.button.y < tb_height(d, win_w(d));
                 if (e.type == SDL_MOUSEBUTTONDOWN && in_bar) {   /* a button of the toolbar: not the program's */
-                    if (e.button.button == SDL_BUTTON_LEFT) d->tb_down = d->tb_hot = tb_hit(d, e.button.x);
+                    if (e.button.button == SDL_BUTTON_LEFT) d->tb_down = d->tb_hot = tb_hit(d, e.button.x, e.button.y);
                     break;
                 }
                 if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && d->tb_down >= 0) {
-                    int hit = in_bar ? tb_hit(d, e.button.x) : -1, was = d->tb_down;
+                    int hit = in_bar ? tb_hit(d, e.button.x, e.button.y) : -1, was = d->tb_down;
                     d->tb_down = -1;
                     if (hit != was) break;
                     ev->type = DE_TOOL;

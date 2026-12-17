@@ -286,6 +286,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | la barra della finestra: salva e carica lo stato, schermo intero (§25) | `tests/whd/state.s`: uno stato salvato e caricato in un'altra partita |
 | dopo M8 ✅ | `Turbo`: il 68000 da 2 a 8 volte più veloce, i chip al loro tempo; `Turbo=Auto` solo quando il gioco è in ritardo; un pulsante sulla barra, la scelta ricordata per ogni gioco (§26) | `tests/whd/turbo.s`: i giri di un ciclo in 10 fotogrammi |
 | dopo M8 ✅ | `SteadyColors`: lo sfondo non lampeggia con il colore del puntatore (Monkey Island); un pulsante sulla barra, la scelta ricordata per ogni gioco (§27) | `tests/whd/steady.s`: lo sfondo e lo sprite al fotogramma 50 |
+| dopo M8 ✅ | filtri (nitido, CRT, liscio, morbido) e formato (originale, zoom sull'immagine del gioco, pieno); due pulsanti sulla barra, la scelta ricordata per tutti i giochi (§28) | `steady.s` con le opzioni e `whdload.prefs`; Cannon Fodder CD32 e Oscar a 1920 x 1080 a mano |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -421,7 +422,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26), `SteadyColors` e `NoSteadyColors` (§27). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
+`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26), `SteadyColors` e `NoSteadyColors` (§27), `Filter=` e `Fit=` (§28). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -1336,16 +1337,19 @@ refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 
 ## 25. La barra della finestra e gli stati salvati
 
-In cima alla finestra del gioco c'è una barra con quattro pulsanti:
-**Salva stato**, **Carica stato**, **Schermo intero (F12)** e la velocità
-della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4 (Turbo)** (§26); un
-quinto, **Colori: originali** / **Colori: fermi**, compare per i giochi
-che fanno lampeggiare un colore degli sprite (§27). In schermo
+In cima alla finestra del gioco c'è una barra con sei pulsanti:
+**Salva stato**, **Carica stato**, **Schermo intero (F12)**, il filtro e
+il formato dell'immagine, **Filtro: nitido** e **Formato: originale**
+(§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
+(Turbo)** (§26); un settimo, **Colori: originali** / **Colori: fermi**,
+compare per i giochi che fanno lampeggiare un colore degli sprite (§27).
+In una finestra stretta la barra va su più righe. In schermo
 intero la barra non c'è: `F12` (o `Alt+Invio`) torna alla finestra. Un
 clic sulla barra non va al gioco e non prende il mouse; se il gioco ha
 già il mouse, `F11` lo libera per arrivare ai pulsanti. A destra della
 barra un messaggio dice per qualche secondo com'è andata ("Stato
-salvato", "Nessuno stato salvato"...); lo stesso messaggio va su stderr.
+salvato", "Nessuno stato salvato"...), o in fondo all'immagine se lì non
+c'è posto; lo stesso messaggio va su stderr.
 
 **Lo stato** è la macchina com'è fra due blocchi di istruzioni, dove i
 registri del 68k sono tutti in `g_cpu` e nessuna funzione resload è a
@@ -1508,3 +1512,81 @@ scrive il colore 17 nella lista del copper: `$00B` per 10 fotogrammi, poi
 il ciclo del puntatore. Al fotogramma 50: senza opzione lo sfondo è bianco
 come lo sprite; con `SteadyColors`, e con il file `steady.ami68x`, lo sfondo
 resta `$00B` e lo sprite bianco; `NoSteadyColors` vale più del file.
+
+## 28. Filtri e formato: l'immagine sullo schermo grande
+
+Il quadro del modo WHDLoad è largo 704 pixel e alto 568 (PAL): tutta
+l'area che un televisore mostra, bordo compreso, a due pixel per pixel
+lores e due righe per riga. Messo a schermo intero su un monitor 16:9
+resta un rettangolo al centro, con il bordo nero del gioco intorno e le
+bande nere del monitor ai lati; e scalato in modo lineare viene sfumato.
+Due pulsanti sulla barra (§25), e le opzioni con lo stesso nome, scelgono
+come il quadro va nella finestra o sullo schermo. Il quadro in sé non
+cambia: gli screenshot di `AMI68X_WHDSHOT`, gli stati e i test vedono
+quello di sempre.
+
+**Il formato** (`Fit=Frame|Zoom|Stretch`, il pulsante **Formato:
+originale / zoom / pieno**):
+
+- *originale*: tutto il quadro, con il bordo e con le sue proporzioni;
+- *zoom*: solo l'immagine del gioco, con le sue proporzioni. L'immagine è
+  dove la finestra di visualizzazione dell'Amiga (`DIWSTRT`/`DIWSTOP`)
+  mostra i bitplane con il loro DMA acceso, unione degli ultimi 100-200
+  fotogrammi: cresce subito quando il gioco ne mostra una più grande, e
+  si stringe solo quando una più piccola resta per 100-200 fotogrammi,
+  così non salta a ogni cambio di schermata (`bb_now`, `bb_win`,
+  `bb_prev` in `src/whd_display.c`). Il bordo nero sparisce e l'immagine
+  occupa tutta l'altezza; su un monitor 16:9 un'immagine 4:3 lascia
+  ancora due bande ai lati;
+- *pieno*: la stessa immagine, stirata su tutta la finestra o tutto lo
+  schermo (su un 16:9 i pixel diventano più larghi).
+
+**Il filtro** (`Filter=Sharp|CRT|Smooth|Soft`, il pulsante **Filtro:
+nitido / CRT / liscio / morbido**):
+
+- *nitido*, il predefinito: ogni pixel ingrandito di un numero intero di
+  volte con il più vicino, fino ad avere almeno la misura di dove va, poi
+  scalato lì in modo lineare (una texture di destinazione della GPU):
+  pixel quadrati con bordi netti, e nessuna colonna più larga delle altre
+  quando la misura non è un multiplo. Lo fa la GPU;
+- *CRT*: le righe e la morbidezza di un televisore. Ogni riga del gioco
+  diventa da 2 a 6 righe, quante ne stanno nell'altezza: chiare al centro
+  (1 - 0,25 t²) e una scura in basso, più chiara dove la riga è luminosa
+  (il fascio di elettroni è più largo), tutto un po' più luminoso (x1,2).
+  In orizzontale ogni pixel si mescola con i vicini, [1 4 6 4 1] / 16:
+  il dithering si fonde nei colori che voleva dare, come su un Amiga
+  attaccato alla TV (l'erba di Cannon Fodder). Lo fa la CPU (`crt_make`
+  in `src/display_sdl.c`), poi la GPU lo scala;
+- *liscio*: i bordi dei pixel arrotondati con Scale2x (EPX: un pixel
+  diventa quattro, e un angolo prende il colore di due vicini che sono
+  uguali), due volte per un'immagine lores, una per una hires; i colori
+  restano quelli del gioco. Va bene con i contorni netti; sulle immagini
+  molto retinate fa dei disegnini. Lo fa la CPU (`smooth_make`);
+- *morbido*: scalato in modo lineare, sfumato, com'era prima.
+
+Il costo, misurato qui per un'immagine di 640 x 500: CRT da 0,8 a 1 ms a
+fotogramma, liscio 2,4 ms, su 20 ms di un fotogramma PAL; nitido e
+morbido solo la GPU. Il gioco non rallenta.
+
+Il mouse segue la parte mostrata: le posizioni nella finestra tornano
+pixel del quadro attraverso il ritaglio e la scala, e i movimenti del
+mouse preso dal gioco si contano nello stesso modo (North & South).
+
+**La scelta vale per tutti i giochi**: i due pulsanti la scrivono in
+`~/.ami68x/whdload.prefs` (su Windows
+`%USERPROFILE%\.ami68x\whdload.prefs`), righe `Filter=` e `Fit=`; le
+opzioni valgono più del file. In schermo intero la barra non c'è: si
+sceglie nella finestra, poi `F12`.
+
+**La barra** va su più righe quando i pulsanti non ci stanno, e un
+messaggio che non entra nell'ultima riga compare su una striscia scura
+in fondo all'immagine.
+
+Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (nitido,
+originale), con un `whdload.prefs` (`Filter=CRT`, `Fit=Stretch`), con
+`Filter=Smooth` sopra il file, con `Filter=soft Fit=zoom`, e con un valore
+sbagliato (l'uso, uscita 20); il fotogramma 50 è sempre lo stesso. A mano:
+Cannon Fodder CD32 in una finestra di 1920 x 1080 con i quattro filtri e i
+tre formati, Oscar AGA con lo zoom, la barra su due righe in una finestra
+di 600 pixel e un clic sul formato (Xvfb); su Windows (Wine) il file in
+`%USERPROFILE%\.ami68x` letto e scritto da un clic sul filtro.

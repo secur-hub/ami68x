@@ -157,6 +157,9 @@ typedef struct {
     int      turbo_fast;             /* the speed of Turbo when it is on: the option's, else 4 */
     int      steady;                 /* SteadyColors: the picture does not take a sprite colour's cycle (whd_display.c) */
     int      steady_opt;             /* the option SteadyColors or NoSteadyColors was given: the .ami68x file does not count */
+    int      filter;                 /* the picture's filter: 0 soft, 1 sharp (the default), 2 CRT, 3 smooth (DISP_SOFT..) */
+    int      fit;                    /* 0 the whole frame, 1 zoomed on the game's picture, 2 that stretched over the window */
+    int      filter_opt, fit_opt;    /* the options Filter= and Fit= were given: ~/.ami68x/whdload.prefs does not count */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
@@ -257,6 +260,7 @@ void whd_input_state(whd_sio_t *s);
 int  whd_prot_active(void);                                  /* resload_Protect areas: no state then */
 void whd_state_request(int op);                              /* 1 save, 2 load: before the next block */
 void whd_state_run(struct cpu *c);                           /* whd_cpu.c, before each block */
+void whd_video_prefs_save(void);                            /* ~/.ami68x/whdload.prefs: the filter and format buttons' choice */
 void whd_game_prefs_save(void);                             /* the game's .ami68x file: the CPU button's choice */
 void whd_display_turbo(void);                               /* the CPU's speed changed: the toolbar's button */
 int  whd_turbo_now(void);                                   /* the speed in effect: 1 an A500's (whd_chips.c) */

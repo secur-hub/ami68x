@@ -67,6 +67,15 @@ in a file next to the Slave (`SecretOfMonkeyIslandIt.ami68x`). For games
 that make the picture pulse with the pointer (in Monkey Island, as on an
 Amiga, the pixels of one of the room's colours pulse with the cursor)
 **Colours: original** appears too, which switches to **Colours: steady**.
+**Filter** chooses how the picture looks: *sharp* (clean pixels, the
+default), *CRT* (a television's lines and softness: the dithering melts
+as on an Amiga plugged into a TV), *smooth* (the pixels' stairs rounded,
+Scale2x) and *soft* (blurred); **Fit** chooses how much of the screen it
+takes: *frame* (the whole picture, with the border), *zoom* (only the
+game's picture, without the black border) and *stretch* (stretched over
+the whole screen). These two choices hold for every game
+(`~/.ami68x/whdload.prefs`); make them in the window, then `F12` for full
+screen ([WHDLOAD.en.md](WHDLOAD.en.md), §28).
 The state (memory, CPU,
 chips, CIAs, copper, audio) goes to a file next to the Slave
 (`OscarAGA.state`), one per game, and stays from one game to the next; a
@@ -74,6 +83,8 @@ game started from a disk image takes it back onto the image at the end.
 The files the game writes itself (high scores, saved games) stay apart; a
 state of another game or of another version of ami68x is refused, and the
 game goes on. In full screen the bar goes away.
+
+![The four filters on Cannon Fodder CD32, at 1920 x 1080: sharp, CRT, smooth, soft](docs/whd-filtri.png)
 
 | Key | What it does |
 |---|---|
@@ -87,7 +98,7 @@ game goes on. In full screen the bar goes away.
 **Options**, as the icon's tool types or on the command line: `AGA` and
 `ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
 `PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `Turbo` or `Turbo=2`...`8`
-(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `JoyKeys` and
+(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Sharp|CRT|Smooth|Soft`, `Fit=Frame|Zoom|Stretch`, `JoyKeys` and
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
 a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
 
@@ -1293,7 +1304,7 @@ $ ./ami68x -t tests/bin/hello
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, strings | checksums identical to Python, to vamos/Musashi and to native x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | the `vc` frontend launches the compiler, assembler and linker by itself, as child processes, and deletes the temporary files; the resulting executable runs under ami68x | output identical to the one computed in Python; the whole compilation takes about 35 ms |
 | **vbcc + C library** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | an ordinary C program with `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` and `double` (via `-lmieee`) compiled by `vc` for 68000 | correct output; floating-point calculations go through `mathieeedoubbas`/`mathieeedoubtrans`, that is, through the native `libm` |
-| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states, patch lists, Turbo and automatic Turbo, steady colours), checked on the frames and the WAV | 324/324 QA tests; 171 checks |
+| **WHDLoad** (`tests/run_whd.sh`, in `make check`) | the WHDLoad QA suite (downloaded at test time, not in the repository) and the test Slaves in `tests/whd/` (CPU, chips, copper, AGA, NTSC, 31 kHz, audio, CD32, kickemu, saved states, patch lists, Turbo and automatic Turbo, steady colours, filters and fit), checked on the frames and the WAV | 324/324 QA tests; 176 checks |
 | **LhA 2.15** (Aminet, `util/arc/lha_68k`) | original Amiga binary: creates, lists, verifies and extracts archives | archives read correctly by Linux's `lha`, files identical byte for byte; 290 KB compressed in 63 ms |
 
 ```sh

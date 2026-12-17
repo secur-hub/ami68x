@@ -287,6 +287,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
 | after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; `Turbo=Auto` only when the game is late; a button on the bar, the choice remembered for each game (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
 | after M8 ✅ | `SteadyColors`: the picture does not pulse with the pointer's colour (Monkey Island); a button on the bar, the choice remembered for each game (§27) | `tests/whd/steady.s`: the picture and the sprite at frame 50 |
+| after M8 ✅ | filters (sharp, CRT, smooth, soft) and fit (frame, zoomed on the game's picture, stretched); two buttons on the bar, the choice remembered for every game (§28) | `steady.s` with the options and `whdload.prefs`; Cannon Fodder CD32 and Oscar at 1920 x 1080 by hand |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -421,7 +422,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26), `SteadyColors` and `NoSteadyColors` (§27). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26), `SteadyColors` and `NoSteadyColors` (§27), `Filter=` and `Fit=` (§28). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -1316,16 +1317,19 @@ log of the presents.
 
 ## 25. The window's toolbar and saved states
 
-At the top of the game's window there is a bar with four buttons:
-**Save state**, **Load state**, **Full screen (F12)** and the CPU's
-speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26); a
-fifth, **Colours: original** / **Colours: steady**, appears for games
-that make a sprite colour pulse (§27). In full screen
+At the top of the game's window there is a bar with six buttons:
+**Save state**, **Load state**, **Full screen (F12)**, the picture's
+filter and fit, **Filter: sharp** and **Fit: frame** (§28), and the
+CPU's speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26); a
+seventh, **Colours: original** / **Colours: steady**, appears for games
+that make a sprite colour pulse (§27). In a narrow window the bar goes
+on more rows. In full screen
 the bar is not there: `F12` (or `Alt+Return`) goes back to the window. A
 click on the bar does not go to the game and does not take the mouse; if
 the game has the mouse already, `F11` frees it to reach the buttons. At
 the bar's right a message says for a few seconds how it went ("State
-saved", "No state saved"...); the same message goes to stderr.
+saved", "No state saved"...), or at the bottom of the picture if there
+is no room there; the same message goes to stderr.
 
 **The state** is the machine as it is between two blocks of instructions,
 where the 68k's registers are all in `g_cpu` and no resload function is
@@ -1484,3 +1488,81 @@ pointer's cycle. At frame 50: without the option the picture is white as
 the sprite; with `SteadyColors`, and with the file `steady.ami68x`, the
 picture stays `$00B` and the sprite white; `NoSteadyColors` counts more
 than the file.
+
+## 28. Filters and fit: the picture on a big screen
+
+The WHDLoad mode's frame is 704 pixels wide and 568 high (PAL): all the
+area a television shows, border included, two pixels a lores pixel and
+two rows a line. In full screen on a 16:9 display it stays a rectangle in
+the middle, with the game's black border around it and the display's
+black bars at the sides; and scaled linearly it is blurred. Two buttons
+on the bar (§25), and the options of the same name, choose how the frame
+goes into the window or onto the screen. The frame itself does not
+change: the screenshots of `AMI68X_WHDSHOT`, the states and the tests see
+the same as ever.
+
+**The fit** (`Fit=Frame|Zoom|Stretch`, the button **Fit: frame / zoom /
+stretch**):
+
+- *frame*: the whole frame, with the border and its proportions;
+- *zoom*: only the game's picture, with its proportions. The picture is
+  where the Amiga's display window (`DIWSTRT`/`DIWSTOP`) shows the
+  bitplanes with their DMA on, the union of the last 100-200 frames: it
+  grows at once when the game shows a bigger one, and shrinks only when
+  a smaller one stays for 100-200 frames, so it does not jump at every
+  change of screen (`bb_now`, `bb_win`, `bb_prev` in
+  `src/whd_display.c`). The black border goes and the picture takes the
+  whole height; on a 16:9 display a 4:3 picture still leaves two bars at
+  the sides;
+- *stretch*: the same picture, stretched over the whole window or screen
+  (on a 16:9 the pixels become wider).
+
+**The filter** (`Filter=Sharp|CRT|Smooth|Soft`, the button **Filter:
+sharp / CRT / smooth / soft**):
+
+- *sharp*, the default: each pixel made bigger a whole number of times
+  with the nearest, until it is at least as big as where it goes, then
+  scaled there linearly (a render target texture on the GPU): square
+  pixels with clean edges, and no column wider than the others when the
+  size is not a multiple. The GPU does it;
+- *CRT*: a television's lines and softness. Each line of the game becomes
+  2 to 6 rows, as many as fit in the height: bright in the middle
+  (1 - 0.25 t²) and a dark one at the bottom, lighter where the line is
+  bright (the electron beam is wider), all a little brighter (x1.2).
+  Across, each pixel is mixed with its neighbours, [1 4 6 4 1] / 16: the
+  dithering melts into the colours it stood for, as on an Amiga plugged
+  into a TV (Cannon Fodder's grass). The CPU does it (`crt_make` in
+  `src/display_sdl.c`), then the GPU scales it;
+- *smooth*: the pixels' stairs rounded with Scale2x (EPX: a pixel becomes
+  four, and a corner takes the colour of two neighbours that agree),
+  twice for a lores picture, once for a hires one; the colours stay the
+  game's. It suits clean outlines; on heavily dithered pictures it makes
+  little patterns. The CPU does it (`smooth_make`);
+- *soft*: scaled linearly, blurred, as before.
+
+The cost, measured here for a 640 x 500 picture: CRT 0.8 to 1 ms a
+frame, smooth 2.4 ms, out of the 20 ms of a PAL frame; sharp and soft
+only the GPU. The game does not slow down.
+
+The mouse follows the part shown: positions in the window go back to
+pixels of the frame through the crop and the scale, and the movements of
+the mouse the game has taken are counted the same way (North & South).
+
+**The choice holds for every game**: the two buttons write it to
+`~/.ami68x/whdload.prefs` (on Windows
+`%USERPROFILE%\.ami68x\whdload.prefs`), lines `Filter=` and `Fit=`; the
+options count more than the file. In full screen the bar is not there:
+choose in the window, then `F12`.
+
+**The bar** goes on more rows when the buttons do not fit, and a message
+that does not fit in the last row shows on a dark strip at the bottom of
+the picture.
+
+Test: `tests/run_whd.sh` runs `steady.slave` without options (sharp,
+frame), with a `whdload.prefs` (`Filter=CRT`, `Fit=Stretch`), with
+`Filter=Smooth` over the file, with `Filter=soft Fit=zoom`, and with a
+wrong value (the usage, exit 20); frame 50 is always the same. By hand:
+Cannon Fodder CD32 in a 1920 x 1080 window with the four filters and the
+three fits, Oscar AGA zoomed, the bar on two rows in a 600-pixel window
+and a click on the fit (Xvfb); on Windows (Wine) the file in
+`%USERPROFILE%\.ami68x` read, and written by a click on the filter.

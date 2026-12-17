@@ -663,6 +663,7 @@ static void usage_whd(void)
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
         "                       [Turbo[=<1..8>|Auto]] [NoTurbo] [SteadyColors] [NoSteadyColors]\n"
+        "                       [Filter=Sharp|CRT|Smooth|Soft] [Fit=Frame|Zoom|Stretch]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -715,6 +716,57 @@ void whd_game_prefs_save(void)
     if (g_whd.turbo == 0) fprintf(f, "Turbo=Auto\n");
     else fprintf(f, "Turbo=%d\n", g_whd.turbo);
     fprintf(f, "SteadyColors=%d\n", g_whd.steady);
+    fclose(f);
+}
+
+/* The picture's filter and format, the same for every game: in
+ * ~/.ami68x/whdload.prefs (Windows: %USERPROFILE%\.ami68x), lines of
+ * Filter= and Fit=, what their buttons chose last time. The options
+ * Filter= and Fit= count over it */
+static const char *const filter_names[4] = { "Soft", "Sharp", "CRT", "Smooth" };
+static const char *const fit_names[3] = { "Frame", "Zoom", "Stretch" };
+
+static int name_index(const char *v, const char *const *names, int n)
+{
+    for (int i = 0; i < n; i++) if (!strcasecmp(v, names[i])) return i;
+    return -1;
+}
+
+static int video_prefs_path(char *out, size_t n, int make)
+{
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = getenv("USERPROFILE");
+    if (!home || !*home) return 0;
+    if (make) {
+        snprintf(out, n, "%.3900s/.ami68x", home);
+        mkdir(out, 0755);
+    }
+    snprintf(out, n, "%.3900s/.ami68x/whdload.prefs", home);
+    return 1;
+}
+
+static void video_prefs_load(void)
+{
+    whd_t *w = &g_whd;
+    char path[4096], line[256];
+    FILE *f = video_prefs_path(path, sizeof path, 0) ? fopen(path, "r") : NULL;
+    while (f && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        int k;
+        if (!strncasecmp(line, "Filter=", 7) && !w->filter_opt && (k = name_index(line + 7, filter_names, 4)) >= 0) w->filter = k;
+        if (!strncasecmp(line, "Fit=", 4) && !w->fit_opt && (k = name_index(line + 4, fit_names, 3)) >= 0) w->fit = k;
+    }
+    if (f) fclose(f);
+    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s\n", filter_names[w->filter & 3], fit_names[w->fit % 3]);
+}
+
+void whd_video_prefs_save(void)
+{
+    char path[4096];
+    if (!video_prefs_path(path, sizeof path, 1)) return;
+    FILE *f = fopen(path, "w");
+    if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return; }
+    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[g_whd.filter & 3], fit_names[g_whd.fit % 3]);
     fclose(f);
 }
 
@@ -821,6 +873,7 @@ int whd_run(int argc, char **argv)
     }
     w->quitkey = -1;
     w->turbo = 1;                           /* an A500's 68000, unless Turbo or the game's .ami68x file says otherwise */
+    w->filter = 1;                          /* sharp pixels, unless Filter= or whdload.prefs says otherwise */
 #ifdef _WIN32
     w->joykeys = 1;                         /* Windows: the keyboard is a joystick too, NoJoyKeys takes it away */
 #endif
@@ -866,6 +919,16 @@ int whd_run(int argc, char **argv)
         else if (KEY("NoTurbo")) { w->turbo = 1; w->turbo_opt = 1; }
         else if (KEY("SteadyColors")) { w->steady = 1; w->steady_opt = 1; }
         else if (KEY("NoSteadyColors")) { w->steady = 0; w->steady_opt = 1; }
+        else if (v && KEY("Filter")) {
+            int k = name_index(v, filter_names, 4);
+            if (k < 0) usage_whd();
+            w->filter = k; w->filter_opt = 1;
+        }
+        else if (v && KEY("Fit")) {
+            int k = name_index(v, fit_names, 3);
+            if (k < 0) usage_whd();
+            w->fit = k; w->fit_opt = 1;
+        }
         else if (KEY("NTSC")) w->ntsc = 1;
         else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
@@ -937,6 +1000,7 @@ int whd_run(int argc, char **argv)
     *strrchr(w->slavedir, '/') = 0;
     if (!*w->slavedir) snprintf(w->slavedir, sizeof w->slavedir, "/");
     game_prefs_load();
+    video_prefs_load();
     if (data) join(w->data, sizeof w->data, w->slavedir, data);
     else if (s->currentdir) join(w->data, sizeof w->data, w->slavedir, s->currentdir);
     else memcpy(w->data, w->slavedir, sizeof w->data);

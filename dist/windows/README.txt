@@ -95,6 +95,15 @@ emulated for them.
   Monkey Island: the pixels of one of the room's colours pulse with the
   pointer, as on an Amiga; the button Colours: steady keeps them still
   (also remembered in the .ami68x file).
+  The Filter button changes how the picture looks: sharp (clean pixels,
+  the default), CRT (a television's lines and softness: the dithering
+  melts as on an Amiga plugged into a TV), smooth (the pixels' stairs
+  rounded) and soft (blurred). The Fit button: frame (the whole picture,
+  with the border), zoom (only the game's picture, without the black
+  border) and stretch (over the whole screen). Both choices hold for
+  every game (in the file
+  %USERPROFILE%\.ami68x\whdload.prefs);
+  choose in the window, then F12 for full screen.
   F12 or Alt+Return: full screen and back (the bar goes away).
   F11: frees the mouse the game has taken, to reach the buttons; a
   click in the window takes it again.
@@ -104,7 +113,7 @@ emulated for them.
   as second button (NoJoyKeys leaves them to the keyboard).
   Options (tool types or command line): AGA, ECS, NTSC, PAL, FullScreen,
   Blend, Turbo (or Turbo=2..8, Turbo=Auto), NoTurbo, SteadyColors,
-  JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
+  Filter=, Fit=, JoyKeys, NoJoyKeys, QuitKey=, Custom1=..Custom5=, Data=.
   Slaves that want the Kickstart (as North & South or Another World) use
   the ROM you own (from Amiga Forever, for instance), put in
   %USERPROFILE%\.ami68x\Kickstarts

@@ -24,6 +24,7 @@
 #     tests/whd/ntsc.s for the PAL and NTSC machines (the NTSC and PAL options),
 #     tests/whd/turbo.s for the CPU's speed (Turbo, Turbo=Auto, the game's .ami68x),
 #     tests/whd/steady.s for SteadyColors (a sprite colour the game cycles, kept still in the picture),
+#     and again for Filter= and Fit= (the options, ~/.ami68x/whdload.prefs; the frame stays the same),
 #     tests/whd/vga.s for the 31 kHz modes (productivity),
 #     tests/whd/cd32pad.s for the CD32 pad,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
@@ -413,6 +414,27 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd steady.s $name (exit $rc): $got"; echo "$out"; status=1; fi
         done
         rm -f "$W/steady.ami68x"
+        # Filter= and Fit=: the default, ~/.ami68x/whdload.prefs, an option over it, a wrong value;
+        # only the window changes: the frame is the same
+        for k in "the default||Filter=Sharp Fit=Frame|" "whdload.prefs||Filter=CRT Fit=Stretch|Filter=CRT" \
+                 "an option over whdload.prefs|Filter=Smooth|Filter=Smooth Fit=Stretch|Filter=CRT" \
+                 "the options|Filter=soft Fit=zoom|Filter=Soft Fit=Zoom|" "a wrong value|Filter=Blur|usage|"; do
+            IFS='|'; set -- $k; unset IFS
+            name=$1; opts=$2; want=$3; prefs=$4
+            rm -rf "$W/home"; mkdir -p "$W/home/.ami68x"
+            [ -n "$prefs" ] && printf '%s\nFit=Stretch\n' "$prefs" > "$W/home/.ami68x/whdload.prefs"
+            rm -f "$W/shot.bmp"
+            out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload steady.slave $opts 2>&1); rc=$?
+            if [ "$want" = usage ]; then
+                if [ $rc = 20 ] && echo "$out" | grep -q "Fit=Frame|Zoom|Stretch"; then echo "ok   whd video $name"
+                else echo "FAIL whd video $name (exit $rc)"; echo "$out" | tail -5; status=1; fi
+                continue
+            fi
+            got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 44,52=FFFFFF 434,52=FFFFFF 44,332=FF0000 170,106=FFFFFF 2>&1)
+            if [ $rc = 0 ] && [ "$got" = ok ] && echo "$out" | grep -q "the picture: $want\$"; then echo "ok   whd video $name"
+            else echo "FAIL whd video $name (exit $rc): $got"; echo "$out" | grep "the picture" ; status=1; fi
+        done
+        rm -rf "$W/home"
     fi
     # the 31 kHz modes: BEAMCON0 VARBEAMEN, HTOTAL/VTOTAL, the blanking, ECS super hires
     cp tests/whd/vga.s "$W"/

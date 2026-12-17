@@ -45,5 +45,7 @@ int disp_vsync(disp_t *d) { (void)d; return 0; }
 int disp_refresh(disp_t *d) { (void)d; return 0; }
 int disp_fullscreen(disp_t *d, int on, int hz) { (void)d; (void)on; (void)hz; return 0; }
 int disp_is_fullscreen(disp_t *d) { (void)d; return 0; }
+void disp_video(disp_t *d, int filter, int fit, int cx, int cy, int cw, int ch, int rpl)
+{ (void)d; (void)filter; (void)fit; (void)cx; (void)cy; (void)cw; (void)ch; (void)rpl; }
 void disp_toolbar(disp_t *d, const char *const *labels, int n) { (void)d; (void)labels; (void)n; }
 void disp_toolbar_msg(disp_t *d, const char *text, int ms) { (void)d; (void)text; (void)ms; }
