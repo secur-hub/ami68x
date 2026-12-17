@@ -133,6 +133,7 @@ uint32_t lib_base(const char *name);                  /* already created? */
 const char *hle_name(uint32_t id);
 void     hle_register(const char *lib, const native_def_t *defs);
 uint32_t hle_stub_for(const char *lib, const char *fn);   /* address of a native stub */
+uint32_t hle_stub_of_op(uint32_t op);                  /* the stub of a line-A opcode, or 0 */
 
 /* exec state */
 extern uint32_t g_execbase, g_dosbase, g_this_task;
@@ -189,6 +190,8 @@ int   con_ready(void *con);                          /* input, end of file or cl
 uint32_t con_window(void *con);                      /* its Window, for ACTION_DISK_INFO */
 void  dos_pending_poll(void);                        /* console reads sent with PutMsg */
 void  con_close(void *con);
+uint32_t con_port_on_window(uint32_t win, int raw);           /* Kickstart 1.x CON: on a program's window: its port */
+void *con_of_port(uint32_t port);
 int   con_rawkey(int code, int qual, uint8_t *out);   /* os_misc.c: keymap */
 void dos_wb_start(uint32_t seglist, const char *progpath, int nfiles, char **files);
 void gfx_init(void);

@@ -846,6 +846,16 @@ HippoPlayer no: suona programmando direttamente Paula e i CIA. Con un
 hanno lo sfondo dall'avvio, e un tema (`-I`) dà le icone a colori anche ai
 cassetti che non ne hanno una nel set (con il suo `def_drawer`).
 
+Gira anche ABasiC di MetaComCo (il BASIC del 1985 sul dischetto "CLI1.0",
+Kickstart 1.0/1.1). Per lui: `LoadSeg` conta gli hunk ai blocchi
+CODE/DATA/BSS come AmigaOS, non agli `HUNK_END` (il suo linker ne scrive uno
+due volte); la dos.library ha l'ingresso a `-28` del Kickstart 1.x, con cui
+si chiamano le routine BCPL di AmigaDOS (`D0` = la global): ci sono quelle
+che ABasiC usa per avviare il CON-handler sulla propria finestra (RAW se
+`dn_Startup` = -1) e chiuderlo con `ACTION_END`; `Open("*")` apre la console
+di `pr_ConsoleTask`, e `GetConsoleTask`/`SetConsoleTask` la leggono e la
+cambiano. Prova: `tests/vbcc/bcplcon.s`.
+
 ### Chip custom e Deluxe Paint IV
 
 Alcuni programmi system-friendly toccano comunque i chip in pochi punti:

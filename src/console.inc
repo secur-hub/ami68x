@@ -28,6 +28,8 @@ typedef struct console {
     uint32_t unit;                     /* console.device on a program's window: its ConUnit */
     uint32_t reads[16];                /* CMD_READ requests waiting for keys */
     int nreads;
+    int borrowed;                      /* on a program's own window: never opened or closed here */
+    uint32_t port;                     /* Kickstart 1.x CON: handler on that window: its port */
 } console_t;
 
 #define MAXCON 16
@@ -326,6 +328,7 @@ static void con_parse(const char *spec, int v[4], char *title, size_t tsz, char 
 static int con_realize(console_t *c)
 {
     if (c->iw) return 1;
+    if (c->borrowed) return 0;                         /* the program closed its window */
     int v[4];
     char title[128], opts[256];
     con_parse(c->spec, v, title, sizeof title, opts, sizeof opts);
@@ -430,10 +433,56 @@ void con_close(void *cv)
     if (c->wait && c->iw && !c->closed) {              /* WAIT: until the user closes it */
         while (!c->closed && !(rd32(g_this_task + TC_SIGRECVD) & SIGBREAKF_CTRL_C)) exec_sleep_us(20000);
     }
-    if (c->iw) con_call(i_CloseWindow, c->iw->win, 0);
+    if (c->iw && !c->borrowed) con_call(i_CloseWindow, c->iw->win, 0);
+    else if (c->iw) con_cursor(c, 0);
+    if (c->port) mem_free(c->port, 34);
     for (int i = 0; i < MAXCON; i++) if (consoles[i] == c) consoles[i] = NULL;
     free(c->ch); free(c->fg); free(c->bg); free(c->st);
     free(c);
+}
+
+/* Kickstart 1.x: the CON: handler started on a program's own window
+ * (ABasiC asks AmigaDOS's BCPL routines for it, then puts the handler's
+ * port in pr_ConsoleTask and opens "*"). A console as CON: or RAW: gives
+ * it (raw: ABasiC asks for it with dn_Startup = -1), on that window; its port is a MsgPort of its own,
+ * known by con_of_port(). */
+uint32_t con_port_on_window(uint32_t win, int raw)
+{
+    iwin_t *iw = win ? find_win(win) : NULL;
+    if (!iw) return 0;
+    console_t *c = con_of(iw);
+    if (c) return c->port;
+    int slot = -1;
+    for (int i = 0; i < MAXCON && slot < 0; i++) if (!consoles[i]) slot = i;
+    if (slot < 0) return 0;
+    c = calloc(1, sizeof *c);
+    c->iw = iw;
+    c->borrowed = 1;
+    c->raw = raw;
+    c->owner = g_this_task;
+    c->cursor_on = 1;
+    c->pen_fg = 1;
+    c->port = mem_alloc(34, MEMF_PUBLIC | MEMF_CLEAR);
+    wr8(c->port + 8, 4);                               /* ln_Type: NT_MSGPORT */
+    wr8(c->port + 14, 2);                              /* mp_Flags: PA_IGNORE */
+    list_init(c->port + 20);
+    con_resize_grid(c, (iw->w - iw->bl - iw->br) / 8, (iw->h - iw->bt - iw->bb) / 8);
+    con_clear_cells(c, 0, c->cols * c->rows);
+    consoles[slot] = c;
+    return c->port;
+}
+
+void *con_of_port(uint32_t port)
+{
+    for (int i = 0; port && i < MAXCON; i++) if (consoles[i] && consoles[i]->port == port) return consoles[i];
+    return NULL;
+}
+
+/* the program closes the window first: the console stays, without it */
+static void con_window_closing(iwin_t *iw)
+{
+    console_t *c = con_of(iw);
+    if (c && c->borrowed) { c->iw = NULL; c->closed = 1; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -475,6 +524,7 @@ int condev_open(uint32_t io)
     if (slot < 0) return 0;
     console_t *c = calloc(1, sizeof *c);
     c->iw = iw;
+    c->borrowed = 1;
     c->owner = g_this_task;
     c->raw = 1;
     c->cursor_on = 1;

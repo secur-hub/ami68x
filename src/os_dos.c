@@ -282,6 +282,7 @@ typedef struct {
     char *aname;               /* the name it was opened with */
     uint32_t opener;           /* the task that opened a console */
     int wrote;                 /* written to (or made new): notifications at Close */
+    int con_shared;            /* "*" on a console that outlives the handle */
 } hfile_t;
 
 static hfile_t *files[MAXF];
@@ -470,7 +471,8 @@ static void hf_close(hfile_t *h)
 {
     hf_flush(h);
     if (h->wrote && h->path && !h->port) notify_changed(h->path);
-    if (h->con) { con_close(h->con); h->con = NULL; }
+    if (h->con && !h->con_shared) con_close(h->con);
+    h->con = NULL;
     if (h->own) {
         if (h->rfd >= 0) close(h->rfd);
         if (h->wfd >= 0 && h->wfd != h->rfd) close(h->wfd);
@@ -684,6 +686,19 @@ static uint32_t open_special(const char *name, int mode)
             uint32_t b = hf_new(-1, -1, 0, NULL);
             hfile_t *h = hf_get(b);
             if (h) { h->con = con; h->interactive = 1; h->opener = g_this_task; wr32(h->fh + 4, DOSTRUE); }
+            return b;
+        }
+    }
+    if (!strcmp(name, "*") || !strcasecmp(name, "CONSOLE:")) {
+        uint32_t pr = cur_proc();
+        void *con = rd8(pr + LN_TYPE) == NT_PROCESS ? con_of_port(rd32(pr + PR_CONSOLETASK)) : NULL;
+        if (con) {                                 /* pr_ConsoleTask: a console on a program's window */
+            uint32_t b = hf_new(-1, -1, 0, NULL);
+            hfile_t *h = hf_get(b);
+            if (h) {
+                h->con = con; h->con_shared = 1; h->interactive = 1; h->opener = g_this_task;
+                wr32(h->fh + 4, DOSTRUE); wr32(h->fh + 8, rd32(pr + PR_CONSOLETASK));
+            }
             return b;
         }
     }
@@ -1720,7 +1735,20 @@ NATIVE(dos_True) { D(0) = DOSTRUE; return 0; }
 NATIVE(dos_Zero) { D(0) = 0; return 0; }
 NATIVE(dos_MaxCli) { D(0) = 1; return 0; }
 NATIVE(dos_FindCliProc) { D(0) = D(1) == 1 ? cur_proc() : 0; return 0; }
-NATIVE(dos_GetConsoleTask) { D(0) = dummy_port; return 0; }
+NATIVE(dos_GetConsoleTask)
+{
+    uint32_t pr = cur_proc();
+    D(0) = rd8(pr + LN_TYPE) == NT_PROCESS ? rd32(pr + PR_CONSOLETASK) : dummy_port;
+    return 0;
+}
+
+NATIVE(dos_SetConsoleTask)
+{
+    uint32_t pr = cur_proc(), old = 0;
+    if (rd8(pr + LN_TYPE) == NT_PROCESS) { old = rd32(pr + PR_CONSOLETASK); wr32(pr + PR_CONSOLETASK, D(1)); }
+    D(0) = old;
+    return 0;
+}
 NATIVE(dos_GetFileSysTask) { D(0) = dummy_port; return 0; }
 
 NATIVE(dos_CompareDates)
@@ -4559,8 +4587,53 @@ NATIVE(dos_AddBuffers) { D(0) = DOSTRUE; dos_ioerr_set((uint32_t)(D(2) > 0 ? D(2
 #include "dos_handler.inc"
 #include "adffs.inc"
 
+/* Kickstart 1.x: a call into AmigaDOS's BCPL routines, entered at -28 in
+ * dos.library with D0 = the routine's offset in the global vector and its
+ * arguments in D1-D4. Only the ones programs of the time call:
+ *  - $7C, the device node of a name (ABasiC: "CON");
+ *  - $70, start that device's handler (ABasiC: CON: on its own window,
+ *    passed in D2, with dn_Startup = -1 for raw): its port;
+ *  - $30, sendpkt(-, port, action, ...): ACTION_END to that handler. */
+NATIVE(dos_bcpl)
+{
+    static uint32_t con_node;
+    switch (D(0)) {
+    case 0x7C: {
+        char *name = host_bstr(D(1));
+        int con = !strcasecmp(name, "CON") || !strcasecmp(name, "RAW");
+        free(name);
+        if (con && !con_node) {                     /* a DeviceNode, dn_Name "CON" */
+            con_node = mem_alloc(48, MEMF_PUBLIC | MEMF_CLEAR);
+            wr32(con_node + 4, 0);                  /* dn_Type: DLT_DEVICE */
+            wr32(con_node + 40, (con_node + 44) >> 2);
+            wr8(con_node + 44, 3); wr8(con_node + 45, 'C'); wr8(con_node + 46, 'O'); wr8(con_node + 47, 'N');
+        }
+        D(0) = con ? con_node >> 2 : 0;
+        return 0;
+    }
+    case 0x70:
+        /* dn_Startup: 0 for CON:, else RAW: */
+        D(0) = D(1) && BADDR(D(1)) == con_node && D(2) ? con_port_on_window(D(2), rd32(con_node + 28) != 0) : 0;
+        if (!D(0)) dos_ioerr_set(ERROR_OBJECT_NOT_FOUND);
+        return 0;
+    case 0x30: {
+        void *con = con_of_port(D(2));
+        if (con && D(3) == 1007) con_close(con);    /* ACTION_END */
+        D(0) = con ? DOSTRUE : 0;
+        return 0;
+    }
+    }
+    static uint32_t warned[64];
+    if (D(0) < 256 && !(warned[D(0) / 4 / 32] & (1u << (D(0) / 4 % 32)))) {
+        warned[D(0) / 4 / 32] |= 1u << (D(0) / 4 % 32);
+        warn("dos.library -28: BCPL routine $%x not done (returns 0)", D(0));
+    }
+    D(0) = 0;
+    return 0;
+}
+
 static const native_def_t dos_natives[] = {
-    { "Open", dos_Open_m }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
+    { "(BCPL -28)", dos_bcpl }, { "Open", dos_Open_m }, { "Close", dos_Close }, { "Read", dos_Read }, { "Write", dos_Write },
     { "Input", dos_Input }, { "Output", dos_Output }, { "Seek", dos_Seek },
     { "DeleteFile", dos_DeleteFile }, { "Rename", dos_Rename }, { "Lock", dos_Lock_m }, { "UnLock", dos_UnLock },
     { "DupLock", dos_DupLock }, { "Examine", dos_Examine }, { "ExNext", dos_ExNext }, { "Info", dos_Info }, { "Inhibit", dos_Inhibit },
@@ -4581,7 +4654,7 @@ static const native_def_t dos_natives[] = {
     { "SetIoErr", dos_SetIoErr }, { "Fault", dos_Fault }, { "PrintFault", dos_PrintFault },
     { "Cli", dos_Cli }, { "CreateNewProc", dos_CreateNewProc }, { "CreateProc", dos_CreateProc },
     { "__process_exit", dos_ProcessExit }, { "__shell_entry", dos_ShellEntry }, { "__newshell_entry", dos_NewShellEntry }, { "RunCommand", dos_RunCommand },
-    { "GetConsoleTask", dos_GetConsoleTask }, { "SetConsoleTask", dos_Zero },
+    { "GetConsoleTask", dos_GetConsoleTask }, { "SetConsoleTask", dos_SetConsoleTask },
     { "GetFileSysTask", dos_GetFileSysTask }, { "SetFileSysTask", dos_Zero },
     { "GetArgStr", dos_GetArgStr }, { "SetArgStr", dos_SetArgStr }, { "FindCliProc", dos_FindCliProc },
     { "MaxCli", dos_MaxCli }, { "SetCurrentDirName", dos_SetCurrentDirName },

@@ -342,6 +342,13 @@ static uint32_t new_hle(const char *lib, const char *name, const char *args, nat
     return id;
 }
 
+/* the stub of a line-A opcode (a library vector that is one, not a JMP) */
+uint32_t hle_stub_of_op(uint32_t op)
+{
+    uint32_t id = op & 0x0FFF;
+    return (op & 0xF000) == 0xA000 && id < nhle ? hle[id].stub : 0;
+}
+
 uint32_t hle_stub_for(const char *lib, const char *fn)
 {
     native_fn f = find_impl(lib, fn);
@@ -412,6 +419,18 @@ uint32_t make_library(const char *name, uint32_t possize, int version, int revis
             } else fn = find_impl(name, fname);
         }
         uint32_t id = new_hle(name, fname, args, fn);
+        if (i == nstd && !strcmp(name, "dos.library")) {
+            /* Kickstart 1.x: each dos.library vector is MOVEQ #global,D0 ;
+             * BRA.W to the BCPL call; MetaComCo's programs (ABasiC) enter
+             * at -28, past the MOVEQ, with their own D0, to call a BCPL
+             * routine of AmigaDOS. Open is a line-A here, the BCPL call
+             * the next one; each returns by itself. */
+            uint32_t bid = new_hle(name, "(BCPL -28)", "global/D0,arg1/D1,arg2/D2,arg3/D3,arg4/D4", find_impl(name, "(BCPL -28)"));
+            wr16_raw(slot, LINEA_BASE | id);
+            wr16_raw(slot + 2, LINEA_BASE | bid);
+            wr16_raw(slot + 4, 0x4E75);
+            continue;
+        }
         wr16_raw(slot, 0x4EF9);                /* JMP abs.l */
         wr32_raw(slot + 2, hle[id].stub);
     }

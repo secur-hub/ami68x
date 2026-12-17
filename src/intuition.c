@@ -219,6 +219,7 @@ static console_t *con_of(iwin_t *iw);
 static void con_key(console_t *c, int vanilla, int rawkey, uint32_t qual);
 static void con_window_gone(console_t *c);
 static void con_resized(console_t *c);
+static void con_window_closing(iwin_t *iw);
 static void clamp_layered(iwin_t *iw);
 static int gel_shown(void);
 static int gel_disp(disp_t *d);
@@ -1675,6 +1676,7 @@ NATIVE(i_CloseWindow)
     iwin_t *iw = find_win(A(0));
     if (!iw) return 0;
     if (ms.iw == iw) menu_cancel();
+    con_window_closing(iw);
     uint32_t win = iw->win, up = rd32(win + W_USERPORT);
     reclaim();
     if (up) remove_window_msgs(up, win);

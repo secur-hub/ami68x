@@ -12,7 +12,7 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c "$W"/
 cd "$W" || exit 1
 for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta vista; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
@@ -527,6 +527,17 @@ fi
 for m in "" "-i"; do
     "$A" $m smcflag; r=$?
     if [ $r = 0 ]; then echo "ok    smcflag ${m:-JIT}: codice automodificante e flag"; else echo "FAIL  smcflag ${m:-JIT}: exit $r"; status=1; fi
+done
+
+# Kickstart 1.x programs (ABasiC): a second HUNK_END in the file, AmigaDOS's
+# BCPL routines at -28 in dos.library, CON: on the program's own window
+"$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o bcplcon bcplcon.s >/dev/null &&
+    python3 -I "$OLDPWD/tests/hunkend2.py" bcplcon || { echo "FAIL  bcplcon: build"; status=1; }
+for m in "" "-i"; do
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="600:key:x" timeout 30 "$A" $m bcplcon 2>&1); r=$?
+    if [ $r = 0 ] && [ "$out" = "$(printf 'console: ok\nletto: x\nfine')" ]; then
+        echo "ok    bcplcon ${m:-JIT}: HUNK_END doppio, BCPL a -28, CON: sulla finestra del programma"
+    else echo "FAIL  bcplcon ${m:-JIT}: exit $r"; echo "$out"; status=1; fi
 done
 
 # disk images: an ADF made by tools/mkadf.py, served by ami68x's own OFS/FFS

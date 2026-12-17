@@ -90,9 +90,17 @@ uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err)
     for (uint32_t i = 0; i + 1 < nh; i++) wr32_raw(seg[i] - 4, MKBADDR(seg[i + 1] - 4));
     wr32_raw(seg[nh - 1] - 4, 0);
 
-    uint32_t cur = 0;
+    /* The hunk number moves on at each CODE/DATA/BSS block, not at HUNK_END,
+     * as in AmigaOS's LoadSeg: some old linkers wrote a HUNK_END twice
+     * (ABasiC on the 1985 "CLI1.0" disk); relocations and symbols go to
+     * the last block started. cur = nh until the first block. */
+    uint32_t cur = nh, started = 0;
     while (r.pos < r.n && !r.bad) {
         uint32_t type = get32(&r) & 0x3FFFFFFF;
+        if (type == HUNK_CODE || type == HUNK_DATA || type == HUNK_BSS) {
+            if (started >= nh) { *err = ERROR_BAD_HUNK; goto fail; }    /* more blocks than the header said */
+            cur = started++;
+        }
         switch (type) {
         case HUNK_CODE: case HUNK_DATA: {
             uint32_t n = get32(&r) & 0x3FFFFFFF;
@@ -145,7 +153,6 @@ uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err)
             skip_longs(&r, get32(&r));
             break;
         case HUNK_END:
-            cur++;
             break;
         case HUNK_BREAK:
             goto done;
@@ -154,7 +161,7 @@ uint32_t load_seg_mem(const uint8_t *buf, size_t len, int *err)
             *err = ERROR_BAD_HUNK;
             goto fail;
         default:
-            if (cur >= nh) goto done;   /* trailing junk after the last hunk */
+            if (started >= nh) goto done;   /* trailing junk after the last hunk */
             warn("unknown hunk type $%x", type);
             *err = ERROR_BAD_HUNK;
             goto fail;

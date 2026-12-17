@@ -868,7 +868,8 @@ NATIVE(ex_CloseLibrary)
 NATIVE(ex_SetFunction)
 {
     uint32_t slot = A(1) + (uint32_t)(int32_t)(int16_t)A(0);
-    uint32_t old = rd16(slot) == 0x4EF9 ? rd32(slot + 2) : slot;
+    uint32_t old = rd16(slot) == 0x4EF9 ? rd32(slot + 2) : hle_stub_of_op(rd16(slot));
+    if (!old) old = slot;
     wr16(slot, 0x4EF9);
     wr32(slot + 2, D(0));
     D(0) = old;
