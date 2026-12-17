@@ -149,6 +149,7 @@ typedef struct {
     uint32_t joy[4];                 /* resload_ReadJoyPort: buttons and directions by port */
     uint16_t mouse;                  /* port 0's counters: vertical << 8 | horizontal */
     int      joykeys;                /* JoyKeys: cursor keys and Ctrl as the joystick */
+    int      grab;                   /* the window has the mouse (a click in it; F11 frees it) */
     int      fullscreen;             /* option FullScreen: full screen, in a mode at the game's rate if there is one */
     int      blend;                  /* option Blend: on a display at another rate, frames blended at each refresh */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */

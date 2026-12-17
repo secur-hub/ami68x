@@ -662,12 +662,32 @@ static void present(void)
     last_pres = now;
 }
 
+/* the mouse: a game moves its own pointer by the counts of JOY0DAT, as
+ * far and as fast as it likes, so the host's pointer cannot stay over it.
+ * A click in the window takes the mouse, as emulators do: the host pointer
+ * disappears and only the game's is left; F11 frees it (and takes it again) */
+static void set_grab(int on)
+{
+    static char base[200];
+    char t[300];
+    if (!*base) snprintf(base, sizeof base, "%s", g_whd.s.name && *g_whd.s.name ? g_whd.s.name : "WHDLoad");
+    g_whd.grab = on;
+    disp_grab(win, on);
+    if (on) snprintf(t, sizeof t, "%s - %s", base, g_whd.it ? "F11 libera il mouse" : "F11 frees the mouse");
+    else snprintf(t, sizeof t, "%s", base);
+    disp_title(win, t);
+}
+
 static void poll_host(void)
 {
+    static int eaten;                                   /* the button whose press took the mouse: its release too */
     disp_event_t e;
     while (disp_poll(&e, 0)) {
         if (e.type == DE_CLOSE) whd_finish(0);
         if (e.type == DE_FULLSCREEN) { toggle_fullscreen(); continue; }
+        if (e.type == DE_GRAB) { set_grab(!g_whd.grab); continue; }
+        if (e.type == DE_BUTTON && e.down && !g_whd.grab) { set_grab(1); eaten = e.button; continue; }
+        if (e.type == DE_BUTTON && !e.down && e.button == eaten) { eaten = 0; continue; }
         if (nolock_auto && ((e.type == DE_FOCUS && e.gained) || e.type == DE_EXPOSE)) {   /* back from hidden */
             nolock = nolock_auto = 0;
             measure();

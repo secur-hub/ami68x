@@ -8,12 +8,13 @@
 typedef struct disp disp_t;
 
 enum { DE_NONE, DE_CLOSE, DE_MOTION, DE_BUTTON, DE_KEY, DE_TEXT, DE_FOCUS, DE_RESIZE, DE_EXPOSE,
-       DE_FULLSCREEN };   /* DE_FULLSCREEN: F12 or Alt+Return on a window of disp_vsync */
+       DE_FULLSCREEN, DE_GRAB };   /* on a window of disp_vsync: DE_FULLSCREEN F12 or Alt+Return, DE_GRAB F11 */
 
 typedef struct {
     int type;
     disp_t *d;
     int x, y;            /* logical (Amiga) pixel coordinates */
+    int dx, dy;          /* DE_MOTION: the movement, logical pixels (also with the mouse grabbed) */
     int button, down;    /* 1 = left, 2 = middle, 3 = right */
     int rawkey;          /* Amiga raw key code, -1 if none */
     int vanilla;         /* character for control keys (Return, Esc...), -1 if none */
@@ -44,6 +45,7 @@ void    disp_position(disp_t *d, int *x, int *y);   /* desktop position, in Amig
 disp_t *disp_overlay(int x, int y, int w, int h);
 int     disp_overlay_keyed(void);                       /* 1 = DISP_KEY is transparent */
 void    disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy);   /* desktop position of a point of d */
+void    disp_grab(disp_t *d, int on);    /* the mouse only for d: no host pointer, movement without end */
 int     disp_buttons_global(void);      /* the mouse buttons down now, wherever the pointer is: 1 left, 2 right, 4 middle */
 /* 0 = the window has not taken its new size yet: present again later */
 int     disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal);

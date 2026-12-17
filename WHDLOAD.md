@@ -729,6 +729,11 @@ A del CIA-A, destro e centrale su `POTGOR`). Porta 1: il primo gamepad o
 joystick dell'host (levetta o croce, A fuoco, B secondo pulsante, Start),
 e con l'opzione `JoyKeys` i tasti cursore, Ctrl come fuoco e Alt destro
 come secondo pulsante (quei tasti allora non arrivano alla tastiera).
+Il gioco muove il suo puntatore con i conteggi del mouse, veloce e lontano
+quanto vuole, e il puntatore dell'host non può restargli sopra: un clic
+nella finestra prende il mouse, come negli emulatori (il puntatore
+dell'host sparisce e resta solo quello del gioco; quel clic non arriva al
+gioco) e `F11` lo libera o lo riprende; il titolo della finestra lo dice.
 Su Windows la tastiera fa da joystick già senza l'opzione; per i giochi
 che vogliono i tasti cursore, Ctrl o Alt come tasti c'è `NoJoyKeys`
 (anche come tooltype dell'icona);

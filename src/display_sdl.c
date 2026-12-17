@@ -219,6 +219,15 @@ void disp_lower(disp_t *d)
 #endif
 }
 
+/* the mouse grabbed by d: the host pointer hidden and kept inside, the
+ * movement counted even where the pointer would stop at the screen's edge */
+void disp_grab(disp_t *d, int on)
+{
+    if (!ok) return;
+    if (on && d) SDL_RaiseWindow(d->win);
+    SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
+}
+
 /* the buttons down now for the system, not only as this program's windows
  * saw them go (a release over another program's window); without a real
  * pointer, as SDL saw them */
@@ -512,6 +521,7 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
         case SDL_MOUSEMOTION:
             ev->type = DE_MOTION; ev->d = from_id(e.motion.windowID);
             ev->x = e.motion.x / s; ev->y = e.motion.y / s;
+            ev->dx = e.motion.xrel / s; ev->dy = e.motion.yrel / s;
             ev->qual &= ~0x7000;                       /* the buttons as they were when it moved, not now */
             if (e.motion.state & SDL_BUTTON_MMASK) ev->qual |= 0x1000;
             if (e.motion.state & SDL_BUTTON_RMASK) ev->qual |= 0x2000;
@@ -525,6 +535,12 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             return 1;
         case SDL_KEYDOWN: case SDL_KEYUP:
             ev->type = DE_KEY; ev->d = from_id(e.key.windowID);
+            /* a window of disp_vsync: F11 takes or frees the mouse */
+            if (ev->d && ev->d->ren && e.key.keysym.sym == SDLK_F11) {
+                if (e.type == SDL_KEYUP || e.key.repeat) break;
+                ev->type = DE_GRAB;
+                return 1;
+            }
             /* a window of disp_vsync: F12 or Alt+Return, full screen or back */
             if (ev->d && ev->d->ren && (e.key.keysym.sym == SDLK_F12 ||
                                         (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {

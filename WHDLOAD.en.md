@@ -721,8 +721,12 @@ lowres pixel or one line at a time; left button on bit 6 of CIA-A port A,
 right and middle on `POTGOR`). Port 1: the host's first gamepad or joystick
 (stick or d-pad, A fire, B second button, Start), and with the `JoyKeys`
 option the cursor keys, Ctrl as fire and right Alt as the second button
-(those keys then do not reach the keyboard). On Windows the keyboard is a
-joystick even without the option; for games that want the cursor keys,
+(those keys then do not reach the keyboard). The game moves its pointer by the mouse's counts, as fast and as far as
+it likes, and the host's pointer cannot stay over it: a click in the
+window takes the mouse, as emulators do (the host pointer disappears and
+only the game's is left; that click does not reach the game) and `F11`
+frees it or takes it again; the window's title says so. On Windows the
+keyboard is a joystick even without the option; for games that want the cursor keys,
 Ctrl or Alt as keys there is `NoJoyKeys` (also as a tool type of the icon); `JOY1DAT` encoded as the
 hardware does, fire on bit 7 of CIA-A port A, the second button on
 `POTGOR`. `resload_ReadJoyPort` reads the same, with the mouse counters for

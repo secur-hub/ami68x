@@ -55,6 +55,13 @@ int whd_input_event(const void *ev)
     const disp_event_t *e = ev;
     switch (e->type) {
     case DE_MOTION:
+        if (g_whd.grab) {                              /* the movement itself: the pointer does not move */
+            fx += e->dx; fy += e->dy;
+            mx += fx / 2; fx %= 2;
+            my += fy / 2; fy %= 2;
+            lx = -1;
+            return 1;
+        }
         if (lx >= 0) {
             fx += e->x - lx; fy += e->y - ly;
             mx += fx / 2; fx %= 2;                     /* hires pixels, two host rows a line */
