@@ -1339,8 +1339,7 @@ refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 
 In cima alla finestra del gioco c'è una barra con sei pulsanti:
 **Salva stato**, **Carica stato**, **Schermo intero (F12)**, il filtro e
-il formato dell'immagine, **Filtro: nitido** e **Formato: originale**
-(§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
+il formato dell'immagine, **Filtro: CRT** e **Formato: pieno** (§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
 (Turbo)** (§26); un settimo, **Colori: originali** / **Colori: fermi**,
 compare per i giochi che fanno lampeggiare un colore degli sprite (§27).
 In una finestra stretta la barra va su più righe. In schermo
@@ -1525,8 +1524,8 @@ come il quadro va nella finestra o sullo schermo. Il quadro in sé non
 cambia: gli screenshot di `AMI68X_WHDSHOT`, gli stati e i test vedono
 quello di sempre.
 
-**Il formato** (`Fit=Frame|Zoom|Stretch`, il pulsante **Formato:
-originale / zoom / pieno**):
+**Il formato** (`Fit=Stretch|Zoom|Frame`, il pulsante **Formato:
+pieno / originale / zoom**; di base *pieno*):
 
 - *originale*: tutto il quadro, con il bordo e con le sue proporzioni;
 - *zoom*: solo l'immagine del gioco, con le sue proporzioni. L'immagine è
@@ -1538,18 +1537,20 @@ originale / zoom / pieno**):
   `bb_prev` in `src/whd_display.c`). Il bordo nero sparisce e l'immagine
   occupa tutta l'altezza; su un monitor 16:9 un'immagine 4:3 lascia
   ancora due bande ai lati;
-- *pieno*: la stessa immagine, stirata su tutta la finestra o tutto lo
-  schermo (su un 16:9 i pixel diventano più larghi).
+- *pieno*, il predefinito: la stessa immagine, stirata su tutta la
+  finestra o tutto lo schermo, senza bande (su un 16:9 i pixel diventano
+  più larghi; nella finestra, che ha già la forma del quadro, quasi non
+  si vede).
 
-**Il filtro** (`Filter=Sharp|CRT|Smooth|Soft`, il pulsante **Filtro:
-nitido / CRT / liscio / morbido**):
+**Il filtro** (`Filter=CRT|Smooth|Soft|Sharp`, il pulsante **Filtro:
+CRT / liscio / morbido / nitido**; di base *CRT*):
 
-- *nitido*, il predefinito: ogni pixel ingrandito di un numero intero di
+- *nitido*: ogni pixel ingrandito di un numero intero di
   volte con il più vicino, fino ad avere almeno la misura di dove va, poi
   scalato lì in modo lineare (una texture di destinazione della GPU):
   pixel quadrati con bordi netti, e nessuna colonna più larga delle altre
   quando la misura non è un multiplo. Lo fa la GPU;
-- *CRT*: le righe e la morbidezza di un televisore. Ogni riga del gioco
+- *CRT*, il predefinito: le righe e la morbidezza di un televisore. Ogni riga del gioco
   diventa da 2 a 6 righe, quante ne stanno nell'altezza: chiare al centro
   (1 - 0,25 t²) e una scura in basso, più chiara dove la riga è luminosa
   (il fascio di elettroni è più largo), tutto un po' più luminoso (x1,2).
@@ -1582,9 +1583,9 @@ sceglie nella finestra, poi `F12`.
 messaggio che non entra nell'ultima riga compare su una striscia scura
 in fondo all'immagine.
 
-Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (nitido,
-originale), con un `whdload.prefs` (`Filter=CRT`, `Fit=Stretch`), con
-`Filter=Smooth` sopra il file, con `Filter=soft Fit=zoom`, e con un valore
+Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (CRT,
+pieno), con un `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), con
+`Filter=Smooth` sopra il file, con `Filter=sharp Fit=frame`, e con un valore
 sbagliato (l'uso, uscita 20); il fotogramma 50 è sempre lo stesso. A mano:
 Cannon Fodder CD32 in una finestra di 1920 x 1080 con i quattro filtri e i
 tre formati, Oscar AGA con lo zoom, la barra su due righe in una finestra

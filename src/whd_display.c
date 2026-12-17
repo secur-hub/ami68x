@@ -769,8 +769,8 @@ static void toggle_steady(void)
         : (g_whd.it ? "Colori originali, come su un Amiga" : "original colours, as on an Amiga"));
 }
 
-/* the filter button: sharp, CRT, smooth, soft, sharp again; the format
- * button: the whole frame, zoomed, stretched. From the next frame, and
+/* the filter button: CRT (the default), smooth, soft, sharp, CRT again;
+ * the format button: stretched (the default), the whole frame, zoomed. From the next frame, and
  * remembered for every game in ~/.ami68x/whdload.prefs */
 static void toggle_filter(void)
 {

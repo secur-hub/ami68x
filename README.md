@@ -68,13 +68,13 @@ ricorda per ogni gioco, in un file accanto allo Slave
 sfondo insieme al puntatore (in Monkey Island, come su un Amiga, i pixel
 di un colore della stanza pulsano con il cursore) compare anche
 **Colori: originali**, che passa a **Colori: fermi**. **Filtro** sceglie
-come si vede l'immagine: *nitido* (pixel netti, il predefinito), *CRT* (le
-righe e la morbidezza di un televisore: il dithering si fonde come su un
-Amiga attaccato alla TV), *liscio* (i bordi dei pixel arrotondati,
+come si vede l'immagine: *CRT* (il predefinito: le righe e la morbidezza
+di un televisore, il dithering si fonde come su un Amiga attaccato alla
+TV), *nitido* (pixel netti), *liscio* (i bordi dei pixel arrotondati,
 Scale2x) e *morbido* (sfumato); **Formato** sceglie quanto ne occupa lo
-schermo: *originale* (tutto il quadro, con il bordo), *zoom* (solo
-l'immagine del gioco, senza il bordo nero) e *pieno* (stirata su tutto lo
-schermo). Queste due scelte valgono per tutti i giochi
+schermo: *pieno* (il predefinito: l'immagine del gioco su tutto lo
+schermo, senza bordo né bande), *originale* (tutto il quadro, con il
+bordo) e *zoom* (solo l'immagine del gioco, con le sue proporzioni). Queste due scelte valgono per tutti i giochi
 (`~/.ami68x/whdload.prefs`); si fanno nella finestra, poi `F12` per lo
 schermo intero ([WHDLOAD.md](WHDLOAD.md), §28). Lo stato
 (memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo Slave
@@ -98,7 +98,7 @@ il gioco continua. A schermo intero la barra sparisce.
 **Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
 `ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
 `PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `Turbo` o `Turbo=2`...`8`
-(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Sharp|CRT|Smooth|Soft`, `Fit=Frame|Zoom|Stretch`, `JoyKeys` e
+(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` e
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
 un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
 

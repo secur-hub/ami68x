@@ -1319,7 +1319,7 @@ log of the presents.
 
 At the top of the game's window there is a bar with six buttons:
 **Save state**, **Load state**, **Full screen (F12)**, the picture's
-filter and fit, **Filter: sharp** and **Fit: frame** (§28), and the
+filter and fit, **Filter: CRT** and **Fit: stretch** (§28), and the
 CPU's speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26); a
 seventh, **Colours: original** / **Colours: steady**, appears for games
 that make a sprite colour pulse (§27). In a narrow window the bar goes
@@ -1501,8 +1501,8 @@ goes into the window or onto the screen. The frame itself does not
 change: the screenshots of `AMI68X_WHDSHOT`, the states and the tests see
 the same as ever.
 
-**The fit** (`Fit=Frame|Zoom|Stretch`, the button **Fit: frame / zoom /
-stretch**):
+**The fit** (`Fit=Stretch|Zoom|Frame`, the button **Fit: stretch / frame /
+zoom**; *stretch* by default):
 
 - *frame*: the whole frame, with the border and its proportions;
 - *zoom*: only the game's picture, with its proportions. The picture is
@@ -1514,18 +1514,19 @@ stretch**):
   `src/whd_display.c`). The black border goes and the picture takes the
   whole height; on a 16:9 display a 4:3 picture still leaves two bars at
   the sides;
-- *stretch*: the same picture, stretched over the whole window or screen
-  (on a 16:9 the pixels become wider).
+- *stretch*, the default: the same picture, stretched over the whole
+  window or screen, without bars (on a 16:9 the pixels become wider; in
+  the window, which already has the frame's shape, it hardly shows).
 
-**The filter** (`Filter=Sharp|CRT|Smooth|Soft`, the button **Filter:
-sharp / CRT / smooth / soft**):
+**The filter** (`Filter=CRT|Smooth|Soft|Sharp`, the button **Filter:
+CRT / smooth / soft / sharp**; *CRT* by default):
 
-- *sharp*, the default: each pixel made bigger a whole number of times
+- *sharp*: each pixel made bigger a whole number of times
   with the nearest, until it is at least as big as where it goes, then
   scaled there linearly (a render target texture on the GPU): square
   pixels with clean edges, and no column wider than the others when the
   size is not a multiple. The GPU does it;
-- *CRT*: a television's lines and softness. Each line of the game becomes
+- *CRT*, the default: a television's lines and softness. Each line of the game becomes
   2 to 6 rows, as many as fit in the height: bright in the middle
   (1 - 0.25 t²) and a dark one at the bottom, lighter where the line is
   bright (the electron beam is wider), all a little brighter (x1.2).
@@ -1558,9 +1559,9 @@ choose in the window, then `F12`.
 that does not fit in the last row shows on a dark strip at the bottom of
 the picture.
 
-Test: `tests/run_whd.sh` runs `steady.slave` without options (sharp,
-frame), with a `whdload.prefs` (`Filter=CRT`, `Fit=Stretch`), with
-`Filter=Smooth` over the file, with `Filter=soft Fit=zoom`, and with a
+Test: `tests/run_whd.sh` runs `steady.slave` without options (CRT,
+stretch), with a `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), with
+`Filter=Smooth` over the file, with `Filter=sharp Fit=frame`, and with a
 wrong value (the usage, exit 20); frame 50 is always the same. By hand:
 Cannon Fodder CD32 in a 1920 x 1080 window with the four filters and the
 three fits, Oscar AGA zoomed, the bar on two rows in a 600-pixel window

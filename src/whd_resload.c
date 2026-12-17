@@ -663,7 +663,7 @@ static void usage_whd(void)
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
         "                       [Turbo[=<1..8>|Auto]] [NoTurbo] [SteadyColors] [NoSteadyColors]\n"
-        "                       [Filter=Sharp|CRT|Smooth|Soft] [Fit=Frame|Zoom|Stretch]\n"
+        "                       [Filter=CRT|Sharp|Smooth|Soft] [Fit=Stretch|Zoom|Frame]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -873,7 +873,8 @@ int whd_run(int argc, char **argv)
     }
     w->quitkey = -1;
     w->turbo = 1;                           /* an A500's 68000, unless Turbo or the game's .ami68x file says otherwise */
-    w->filter = 1;                          /* sharp pixels, unless Filter= or whdload.prefs says otherwise */
+    w->filter = 2;                          /* CRT, and the game's picture over the whole window or screen, */
+    w->fit = 2;                             /* unless Filter=, Fit= or whdload.prefs say otherwise */
 #ifdef _WIN32
     w->joykeys = 1;                         /* Windows: the keyboard is a joystick too, NoJoyKeys takes it away */
 #endif

@@ -67,13 +67,13 @@ in a file next to the Slave (`SecretOfMonkeyIslandIt.ami68x`). For games
 that make the picture pulse with the pointer (in Monkey Island, as on an
 Amiga, the pixels of one of the room's colours pulse with the cursor)
 **Colours: original** appears too, which switches to **Colours: steady**.
-**Filter** chooses how the picture looks: *sharp* (clean pixels, the
-default), *CRT* (a television's lines and softness: the dithering melts
-as on an Amiga plugged into a TV), *smooth* (the pixels' stairs rounded,
+**Filter** chooses how the picture looks: *CRT* (the default: a
+television's lines and softness, the dithering melts as on an Amiga
+plugged into a TV), *sharp* (clean pixels), *smooth* (the pixels' stairs rounded,
 Scale2x) and *soft* (blurred); **Fit** chooses how much of the screen it
-takes: *frame* (the whole picture, with the border), *zoom* (only the
-game's picture, without the black border) and *stretch* (stretched over
-the whole screen). These two choices hold for every game
+takes: *stretch* (the default: the game's picture over the whole screen,
+without border or bars), *frame* (the whole picture, with the border)
+and *zoom* (only the game's picture, with its proportions). These two choices hold for every game
 (`~/.ami68x/whdload.prefs`); make them in the window, then `F12` for full
 screen ([WHDLOAD.en.md](WHDLOAD.en.md), §28).
 The state (memory, CPU,
@@ -98,7 +98,7 @@ game goes on. In full screen the bar goes away.
 **Options**, as the icon's tool types or on the command line: `AGA` and
 `ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
 `PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `Turbo` or `Turbo=2`...`8`
-(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Sharp|CRT|Smooth|Soft`, `Fit=Frame|Zoom|Stretch`, `JoyKeys` and
+(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` and
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
 a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
 

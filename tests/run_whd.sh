@@ -416,17 +416,17 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         rm -f "$W/steady.ami68x"
         # Filter= and Fit=: the default, ~/.ami68x/whdload.prefs, an option over it, a wrong value;
         # only the window changes: the frame is the same
-        for k in "the default||Filter=Sharp Fit=Frame|" "whdload.prefs||Filter=CRT Fit=Stretch|Filter=CRT" \
-                 "an option over whdload.prefs|Filter=Smooth|Filter=Smooth Fit=Stretch|Filter=CRT" \
-                 "the options|Filter=soft Fit=zoom|Filter=Soft Fit=Zoom|" "a wrong value|Filter=Blur|usage|"; do
+        for k in "the default||Filter=CRT Fit=Stretch|" "whdload.prefs||Filter=Soft Fit=Zoom|Filter=Soft" \
+                 "an option over whdload.prefs|Filter=Smooth|Filter=Smooth Fit=Zoom|Filter=Soft" \
+                 "the options|Filter=sharp Fit=frame|Filter=Sharp Fit=Frame|" "a wrong value|Filter=Blur|usage|"; do
             IFS='|'; set -- $k; unset IFS
             name=$1; opts=$2; want=$3; prefs=$4
             rm -rf "$W/home"; mkdir -p "$W/home/.ami68x"
-            [ -n "$prefs" ] && printf '%s\nFit=Stretch\n' "$prefs" > "$W/home/.ami68x/whdload.prefs"
+            [ -n "$prefs" ] && printf '%s\nFit=Zoom\n' "$prefs" > "$W/home/.ami68x/whdload.prefs"
             rm -f "$W/shot.bmp"
             out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload steady.slave $opts 2>&1); rc=$?
             if [ "$want" = usage ]; then
-                if [ $rc = 20 ] && echo "$out" | grep -q "Fit=Frame|Zoom|Stretch"; then echo "ok   whd video $name"
+                if [ $rc = 20 ] && echo "$out" | grep -q "Fit=Stretch|Zoom|Frame"; then echo "ok   whd video $name"
                 else echo "FAIL whd video $name (exit $rc)"; echo "$out" | tail -5; status=1; fi
                 continue
             fi
