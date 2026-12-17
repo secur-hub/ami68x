@@ -1257,6 +1257,7 @@ static const libspec_t known[] = {
     { "iffparse.library", 64, 40, NULL },
     { "datatypes.library", 64, 44, NULL },
     { "keymap.library", 64, 40, NULL },
+    { "lowlevel.library", 64, 40, NULL },
     { "commodities.library", 64, 40, NULL },
     { "expansion.library", 92, 40, expansion_lib_init },
     { "colorwheel.gadget", 40, 40, intui_class_library_init },

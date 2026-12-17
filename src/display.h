@@ -77,5 +77,8 @@ enum { DJ_RIGHT = 1, DJ_LEFT = 2, DJ_DOWN = 4, DJ_UP = 8, DJ_FIRE = 16, DJ_FIRE2
        DJ_YELLOW = 128, DJ_GREEN = 256, DJ_FWD = 512, DJ_REV = 1024,   /* a CD32 pad's other buttons */
        DJ_PAD = 0x8000 };                                               /* a pad with them is there */
 int     disp_joy(void);
+int     disp_keys_joy(void);
+int     disp_rawkey_down(int raw);          /* the key with that Amiga raw code is down now */
+int     disp_key_now(int *qual);            /* an Amiga raw key down now (not a qualifier), -1 none; *qual its qualifiers */   /* the cursor keys, Ctrl and right Alt as DJ_* bits, while an ami68x window has the keyboard */
 
 #endif

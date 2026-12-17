@@ -926,8 +926,36 @@ riempimento, aerografo, palette, pennelli presi dallo schermo e stampati,
 si caricano e si salvano immagini IFF e animazioni ANIM dai suoi requester,
 si stampa (su file), si scrive con i font del disco, e le animazioni a più
 fotogrammi si suonano.
-Restano fuori il copper, gli sprite, l'audio di Paula, i CIA e gli interrupt
+Restano fuori il copper, gli sprite, l'audio di Paula e gli interrupt
 dei chip: servono ai giochi, non a questi programmi.
+
+### CIA, porte di gioco e giochi del Workbench
+
+I piccoli giochi che girano in una finestra del Workbench (MiniArcanoid,
+WBArmy, WBsteroids da Aminet) leggono da sé il tasto del mouse e il fuoco
+del joystick sul CIA-A, il joystick in `JOY1DAT`, e aprono lowlevel.library.
+Fuori dal modo WHDLoad ami68x ora li serve (`src/chip_host.c`):
+
+* le pagine dei CIA (`$BFE001`, `$BFD000`) vanno per fault come quella dei
+  chip custom. `PRA` del CIA-A dice il tasto sinistro del mouse (bit 6) e il
+  fuoco della porta 1 (bit 7); i timer contano al ritmo dell'E clock
+  (709379 Hz) sull'orologio dell'host, il TOD a 50 Hz sul CIA-A e a 15625 Hz
+  sul CIA-B; gli altri registri tengono quello che vi si scrive;
+* `JOY0DAT` segue il puntatore, `JOY1DAT` il joystick o il gamepad (e, nella
+  finestra di ami68x, le frecce con Ctrl o Alt destro come fuoco),
+  `POTGOR` il tasto destro e quello centrale;
+* lowlevel.library è nativa (`src/lowlevel.c`): `ReadJoyPort` (mouse sulla
+  porta 0, joystick o gamepad con i suoi tasti sulla porta 1), `GetKey`,
+  `QueryKeys`, `GetLanguageSelection`, `ElapsedTime`. Quella del disco del
+  Workbench 3.1 non parte, perché cerca il keyboard.device.
+  `AddKBInt`, `AddTimerInt` e `AddVBlankInt` restituiscono un handle ma la
+  funzione non viene chiamata;
+* un programma che mette i suoi vettori nella tabella delle eccezioni (a
+  `vec*4`, VBR 0; WBArmy lo fa per le sue `TRAP`) li vede usati per i
+  vettori da 4 a 11 e da 32 a 47, prima di `tc_TrapCode`.
+
+WBArmy usa un suo font: va installato con il suo `InstallFont`, o indicato
+con `-A FONTS=<cartella dei suoi font>`. Prova: `tests/vbcc/hardware.s`.
 
 ## Perché non come WinUAE
 
@@ -945,11 +973,12 @@ dei chip: servono ai giochi, non a questi programmi.
 **Memoria.** I 4 GB dello spazio di indirizzamento 68k sono riservati come un'unica
 mappatura host: un indirizzo Amiga `a` sta in `g_mem + a`, quindi non serve nessun
 controllo dei limiti. Sono mappate la "chip RAM" (2 MB a `$0`) e la "fast RAM"
-(a `$40000000`). Le aree dei CIA e della ROM restano non mappate: un programma
+(a `$40000000`). L'area della ROM resta non mappata: un programma
 che scrive direttamente sull'hardware viene fermato con un messaggio che lo
 spiega, invece di comportarsi in modo strano. Anche la pagina dei chip custom
 (`$DFF000`) è non mappata, ma i suoi accessi vengono eseguiti sui registri
-(vedi "Chip custom e Deluxe Paint IV"). Il 68k è
+(vedi "Chip custom e Deluxe Paint IV"), e così quelli dei CIA (vedi "CIA,
+porte di gioco e giochi del Workbench"). Il 68k è
 big-endian: ogni accesso passa da un `bswap`.
 
 **Traduzione.** Ogni istruzione viene decodificata una sola volta in un `insn_t`,
@@ -1240,7 +1269,8 @@ tradotta inline.
 * Il codice che accede direttamente all'hardware (gran parte di giochi e demo)
   richiede un emulatore completo: ami68x lo riconosce e lo dice. Dei chip
   custom ci sono i registri e il blitter (per programmi come Deluxe Paint IV),
-  non il copper, gli sprite, Paula né i CIA. Per i
+  dei CIA quello che serve ai giochi del Workbench, non il copper, gli
+  sprite né Paula. Per i
   programmi che lo controllano ami68x si presenta come una macchina senza
   chip custom (c'è la `draco.resource`, come sul DraCo).
 
@@ -1321,6 +1351,8 @@ src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)
 src/whd_kick.c       WHDLoad: kickemu, il Kickstart dell'utente all'indirizzo della ROM
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
+src/chip_host.c      CIA, JOYxDAT e POTGOR fuori da WHDLoad, sull'input dell'host
+src/lowlevel.c       lowlevel.library nativa (ReadJoyPort, GetKey, ElapsedTime)
 src/cputime.c        cicli 68000 delle istruzioni (l'orologio del modo WHDLoad)
 src/display_sdl.c    finestre native, input e message box con SDL2
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)

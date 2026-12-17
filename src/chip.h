@@ -39,7 +39,9 @@ uint16_t chip_adkcon(void);                       /* ADKCON */
 uint16_t *chip_latch(void);                      /* the registers as last written, by reg / 2 */            /* WHDLoad mode: the beam from the emulated clock */
 extern uint8_t (*g_cia_rd)(uint32_t ga);         /* WHDLoad mode: the CIA page ($BFD000-$BFEFFF) */
 extern void (*g_cia_wr)(uint32_t ga, uint8_t v);   /* the interrupt level INTENA/INTREQ ask for (0: none) */
-extern int g_chip_in_blit;   /* set while the blitter runs */
+extern int g_chip_in_blit;
+void chip_host_init(void);
+uint32_t chip_host_joyport(int port);   /* lowlevel.library's ReadJoyPort, from the host */   /* not WHDLoad: the CIAs and game ports from the host's mouse, pad and keys (chip_host.c) */   /* set while the blitter runs */
 
 /* The x86 load or store at rip: 0 = load, 1 = store, -1 = not one decoded
  * here; *width = its size in bytes */

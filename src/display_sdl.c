@@ -615,6 +615,46 @@ int disp_message_box(const char *title, const char *text, const char **buttons, 
     return hit;
 }
 
+/* the keyboard as a joystick, as it is now: only while one of the windows
+ * has the keyboard */
+int disp_keys_joy(void)
+{
+    if (!ok || !SDL_GetKeyboardFocus()) return 0;
+    const Uint8 *k = SDL_GetKeyboardState(NULL);
+    int b = 0;
+    if (k[SDL_SCANCODE_RIGHT]) b |= DJ_RIGHT;
+    if (k[SDL_SCANCODE_LEFT]) b |= DJ_LEFT;
+    if (k[SDL_SCANCODE_DOWN]) b |= DJ_DOWN;
+    if (k[SDL_SCANCODE_UP]) b |= DJ_UP;
+    if (k[SDL_SCANCODE_LCTRL] || k[SDL_SCANCODE_RCTRL]) b |= DJ_FIRE;
+    if (k[SDL_SCANCODE_RALT]) b |= DJ_FIRE2;
+    return b;
+}
+
+/* the keyboard as it is now, by Amiga raw key codes (lowlevel.library) */
+int disp_rawkey_down(int raw)
+{
+    if (!ok || raw < 0) return 0;
+    int n;
+    const Uint8 *k = SDL_GetKeyboardState(&n);
+    for (int sc = 0; sc < n; sc++) if (k[sc] && rawkey((SDL_Scancode)sc) == raw) return 1;
+    return 0;
+}
+
+int disp_key_now(int *qual)
+{
+    *qual = 0;
+    if (!ok) return -1;
+    *qual = qualifier() & 0xFF;
+    int n;
+    const Uint8 *k = SDL_GetKeyboardState(&n);
+    for (int sc = 0; sc < n; sc++) {
+        int r = k[sc] ? rawkey((SDL_Scancode)sc) : -1;
+        if (r >= 0 && (r < 0x60 || r > 0x67)) return r;
+    }
+    return -1;
+}
+
 /* the first game controller (or joystick) plugged in: DJ_* bits */
 int disp_joy(void)
 {

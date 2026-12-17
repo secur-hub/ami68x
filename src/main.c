@@ -389,6 +389,7 @@ int main(int argc, char **argv)
     install_fault_handlers();
 
     mem_init(fast_mb);
+    chip_host_init();
     { const char *cl = getenv("AMI68X_CHIPLOG"); g_chip_log = cl && *cl == '1'; }
     translate_init();
     jit_init();
@@ -477,6 +478,7 @@ int main(int argc, char **argv)
         if (wa) { g_watch_addr = (uint32_t)strtoul(wa, NULL, 16); g_watch_val = rd32(g_watch_addr); }
     }
     iffparse_init();
+    lowlevel_init();
     intui_init();
     g_dosbase = os_open_library("dos.library", 0);
 

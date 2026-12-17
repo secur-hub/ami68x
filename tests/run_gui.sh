@@ -12,7 +12,7 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/protezione.c "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
 cd "$W" || exit 1
 for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta vista protezione; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
@@ -25,6 +25,7 @@ status=0
 mkdir -p libs devs
 "$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o libs/prova.library provalib.s >/dev/null || { echo "FAIL: vasm provalib"; exit 1; }
 "$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o devs/prova.device provadev.s >/dev/null || { echo "FAIL: vasm provadev"; exit 1; }
+"$A" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o hardware hardware.s >/dev/null || { echo "FAIL: vasm hardware"; exit 1; }
 mkdir -p dati/Documenti dati/Immagini
 printf 'ciao\n' > dati/leggimi.txt; printf '12345678901234567890' > dati/note.txt
 head -c 3000 /dev/zero > dati/programma; : > dati/programma.info; : > dati/Documenti/lettera.txt
@@ -37,6 +38,11 @@ check finestra "clic in 60,125" "$EV1"
 check finestra "tasto 'x'" "$EV1"
 check finestra "bottone premuto (2)" "$EV1"
 check finestra "fine" "$EV1"
+# what small Workbench games read from the hardware: a TRAP through their
+# own vector, CIA-A's fire buttons and TOD, JOY1DAT, POTGOR, lowlevel.library
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none timeout 30 "$A" hardware 2>&1)
+n=$(echo "$out" | grep -c ": ok$")
+if [ "$n" = 9 ]; then echo "ok    hardware: TRAP, CIA, JOY1DAT, POTGOR, TOD, lowlevel.library ($n/9)"; else echo "FAIL  hardware: $n/9"; echo "$out"; status=1; fi
 # a release that went astray (over another program's window, as the game a
 # double click starts): the window gets it when the pointer moves with no
 # button or at the next press, where the pointer last was

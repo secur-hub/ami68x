@@ -198,6 +198,7 @@ void gfx_init(void);
 /* audio.c: audio.device, ahi.device, one-shot samples */
 void     audio_init(void);
 void     iffparse_init(void);
+void     lowlevel_init(void);
 void     audio_shutdown(void);
 int      audio_owns(uint32_t dev);
 uint32_t audio_open(const char *name, uint32_t unit, uint32_t io);

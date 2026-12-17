@@ -486,6 +486,14 @@ void cpu_frame(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia, uint32_t handle
 static int exception(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia)
 {
     if (g_exc_hook) { c->exit_req = 1; return g_exc_hook(c, vec, pc, ia); }
+    /* a vector the program put in the table itself (the VBR is 0): the CPU
+       goes there, as on the Amiga, before exec's tc_TrapCode. Games for the
+       Workbench do so to catch TRAP #n (WBArmy: its own handlers at $80);
+       ami68x leaves the table empty */
+    if ((vec >= 4 && vec <= 11) || (vec >= 32 && vec <= 47)) {
+        uint32_t v = rd32(vec * 4);
+        if (v && !(v & 1) && mem_valid(v, 2)) { cpu_frame(c, vec, pc, ia, v, -1); return 1; }
+    }
     if (vec != 4 && vec != 10 && vec != 11 && (vec < 32 || vec > 47)) return 0;
     uint32_t h = g_trap_code ? g_trap_code() : 0;
     if (!h || h & 1) return 0;

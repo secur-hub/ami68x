@@ -25,6 +25,9 @@ disp_t *disp_overlay(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (v
 int disp_overlay_keyed(void) { return 0; }
 void disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy) { (void)d; *gx = lx; *gy = ly; }
 int disp_buttons_global(void) { return 0; }
+int disp_keys_joy(void) { return 0; }
+int disp_rawkey_down(int raw) { (void)raw; return 0; }
+int disp_key_now(int *qual) { *qual = 0; return -1; }
 void disp_grab(disp_t *d, int on) { (void)d; (void)on; }
 int disp_present(disp_t *d, const uint8_t *p, int w, int h, const uint32_t *pal) { (void)d; (void)p; (void)w; (void)h; (void)pal; return 1; }
 int disp_poll(disp_event_t *ev, int t) { (void)ev; (void)t; return 0; }
