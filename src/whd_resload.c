@@ -735,6 +735,7 @@ int whd_run(int argc, char **argv)
     whd_t *w = &g_whd;
     const char *path = NULL, *data = NULL, *savepath = NULL, *savedir = NULL;
     int chips = -1;                                   /* AGA or ECS option; -1: from the Slave */
+    int from_icon = 0;                                /* the first arguments are the icon's tool types */
     w->it = host_italian();
     whd_kick_init();
     /* an icon, as WHDLoad started from the Workbench: the current directory
@@ -760,6 +761,7 @@ int whd_run(int argc, char **argv)
         int nc = 0;
         for (int k = 0; k < n; k++)
             if (tt[k][0] && tt[k][0] != '(' && tt[k][0] != ';') nv[nc++] = tt[k];   /* "(PreLoad)": turned off */
+        from_icon = nc;
         for (int k = 0; k < argc; k++) if (k != i) nv[nc++] = argv[k];
         argc = nc;
         argv = nv;
@@ -773,7 +775,8 @@ int whd_run(int argc, char **argv)
         size_t kl = eq ? (size_t)(eq - a) : strlen(a);
         const char *v = eq ? eq + 1 : NULL;
 #define KEY(k) (kl == strlen(k) && !strncasecmp(a, k, kl))
-        if (!eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
+        int tt = i < from_icon;               /* a tool type: only keywords (Slave=, not a name alone) */
+        if (!tt && !eq && !path && !KEY("ButtonWait") && !KEY("PreLoad") && !KEY("NoFileCache") && !KEY("NoWriteCache")
             && !KEY("FileLog") && !KEY("NoReq") && !KEY("NoNetwork") && !KEY("NoVBRMove") && !KEY("FullChip")
             && !KEY("JoyKeys") && !KEY("AGA") && !KEY("ECS") && !KEY("FullScreen") && !KEY("Blend") && !KEY("NTSC") && !KEY("PAL")) path = a;
         else if (v && KEY("Slave")) path = v;
@@ -800,6 +803,10 @@ int whd_run(int argc, char **argv)
         else if (v && KEY("SavePath")) savepath = v;
         else if (v && KEY("SaveDir")) savedir = v;
         else if (KEY("NoReq") || KEY("NoNetwork") || KEY("SplashDelay")) ;   /* nothing to show or to reach here */
+        else if (tt) {                        /* WHDLoad looks for its own tool types only: others, as the
+                                                 image of a NewIcons icon (IM1=, IM2=), are not for it */
+            if (w->trace) fprintf(stderr, "[whd] tool type %.60s not for WHDLoad\n", a);
+        }
         else fprintf(stderr, w->it ? "ami68x: WHDLoad: opzione %s ignorata\n" : "ami68x: WHDLoad: option %s ignored\n", a);
 #undef KEY
     }
@@ -807,6 +814,8 @@ int whd_run(int argc, char **argv)
 
     /* the Slave */
     char full[PATH_MAX];
+    char ci[PATH_MAX];
+    if (!realpath(path, full) && whd_find_ci(path, ci, sizeof ci)) path = ci;   /* "Slave=Game.slave" for Game.Slave */
     if (!realpath(path, full)) { fprintf(stderr, w->it ? "ami68x: %s: non trovato\n" : "ami68x: %s: not found\n", path); return 20; }
     FILE *f = fopen(full, "rb");
     if (!f) { fprintf(stderr, w->it ? "ami68x: non riesco ad aprire %s\n" : "ami68x: cannot open %s\n", path); return 20; }

@@ -75,7 +75,7 @@ static int resolve(const char *dir, const char *name, char *out, size_t n)
             snprintf(out + ol, n - ol, "/%s", part);
             if (stat(out, &st) != 0) {
                 out[ol] = 0;
-                DIR *d = opendir(out);
+                DIR *d = opendir(*out ? out : "/");
                 found = 0;
                 if (d) {
                     struct dirent *de;
@@ -90,6 +90,13 @@ static int resolve(const char *dir, const char *name, char *out, size_t n)
         p += k + (e ? 1 : 0);
     }
     return found;
+}
+
+/* a host path whose parts are matched ignoring case, as AmigaDOS does: an
+ * icon's "Slave=Game.slave" for a file "Game.Slave" (whd_resload.c) */
+int whd_find_ci(const char *path, char *out, size_t n)
+{
+    return path[0] == '/' ? resolve("", path + 1, out, n) == 1 : resolve(".", path, out, n) == 1;
 }
 
 /* ---- the write cache's leftovers: what the host refused ---- */

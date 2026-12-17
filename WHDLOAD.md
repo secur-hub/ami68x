@@ -788,7 +788,11 @@ dispositivo diventano percorsi dell'host). Quell'ami68x ha una macchina per
 sé, come WHDLoad prende l'Amiga; il Workbench resta aperto.
 `ami68x --whdload Gioco.info` fa la stessa cosa dall'host: la cartella
 corrente diventa quella dell'icona, i tooltype vengono prima delle opzioni
-date a mano, quelli fra parentesi ("`(PreLoad)`") sono spenti. Per ora il
+date a mano, quelli fra parentesi ("`(PreLoad)`") sono spenti. Come WHDLoad, ami68x legge solo i suoi tooltype: gli altri (le
+immagini di NewIcons, `IM1=` e `IM2=`) non sono opzioni e non vengono
+segnalati. Il nome dello Slave vale con le maiuscole che vuole, come in
+AmigaDOS: `Slave=North&South.slave` trova `North&South.Slave` anche su un
+disco dell'host che le distingue (Linux). Per ora il
 gioco deve stare in una cartella del computer (per esempio Work:): da
 un'immagine disco ami68x dice di copiarlo.
 

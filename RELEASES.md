@@ -2,6 +2,24 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.13
+
+### Italiano
+
+Correzioni:
+- WHDLoad: l'icona di un gioco trova lo Slave anche se il tooltype `Slave=` lo scrive con altre maiuscole del file (`North&South.slave` per `North&South.Slave`), come AmigaDOS; prima su Linux il gioco non partiva
+- WHDLoad: i tooltype che non sono per WHDLoad, come le immagini delle icone NewIcons (`IM1=`, `IM2=`), non vengono più stampati come opzioni ignorate
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- WHDLoad: a game's icon finds the Slave even when the `Slave=` tool type writes it in other capitals than the file (`North&South.slave` for `North&South.Slave`), as AmigaDOS does; before, on Linux, the game did not start
+- WHDLoad: tool types that are not for WHDLoad, as the images of NewIcons icons (`IM1=`, `IM2=`), are no longer printed as ignored options
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.12
 
 ### Italiano

@@ -779,7 +779,11 @@ Amiga names with a device become host paths). That ami68x has a machine of
 its own, as WHDLoad takes the Amiga; the Workbench stays open.
 `ami68x --whdload Game.info` does the same from the host: the current
 directory becomes the icon's, the tool types come before the options given
-by hand, those in parentheses ("`(PreLoad)`") are off. For now the game
+by hand, those in parentheses ("`(PreLoad)`") are off. Like WHDLoad, ami68x reads its own tool types only: the others (the
+images of NewIcons, `IM1=` and `IM2=`) are not options and are not
+reported. The Slave's name holds in any capitals, as in AmigaDOS:
+`Slave=North&South.slave` finds `North&South.Slave` even on a host disk
+that tells them apart (Linux). For now the game
 must be in a folder of the computer (Work:, say): from a disk image ami68x
 says to copy it.
 

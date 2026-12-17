@@ -147,10 +147,13 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd display.s Custom1=$n (exit $rc): $got"; echo "$out"; status=1; fi
         done
         # M8: the game's icon (its tool types are the options; "(Custom1=3)" is off), from the
-        # host, as the Workbench starts it (WBStartup to ami68x's own WHDLoad) and from the Shell
+        # host, as the Workbench starts it (WBStartup to ami68x's own WHDLoad) and from the Shell.
+        # The Slave's name in other capitals than the file's, as AmigaDOS allows ("Game.slave"
+        # for Game.Slave), and the tool types of a NewIcons image, not for WHDLoad, said nothing of
         mkdir -p "$W/game"
         cp "$W/display.slave" "$W/game/"
-        python3 -I tests/whdicon.py "$W/game/Game.info" WHDLoad "Slave=display.slave" "(Custom1=3)" "Custom1=2" "PreLoad"
+        python3 -I tests/whdicon.py "$W/game/Game.info" WHDLoad "Slave=Display.Slave" "(Custom1=3)" "Custom1=2" "PreLoad" \
+            "*** DON'T EDIT THE FOLLOWING LINES!! ***" "IM1=}0-8!Q~(a#7" "IM2=}0-8!Q~(a#7"
         cp tests/whd/shellcmd.s "$W"/
         (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o shellcmd shellcmd.s >/dev/null)
         for t in "--whdload game/Game.info|game/shot.bmp" \
@@ -162,7 +165,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             # wait: the output's pipe closes when that one ends
             out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" $cmd 2>&1); rc=$?
             got=$(python3 -I tests/bmppix.py "$W/$shot" 44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF 2>&1)
-            if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd icon: ami68x ${cmd%% *} ... (tool types, Custom1=2)"
+            if [ $rc = 0 ] && [ "$got" = ok ] && ! echo "$out" | grep -q "ignored"; then echo "ok   whd icon: ami68x ${cmd%% *} ... (tool types, Custom1=2)"
             else echo "FAIL whd icon: ami68x $cmd (exit $rc): $got"; echo "$out"; status=1; fi
         done
         # the game on a disk image (an HDF by tools/mkadf.py): copied to the host, run, and
