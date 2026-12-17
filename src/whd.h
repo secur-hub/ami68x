@@ -139,6 +139,8 @@ typedef struct {
     int      quitkey;                /* QuitKey/K/N (-1: the Slave's ws_keyexit) */
     uint8_t  fire;                   /* CIA-A PRA fire buttons pressed: $40 port 0, $80 port 1 */
     uint32_t joy[4];                 /* resload_ReadJoyPort: buttons and directions by port */
+    uint16_t mouse;                  /* port 0's counters: vertical << 8 | horizontal */
+    int      joykeys;                /* JoyKeys: cursor keys and Ctrl as the joystick */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
     uint64_t delay_end;              /* resload_Delay waiting until (cycles), 0 = not */
     char    *custom_str;             /* Custom/K */
@@ -165,6 +167,13 @@ void whd_chips_setup(void);
 void whd_display_setup(void);                                /* M6: copper, bitplanes, sprites, the window */
 void whd_display_line(int line);                             /* a line has gone by (0-312) */
 void whd_display_frame(void);                                /* the end of a frame */
+void whd_paula_setup(void);                                  /* M7: Paula's audio DMA */
+void whd_paula_run(uint64_t now);                            /* the sound up to now (cycles) */
+void whd_paula_write(uint32_t reg, uint16_t v);              /* a register written */
+uint64_t whd_paula_next(void);                               /* the next audio interrupt (cycles) */
+void whd_input_setup(void);                                  /* M7: joystick and mouse */
+void whd_input_frame(uint64_t frame);
+int  whd_input_event(const void *disp_event);                /* a disp_event_t of the window; 1 = taken */
 void whd_tick(struct cpu *c);                                /* before each block: time goes on */
 void whd_idle(uint64_t until);                               /* nothing runs: on to until or the next event */
 uint64_t whd_cycles(void);

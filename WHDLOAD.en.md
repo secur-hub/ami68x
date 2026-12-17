@@ -266,7 +266,7 @@ naming the missing function, as ami68x does with the libraries.
 | **M4** ✅ | CPU: SSP/USP, interrupts and autovectors, STOP, trace, exceptions through the table, `WHDLF_Emul*` flags, NoVBRMove, access faults, FullChip (§12) | `tests/whd/cpu.s`; QA tests 3020, 3032-3034, 3051-3053 |
 | **M5** ✅ | emulated clock, 50 Hz VBL, beam, CIAs (timers, TOD, ICR, serial port), keyboard, QuitKey/DebugKey, `Delay` with interrupts, `ReadJoyPort` (§13) | `tests/whd/chips.s`; QA test 7000 |
 | **M6** ✅ | copper, bitplanes (lowres/hires, 1-6 planes, EHB, HAM, dual playfield), sprites, SDL frame, ECS identity (§14) | `tests/whd/display.s` photographed and checked pixel by pixel |
-| **M7** | blitter (minterms, lines, fill), Paula audio DMA, joystick and mouse | test Slaves for blitter and audio |
+| **M7** ✅ | blitter timing (`BBUSY`, the `BLIT` interrupt), Paula audio DMA, joystick, gamepad and mouse (§15) | `tests/whd/blitpaula.s`; the WAV measured |
 | **M8** | first real game or demo; compatibility matrix; `WHDLoad` icons from the Workbench | a game chosen among those with freely distributable data |
 | later | AGA, JIT in WHDLoad mode, `resload_Protect*`, kickemu with the user's ROM | |
 
@@ -388,7 +388,8 @@ argument), `Data=` (relative to the Slave's directory; without it,
 `NoWriteCache`, `FileLog`, `SavePath=` (written files go there and not to
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
-`NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13).
+`NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
+(§15).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -585,8 +586,8 @@ until a key or button goes down, while the program's interrupts go on:
 inside an interrupt `ReadJoyPort` may be called, any other resload
 function gives `TDREASON_RESLOADTWICE`. `ReadJoyPort` gives a joystick (or
 a mouse with `RJPF_WANTMOUSE`) on ports 0-3 and writes `POTGO = $FF00`; a
-port that does not exist gives `TDREASON_ILLEGALARGS`. Until M7 connects
-joystick and mouse, no button reads as pressed.
+port that does not exist gives `TDREASON_ILLEGALARGS`. Joystick and mouse
+are connected with M7 (§15).
 
 Tests:
 
@@ -661,3 +662,60 @@ Tests:
 
 As a check on the tests, a deliberate mutation (a copper `WAIT` that does
 not wait) makes `display.s` fail.
+
+## 15. M7: blitter, audio and ports
+
+Code: the blitter's timing in `src/whd_chips.c` (the blitter itself is
+`src/chip_custom.c`'s, §9), Paula in `src/whd_paula.c`, joystick and mouse
+in `src/whd_input.c`.
+
+**The blitter.** The data are there as soon as `BLTSIZE` (or `BLTSIZH`) is
+written, but the blit lasts as long as on the chip: memory cycles a word by
+the channels in use (the Hardware Reference Manual's chart, 2 to 4) or 4 a
+dot for a line, 2 CPU cycles each. Until then `DMACONR` has `BBUSY`; at the
+end the `BLIT` interrupt comes (level 3), which also wakes a `STOP`. A
+program waiting by reading `DMACONR` makes time go on (half of what is left
+each read, as its waiting loop would): no register access is needed for
+every cycle. The CPU does not slow down while the blitter works (`BLTPRI`,
+"blitter nasty").
+
+**Paula.** The four audio channels by DMA: from `AUDxLC`, `AUDxLEN` words,
+one byte every `AUDxPER` colour clocks (at least 124), at volume
+`AUDxVOL`; location and length taken again at the end of each block, with
+the channel's interrupt (level 4) when they are taken, so the program can
+already set the next block. With DMA off, words written to `AUDxDAT` play
+once each, with the interrupt when Paula wants the next. Channels 0 and 3
+left, 1 and 2 right (a quarter of each side goes to the other, for
+headphones). Samples are made on the emulated time, at the host's rate, and
+an SDL thread plays them; time is kept in step with the host every frame,
+so they come at the right speed. `ADKCON` modulation and the low-pass
+filter (the LED) are not there yet. `AMI68X_AUDIO=none` plays nothing;
+`AMI68X_WHDWAV=file.wav` writes all the sound to a WAV, on the emulated
+time (tests).
+
+**Ports.** Port 0: the host mouse over the window (`JOY0DAT` counts one
+lowres pixel or one line at a time; left button on bit 6 of CIA-A port A,
+right and middle on `POTGOR`). Port 1: the host's first gamepad or joystick
+(stick or d-pad, A fire, B second button, Start), and with the `JoyKeys`
+option the cursor keys, Ctrl as fire and right Alt as the second button
+(those keys then do not reach the keyboard); `JOY1DAT` encoded as the
+hardware does, fire on bit 7 of CIA-A port A, the second button on
+`POTGOR`. `resload_ReadJoyPort` reads the same, with the mouse counters for
+`RJPF_WANTMOUSE`, and `resload_Delay` also ends on a button press. For
+tests `AMI68X_WHDJOY="frame:bits,..."` and
+`AMI68X_WHDMOUSE="frame:dx/dy/buttons,..."`.
+
+Tests:
+
+- the QA suite: 257 passed, 0 failed, 67 deferred, as before;
+- `tests/whd/blitpaula.s`, our own Slave: `BBUSY` right after `BLTSIZE`,
+  the wait ending after a few reads, `BLIT` in `INTREQR`, a clear and a
+  shifted copy, the `BLIT` interrupt waking `STOP`; channel 0 with a square
+  wave, ten `AUD0` interrupts with `STOP` at the right distance (63 lines);
+  the joystick (`JOY1DAT`, fire on CIA-A, `ReadJoyPort`) and the mouse
+  (`JOY0DAT`, its button, `ReadJoyPort` with `RJPF_WANTMOUSE`). The WAV
+  produced is measured (`tests/wavsquare.py`): 2216.8 Hz, with the expected
+  amplitudes on both sides.
+
+As a check on the tests, two deliberate mutations (a blit over at once, an
+audio interrupt that does not come) make `blitpaula.s` fail.

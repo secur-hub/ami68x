@@ -358,7 +358,7 @@ static int r_ReadJoyPort(cpu_t *c)
     uint32_t a = c->d[0], port = a & 0x3FFFFFFFu;
     if (port > 3) whd_fail(TDREASON_ILLEGALARGS, "D0 = $%X", a);
     if (port < 2) chip_write16(0x034, 0xFF00);         /* POTGO, as WHDLoad leaves it */
-    c->d[0] = (a & 0x40000000u) ? 0x20000000u | (g_whd.joy[port] & 0x00E0FFFFu)   /* RJP_TYPE_MOUSE */
+    c->d[0] = (a & 0x40000000u) ? 0x20000000u | (g_whd.joy[port] & 0x00E00000u) | (port == 0 ? g_whd.mouse : 0)   /* RJP_TYPE_MOUSE */
                                 : 0x30000000u | (g_whd.joy[port] & 0x00FF000Fu);  /* RJP_TYPE_JOYSTK */
     return 0;
 }
@@ -566,6 +566,7 @@ static void usage_whd(void)
         "usage: ami68x --whdload <file.slave> [Data=<dir>] [Custom1=<n>..Custom5=<n>] [Custom=<text>]\n"
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
+        "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys]\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
 }
@@ -604,6 +605,7 @@ int whd_run(int argc, char **argv)
         else if (KEY("FileLog")) w->filelog = 1;
         else if (KEY("NoVBRMove")) w->novbrmove = 1;
         else if (KEY("FullChip")) w->fullchip = 1;
+        else if (KEY("JoyKeys")) w->joykeys = 1;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
         else if (v && KEY("SavePath")) savepath = v;
         else if (v && KEY("SaveDir")) savedir = v;
@@ -699,6 +701,8 @@ int whd_run(int argc, char **argv)
     whd_cpu_setup();
     whd_chips_setup();
     whd_display_setup();
+    whd_paula_setup();
+    whd_input_setup();
 
     cpu_t *c = &g_cpu;
     cpu_reset(c);

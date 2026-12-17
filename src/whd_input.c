@@ -1,0 +1,148 @@
+/* WHDLoad mode, M7: joystick and mouse (WHDLOAD.md).
+ *
+ * Port 0 (the mouse port): the host mouse over the window. Its movement
+ * counts in JOY0DAT (one count a lores pixel or a line), the left button
+ * on CIA-A PRA bit 6, the right one on POTGOR's DATLY (bit 10), the middle
+ * one on DATLX (bit 8).
+ * Port 1 (the joystick port): the host's first game controller or
+ * joystick (stick or d-pad, A fire, B the second button, Start), and with
+ * the JoyKeys option the cursor keys with Ctrl as fire and right Alt as
+ * the second button (those keys then do not reach the keyboard). The
+ * directions in JOY1DAT as the hardware encodes them, fire on CIA-A PRA
+ * bit 7, the second button on POTGOR's DATRY (bit 14).
+ * resload_ReadJoyPort reads the same (g_whd.joy, g_whd.mouse).
+ * For tests: AMI68X_WHDJOY="frame:bits,..." (DJ_* bits in hex, port 1)
+ * and AMI68X_WHDMOUSE="frame:dx/dy/buttons,..." (buttons: 1 left, 2 right,
+ * 4 middle). */
+#include "whd.h"
+#include "chip.h"
+#include "display.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define RJ_RED    (1u << 22)
+#define RJ_BLUE   (1u << 23)
+#define RJ_YELLOW (1u << 21)
+#define RJ_PLAY   (1u << 17)
+
+static int mx, my;                      /* mouse counters */
+static int fx, fy;                      /* host pixels not counted yet */
+static int lx = -1, ly = -1;            /* last host position */
+static int mb;                          /* mouse buttons: 1 left, 2 right, 4 middle */
+static int kj;                          /* JoyKeys: DJ_* bits from the keyboard */
+static int sj = -1;                     /* scripted joystick (tests), -1 none */
+static int bits;                        /* port 1 now: DJ_* */
+
+static struct { uint64_t frame; int kind, a, b, c; } script[256];
+static int nscript, spos;
+
+int whd_input_event(const void *ev)
+{
+    const disp_event_t *e = ev;
+    switch (e->type) {
+    case DE_MOTION:
+        if (lx >= 0) {
+            fx += e->x - lx; fy += e->y - ly;
+            mx += fx / 2; fx %= 2;                     /* hires pixels, two host rows a line */
+            my += fy / 2; fy %= 2;
+        }
+        lx = e->x; ly = e->y;
+        return 1;
+    case DE_BUTTON: {
+        int b = e->button == 1 ? 1 : e->button == 3 ? 2 : 4;
+        if (e->down) mb |= b; else mb &= ~b;
+        return 1;
+    }
+    case DE_KEY: {
+        if (!g_whd.joykeys) return 0;
+        int b = 0;
+        switch (e->rawkey) {
+        case 0x4C: b = DJ_UP; break;
+        case 0x4D: b = DJ_DOWN; break;
+        case 0x4E: b = DJ_RIGHT; break;
+        case 0x4F: b = DJ_LEFT; break;
+        case 0x63: b = DJ_FIRE; break;                 /* Ctrl */
+        case 0x65: b = DJ_FIRE2; break;                /* right Alt */
+        }
+        if (!b) return 0;
+        if (e->down) kj |= b; else kj &= ~b;
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* once a frame: the host's controller, and what the program reads */
+void whd_input_frame(uint64_t frame)
+{
+    while (spos < nscript && script[spos].frame <= frame) {
+        if (script[spos].kind == 0) sj = script[spos].a;
+        else { mx += script[spos].a; my += script[spos].b; mb = script[spos].c; }
+        spos++;
+    }
+    bits = disp_joy() | kj | (sj > 0 ? sj : 0);
+    g_whd.fire = (uint8_t)((mb & 1 ? 0x40 : 0) | (bits & DJ_FIRE ? 0x80 : 0));
+    uint32_t j = 0;
+    if (bits & DJ_UP) j |= 8;
+    if (bits & DJ_DOWN) j |= 4;
+    if (bits & DJ_LEFT) j |= 2;
+    if (bits & DJ_RIGHT) j |= 1;
+    if (bits & DJ_FIRE) j |= RJ_RED;
+    if (bits & DJ_FIRE2) j |= RJ_BLUE;
+    if (bits & DJ_PLAY) j |= RJ_PLAY;
+    g_whd.joy[1] = j;
+    g_whd.joy[0] = (mb & 1 ? RJ_RED : 0) | (mb & 2 ? RJ_BLUE : 0) | (mb & 4 ? RJ_YELLOW : 0);
+    g_whd.mouse = (uint16_t)((my & 0xFF) << 8 | (mx & 0xFF));
+}
+
+static uint16_t input_rd(uint32_t reg)
+{
+    switch (reg) {
+    case 0x00A: return (uint16_t)((my & 0xFF) << 8 | (mx & 0xFF));   /* JOY0DAT: the mouse */
+    case 0x00C: {                                                     /* JOY1DAT: the joystick */
+        int r = !!(bits & DJ_RIGHT), l = !!(bits & DJ_LEFT), d = !!(bits & DJ_DOWN), u = !!(bits & DJ_UP);
+        return (uint16_t)(l << 9 | (l ^ u) << 8 | r << 1 | (r ^ d));
+    }
+    case 0x016: {                                                     /* POTGOR: the second buttons */
+        uint16_t v = 0xFF00;
+        if (mb & 2) v &= (uint16_t)~0x0400;
+        if (mb & 4) v &= (uint16_t)~0x0100;
+        if (bits & DJ_FIRE2) v &= (uint16_t)~0x4000;
+        return v;
+    }
+    }
+    return 0;
+}
+
+void whd_input_setup(void)
+{
+    g_input_rd = input_rd;
+    const char *s = getenv("AMI68X_WHDJOY");
+    while (s && *s && nscript < 256) {
+        char *e;
+        script[nscript].frame = strtoull(s, &e, 10);
+        if (*e != ':') break;
+        script[nscript].kind = 0;
+        script[nscript].a = (int)strtol(e + 1, &e, 16);
+        nscript++;
+        s = *e == ',' ? e + 1 : e;
+    }
+    s = getenv("AMI68X_WHDMOUSE");
+    int n0 = nscript;
+    while (s && *s && nscript < 256) {
+        char *e;
+        script[nscript].frame = strtoull(s, &e, 10);
+        if (*e != ':') break;
+        script[nscript].kind = 1;
+        script[nscript].a = (int)strtol(e + 1, &e, 10);
+        if (*e == '/') script[nscript].b = (int)strtol(e + 1, &e, 10);
+        if (*e == '/') script[nscript].c = (int)strtol(e + 1, &e, 10);
+        nscript++;
+        s = *e == ',' ? e + 1 : e;
+    }
+    /* both lists in frame order */
+    for (int i = n0; i < nscript; i++)
+        for (int k = i; k > 0 && script[k - 1].frame > script[k].frame; k--) {
+            __typeof__(script[0]) t = script[k]; script[k] = script[k - 1]; script[k - 1] = t;
+        }
+}

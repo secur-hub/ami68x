@@ -1249,16 +1249,16 @@ tradotta inline.
    Raspberry Pi.
 2. CIA e Paula minimi, per i lettori di moduli come HippoPlayer.
 3. WHDLoad, per i giochi installati su hard disk: progetto, audit e stato in
-   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime sei parti:
+   [WHDLOAD.md](WHDLOAD.md). Per ora ci sono le prime sette parti:
    `ami68x --whdinfo Gioco.slave` legge e controlla uno Slave e stampa
    quello che chiede (memoria, tasto d'uscita, Kickstart, configurazione), e
    `ami68x --whdload Gioco.slave` lo esegue con le funzioni resload (file,
    patch, Relocate, CRC16, decompressori RNC/Imploder/TPWM/Crunch-Mania...)
    e la CPU come la lascia WHDLoad (eccezioni, interrupt, STOP, trace,
-   access fault, FullChip), il VBL, i CIA, la tastiera e l'immagine in una
-   finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), ancora
-   senza blitter completo né suono: 257 prove della suite QA di WHDLoad
-   passate.
+   access fault, FullChip), il VBL, i CIA, la tastiera, l'immagine in una
+   finestra (copper, bitplane, sprite, EHB, HAM, dual playfield), il
+   blitter con i suoi tempi, il suono della Paula, joystick, gamepad e
+   mouse: 257 prove della suite QA di WHDLoad passate.
 
 ## Struttura
 
@@ -1294,6 +1294,8 @@ src/whd_patch.c      WHDLoad: Patch, PatchSeg e Relocate
 src/whd_cpu.c        WHDLoad: eccezioni, interrupt, access fault, FullChip
 src/whd_chips.c      WHDLoad: orologio, VBL, CIA, tastiera
 src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra
+src/whd_paula.c      WHDLoad: audio DMA della Paula
+src/whd_input.c      WHDLoad: joystick, gamepad e mouse
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/display_sdl.c    finestre native, input e message box con SDL2

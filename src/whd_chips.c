@@ -45,6 +45,7 @@ static uint64_t cyc;                         /* emulated time, CPU cycles */
 static uint64_t seen_icount;
 static uint64_t next_vbl = FRAME_CYC;
 static uint64_t lines_done;                  /* lines drawn (whd_display.c) */
+static uint64_t blit_end;                    /* the blit going on ends then (0: none) */
 static uint64_t frames;
 static uint64_t cia_done;                    /* E clocks the CIAs have counted */
 static int fast;
@@ -280,6 +281,20 @@ void whd_key(int code, int down)
 }
 
 /* everything up to the emulated time cyc */
+/* a blit started (chip_custom.c): the data are there at once, BBUSY and
+ * the BLIT interrupt follow its time */
+static int blit_start(uint32_t cycles) { blit_end = cyc + cycles; return 1; }
+
+/* DMACONR read while the blitter is busy: the program waits for it, so
+ * time goes on (half of what is left each read, as the waiting loop would) */
+static int blit_busy(void)
+{
+    if (!blit_end || cyc >= blit_end) return 0;
+    uint64_t r = blit_end - cyc;
+    cyc += r / 2 > 4 ? r / 2 : r < 4 ? r : 4;
+    return 1;
+}
+
 static void advance(void)
 {
     uint64_t e = cyc / ECLK_DIV;
@@ -290,6 +305,8 @@ static void advance(void)
         for (int n = 0; n < 2; n++) timer_run(n, k);
         tod_add(1, (uint32_t)(cia_done * ECLK_DIV / LINE_CYC - l0));   /* CIA-B: lines */
     }
+    if (blit_end && cyc >= blit_end) { blit_end = 0; chip_intreq(0x0040); }   /* BLIT */
+    whd_paula_run(cyc);
     for (;;) {                                               /* lines and frames, in their order */
         uint64_t nl = (lines_done + 1) * LINE_CYC;
         if (nl <= next_vbl && nl <= cyc) { whd_display_line((int)(lines_done % FRAME_LINES)); lines_done++; continue; }
@@ -325,6 +342,9 @@ void whd_idle(uint64_t until)
     uint64_t ce = cia_next_event();
     if (ce < t) t = ce;
     if (kq_head != kq_tail && !key_wait_hs && key_ready < t) t = key_ready > cyc ? key_ready : cyc + 1;
+    if (blit_end && blit_end < t) t = blit_end;
+    uint64_t pn = whd_paula_next();
+    if (pn < t) t = pn > cyc ? pn : cyc + 1;
     if (until < t) t = until;
     if (t > cyc) cyc = t;
     advance();
@@ -339,13 +359,16 @@ int whd_wait_irq(cpu_t *c)
     /* sources that come by themselves: VERTB, the CIAs (PORTS, EXTER), BLIT is
        over at once, COPER and the audio with M6/M7 */
     int cia_on = (cia[0].mask && (ena & 0x0008)) || (cia[1].mask && (ena & 0x2000));
-    if (!(ena & 0x0020) && !cia_on) return 0;
+    int other = (blit_end && (ena & 0x0040)) || ((ena & 0x0780) && whd_paula_next() != UINT64_MAX);
+    if (!(ena & 0x0020) && !cia_on && !other) return 0;
     whd_idle(UINT64_MAX);
     return 1;
 }
 
 void whd_chips_setup(void)
 {
+    g_blit_hook = blit_start;
+    g_blit_busy = blit_busy;
     const char *f = getenv("AMI68X_WHDFAST");
     fast = f && *f == '1';
     t0 = host_ns();

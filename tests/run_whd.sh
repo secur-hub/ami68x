@@ -11,6 +11,7 @@
 #     tests/whd/cpu.s for the CPU (M4: exceptions, trace, interrupts, STOP),
 #     tests/whd/chips.s for the clock (M5: VBL, CIAs, keyboard, Delay),
 #     tests/whd/display.s for the picture (M6: copper, bitplanes, sprites),
+#     tests/whd/blitpaula.s for M7 (the blitter's time, audio DMA, ports),
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -134,6 +135,17 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd display.s Custom1=$n (copper, bitplanes, sprites)"
             else echo "FAIL whd display.s Custom1=$n (exit $rc): $got"; echo "$out"; status=1; fi
         done
+    fi
+    # M7: blitpaula.s, the blitter's time, Paula's audio DMA (the WAV measured), joystick and mouse
+    cp tests/whd/blitpaula.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o blitpaula.slave blitpaula.s >/dev/null); then
+        echo "FAIL whd blitpaula.s: vasm"; status=1
+    else
+        rm -f "$W/bp.wav"
+        out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDWAV=bp.wav AMI68X_WHDJOY=5:1,10:18 AMI68X_WHDMOUSE=15:10/-5/1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload blitpaula.slave 2>&1); rc=$?
+        got=$(python3 -I tests/wavsquare.py "$W/bp.wav" 2216.8 18288 6096 2>&1)
+        if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd blitpaula.s (blitter, Paula, joystick, mouse)"
+        else echo "FAIL whd blitpaula.s (exit $rc): $got"; echo "$out"; status=1; fi
     fi
     rm -rf "$W"
 fi

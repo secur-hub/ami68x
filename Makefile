@@ -6,7 +6,7 @@ LDLIBS  += -lm -lpthread
 SRC = src/main.c src/cpu.c src/translate.c src/jit_x64.c src/mem.c src/util.c \
       src/os.c src/os_exec.c src/os_task.c src/os_icon.c src/os_dos.c src/os_misc.c src/hunk.c src/lvo_tables.c \
       src/gfx.c src/intuition.c src/font8x8.c src/audio.c src/iffparse.c src/dtformats.c src/lha.c \
-      src/whd_slave.c src/whd_resload.c src/whd_files.c src/whd_patch.c src/whd_cpu.c src/whd_chips.c src/whd_display.c src/decrunch.c src/chip_custom.c
+      src/whd_slave.c src/whd_resload.c src/whd_files.c src/whd_patch.c src/whd_cpu.c src/whd_chips.c src/whd_display.c src/whd_paula.c src/whd_input.c src/decrunch.c src/chip_custom.c
 
 BUILD = build
 EXE   = ami68x

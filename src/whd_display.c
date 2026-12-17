@@ -66,7 +66,7 @@ static uint16_t cop_ir1, cop_ir2;
 static struct { int h; uint16_t reg, val; } ev[MAXEV];
 static int nev;
 
-static uint16_t dmacon(void) { return chip_read16(0x002) & 0x07FF; }
+static uint16_t dmacon(void) { return chip_dmacon() & 0x07FF; }
 
 static int beam_ge(int line, int h, uint16_t ir1, uint16_t ir2)
 {
@@ -125,7 +125,7 @@ static void cop_line(int line)
 /* the CPU strobes COPJMP1/2; COP1LC written while the copper is idle */
 static void on_write(uint32_t reg, uint16_t v)
 {
-    (void)v;
+    whd_paula_write(reg, v);
     if (reg == 0x088) cop_jump(1);
     else if (reg == 0x08A) cop_jump(2);
     else if (reg >= 0x140 && reg < 0x180) {            /* sprites written by hand */
@@ -359,6 +359,7 @@ static void poll_host(void)
     disp_event_t e;
     while (disp_poll(&e, 0)) {
         if (e.type == DE_CLOSE) whd_finish(0);
+        if (whd_input_event(&e)) continue;
         if (e.type == DE_KEY && e.rawkey >= 0) whd_key(e.rawkey, e.down);
     }
 }
@@ -374,6 +375,7 @@ void whd_display_frame(void)
         disp_present_rgb(win, fb, FW, FH);
         poll_host();
     }
+    whd_input_frame(frame_no);
 }
 
 void whd_display_setup(void)
@@ -387,6 +389,7 @@ void whd_display_setup(void)
         if (*end == ':') snprintf(shot_path, sizeof shot_path, "%s", end + 1);
     }
     const char *nd = getenv("AMI68X_WHDNODISP");
+    g_disp_scale = 1;                                  /* the frame is already in hires pixels and doubled lines */
     headless = (nd && *nd == '1') || !disp_init();
     if (!headless) {
         char title[256];

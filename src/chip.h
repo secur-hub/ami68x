@@ -29,6 +29,10 @@ void chip_intreq(uint16_t bits);                 /* INTREQ |= bits (an interrupt
 extern uint32_t (*g_beam_hook)(void);
 extern void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);   /* after every register write (copper, display) */
 extern int g_beam_lof;
+extern int (*g_blit_hook)(uint32_t cycles);       /* WHDLoad mode: a blit started, lasting cycles; 1 = it raises BLIT */
+extern int (*g_blit_busy)(void);                  /* DMACONR's BBUSY */
+extern uint16_t (*g_input_rd)(uint32_t reg);     /* WHDLoad mode: JOY0DAT, JOY1DAT, POTGOR */
+uint16_t chip_dmacon(void);                       /* DMACON as it is (no side effects) */
 uint16_t *chip_latch(void);                      /* the registers as last written, by reg / 2 */            /* WHDLoad mode: the beam from the emulated clock */
 extern uint8_t (*g_cia_rd)(uint32_t ga);         /* WHDLoad mode: the CIA page ($BFD000-$BFEFFF) */
 extern void (*g_cia_wr)(uint32_t ga, uint8_t v);   /* the interrupt level INTENA/INTREQ ask for (0: none) */

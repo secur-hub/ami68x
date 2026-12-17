@@ -1,7 +1,8 @@
 /* Custom chip registers and the blitter (see chip.h).
  *
  * What a well-behaved program can see: DMACON/DMACONR (with the blitter's
- * BZERO flag, BBUSY never set: a blit is over as soon as it starts), INTENA,
+ * BZERO flag, BBUSY never set: a blit is over as soon as it starts; in the
+ * WHDLoad mode a blit takes its time, see whd_chips.c), INTENA,
  * INTREQ, ADKCON, the beam position (VPOSR/VHPOSR follow the host clock: a
  * PAL frame of 313 lines every 20 ms), the chip IDs, idle mouse buttons and
  * serial port. Every other register keeps what was written. The blitter
@@ -28,6 +29,7 @@ static int ecs;                     /* WHDLoad mode: an ECS machine (OCS/ECS dis
 void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);
 int g_beam_lof;                     /* VPOSR's LOF: a long frame (interlace) */
 uint16_t *chip_latch(void) { return latch; }
+uint16_t chip_dmacon(void) { return dmacon; }
 static int bzero_flag = 1;
 
 /* ---- the beam ---- */
@@ -212,6 +214,21 @@ int chip_irq_level(void)
     return 0;
 }
 
+/* WHDLoad mode: the blit takes its time (whd_chips.c); 1 = BLIT comes later */
+int (*g_blit_hook)(uint32_t cycles);
+int (*g_blit_busy)(void);
+uint16_t (*g_input_rd)(uint32_t reg);       /* WHDLoad mode: JOY0DAT, JOY1DAT, POTGOR (whd_input.c) */
+
+/* CPU cycles a blit takes: memory cycles a word by the channels in use
+ * (Hardware Reference Manual, the blitter's cycle chart), 2 CPU cycles
+ * each; a line, 4 memory cycles a dot */
+static uint32_t blit_cycles(uint16_t con0, uint16_t con1, int w, int h)
+{
+    static const uint8_t per[16] = { 2, 2, 2, 3, 3, 3, 3, 4, 2, 2, 2, 3, 3, 3, 3, 4 };   /* by USEA USEB USEC USED */
+    if (con1 & 1) return (uint32_t)h * 8 + 8;
+    return (uint32_t)w * (uint32_t)h * per[(con0 >> 8) & 15] * 2 + 8;
+}
+
 static void blit(int w, int h)
 {
     if (g_chip_log)
@@ -240,6 +257,7 @@ static void blit(int w, int h)
     g_chip_in_blit = 0;
     if (on_screen) gfx_chip_end();
     on_screen = 0;
+    if (g_blit_hook && g_blit_hook(blit_cycles(con0, con1, w, h))) return;
     intreq |= 0x0040;                           /* BLIT: done */
 }
 
@@ -249,14 +267,14 @@ uint16_t chip_read16(uint32_t reg)
 {
     reg &= 0x1FE;
     switch (reg) {
-    case 0x002: return (uint16_t)(dmacon | (bzero_flag ? 0x2000 : 0));      /* DMACONR, never BBUSY */
+    case 0x002: return (uint16_t)(dmacon | (bzero_flag ? 0x2000 : 0) | (g_blit_busy && g_blit_busy() ? 0x4000 : 0));   /* DMACONR: BBUSY only in the WHDLoad mode */
     case 0x004: { uint32_t b = beam(); return (uint16_t)((ecs ? 0x2000 | (g_beam_lof ? 0x8000 : 0) : 0x2300) | (b >> 24 & 1)); }   /* VPOSR: Alice PAL (ECS Agnus PAL in the WHDLoad mode), V8 */
     case 0x006: { uint32_t b = beam(); return (uint16_t)((b >> 16 & 0xFF) << 8 | (b & 0xFF)); }   /* VHPOSR */
-    case 0x00A: case 0x00C: return 0;           /* JOY0DAT, JOY1DAT: the mouse does not move here */
+    case 0x00A: case 0x00C: return g_input_rd ? g_input_rd(reg) : 0;   /* JOY0DAT, JOY1DAT: the mouse does not move here */
     case 0x00E: return 0;                       /* CLXDAT */
     case 0x010: return adkcon;                  /* ADKCONR */
     case 0x012: case 0x014: return 0;           /* POT0DAT, POT1DAT */
-    case 0x016: return 0xFF00;                  /* POTGOR: buttons up */
+    case 0x016: return g_input_rd ? g_input_rd(reg) : 0xFF00;          /* POTGOR: buttons up */
     case 0x018: return 0x3000;                  /* SERDATR: transmit buffer empty */
     case 0x01C: return intena;                  /* INTENAR */
     case 0x01E: return intreq;                  /* INTREQR */

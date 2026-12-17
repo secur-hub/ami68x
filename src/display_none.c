@@ -35,3 +35,4 @@ int disp_save_bmp(const char *p, const uint8_t *x, int w, int h, const uint32_t 
 void disp_beep(void) {}
 int disp_present_rgb(disp_t *d, const uint32_t *p, int w, int h) { (void)d; (void)p; (void)w; (void)h; return 1; }
 int disp_save_bmp_rgb(const char *p, const uint32_t *x, int w, int h) { (void)p; (void)x; (void)w; (void)h; return 0; }
+int disp_joy(void) { return 0; }

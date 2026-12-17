@@ -493,6 +493,48 @@ int disp_message_box(const char *title, const char *text, const char **buttons, 
     return hit;
 }
 
+/* the first game controller (or joystick) plugged in: DJ_* bits */
+int disp_joy(void)
+{
+    static int inited;
+    static SDL_GameController *gc;
+    static SDL_Joystick *js;
+    if (!ok) return 0;
+    if (!inited) { inited = 1; SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK); }
+    if (gc && !SDL_GameControllerGetAttached(gc)) { SDL_GameControllerClose(gc); gc = NULL; }
+    if (js && !SDL_JoystickGetAttached(js)) { SDL_JoystickClose(js); js = NULL; }
+    if (!gc && !js) {
+        int n = SDL_NumJoysticks();
+        for (int i = 0; i < n && !gc && !js; i++) {
+            if (SDL_IsGameController(i)) gc = SDL_GameControllerOpen(i);
+            else js = SDL_JoystickOpen(i);
+        }
+        if (!gc && !js) return 0;
+    }
+    int b = 0;
+    const int dead = 16000;
+    if (gc) {
+        int x = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY);
+        if (x > dead || SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) b |= DJ_RIGHT;
+        if (x < -dead || SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) b |= DJ_LEFT;
+        if (y > dead || SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) b |= DJ_DOWN;
+        if (y < -dead || SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_UP)) b |= DJ_UP;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_A)) b |= DJ_FIRE;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_B)) b |= DJ_FIRE2;
+        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START)) b |= DJ_PLAY;
+    } else {
+        int x = SDL_JoystickNumAxes(js) > 0 ? SDL_JoystickGetAxis(js, 0) : 0, y = SDL_JoystickNumAxes(js) > 1 ? SDL_JoystickGetAxis(js, 1) : 0;
+        int hat = SDL_JoystickNumHats(js) > 0 ? SDL_JoystickGetHat(js, 0) : 0;
+        if (x > dead || (hat & SDL_HAT_RIGHT)) b |= DJ_RIGHT;
+        if (x < -dead || (hat & SDL_HAT_LEFT)) b |= DJ_LEFT;
+        if (y > dead || (hat & SDL_HAT_DOWN)) b |= DJ_DOWN;
+        if (y < -dead || (hat & SDL_HAT_UP)) b |= DJ_UP;
+        if (SDL_JoystickNumButtons(js) > 0 && SDL_JoystickGetButton(js, 0)) b |= DJ_FIRE;
+        if (SDL_JoystickNumButtons(js) > 1 && SDL_JoystickGetButton(js, 1)) b |= DJ_FIRE2;
+    }
+    return b;
+}
+
 int disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint32_t *pal)
 {
     SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_XRGB8888);

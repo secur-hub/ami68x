@@ -60,5 +60,8 @@ int     disp_message_box(const char *title, const char *text, const char **butto
 int     disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint32_t *pal);
 int     disp_save_bmp_rgb(const char *path, const uint32_t *rgb, int w, int h);
 void    disp_beep(void);
+/* the first game controller or joystick of the host, 0 if none */
+enum { DJ_RIGHT = 1, DJ_LEFT = 2, DJ_DOWN = 4, DJ_UP = 8, DJ_FIRE = 16, DJ_FIRE2 = 32, DJ_PLAY = 64 };
+int     disp_joy(void);
 
 #endif
