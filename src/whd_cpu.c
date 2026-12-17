@@ -337,6 +337,8 @@ static void protect(uint32_t a, uint32_t end)
         fatal("mprotect failed for $%08x-$%08x", a, end);
 }
 
+void whd_mem_off(uint32_t a, uint32_t end) { protect(a, end); }
+
 void whd_cpu_setup(void)
 {
     whd_t *w = &g_whd;
@@ -347,8 +349,8 @@ void whd_cpu_setup(void)
     /* fast RAM: only the tower and private data, the Slave and ExpMem */
     protect(w->priv + 0x1000, w->slave);
     uint32_t top = FAST_BASE + g_fast_size;
-    if (w->expsize) { protect(w->slave_end, w->exp); protect(w->exp + w->expsize, top); }
-    else protect(w->slave_end, top);
+    if (w->expsize && w->exp >= FAST_BASE) { protect(w->slave_end, w->exp); protect(w->exp + w->expsize, top); }
+    else protect(w->slave_end, top);                  /* ExpMem at the Kickstart's address (whd_kick.c) */
     g_exc_hook = on_exception;
     g_run_hook = on_block;
     g_fault_hook = on_fault;

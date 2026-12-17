@@ -17,6 +17,7 @@
 #     tests/whd/audio.s for Paula's ADKCON and filter (tests/wavmod.py),
 #     tests/whd/protect.s for resload_Protect* (the host's pages as the MMU),
 #     tests/whd/aga.s for the AGA chips (and display.s again with AGA),
+#     tests/whd/kick.s for kickemu, on images made by tests/whdkick.py,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo "skip: whd (no python3)"; exit 0; }
@@ -244,6 +245,42 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd display.s Custom1=$n AGA (the OCS picture on AGA)"
         else echo "FAIL whd display.s Custom1=$n AGA (exit $rc): $got"; echo "$out"; status=1; fi
     done
+    # kickemu: kick.s on images by tests/whdkick.py (not a Kickstart); by name, by CRC16,
+    # word-swapped, encrypted with rom.key; the cases that must stop it; then the
+    # Workbench's DEVS:Kickstarts, on the host and on an HDF, given to the game
+    cp tests/whd/kick.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o kick.slave kick.s >/dev/null \
+              && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -DOLD=1 -o kickold.slave kick.s >/dev/null); then
+        echo "FAIL whd kick.s: vasm"; status=1
+    else
+        mkdir -p "$W/home"
+        for t in "kick.slave|plain kick34005.A500|0|" "kickold.slave|plain kick34005.A500|0|" \
+                 "kick.slave|plain amiga-os-130.rom|0|" "kick.slave|swapped kick34005.A500|0|" \
+                 "kick.slave|encrypted amiga-os-130.rom rom.key|0|" "kickold.slave|encrypted kick34005.A500|133|rom.key is missing" \
+                 "kick.slave|other kick34005.A500|134|has CRC16 \$BEEF, the Slave wants \$C0DE" \
+                 "kick.slave|none|133|kick00000.none (CRC16 \$1234) or kick34005.A500 (CRC16 \$C0DE), 256 KB, is not in"; do
+            sl=${t%%|*}; r=${t#*|}; mk=${r%%|*}; r=${r#*|}; want=${r%%|*}; pat=${r#*|}
+            rm -rf "$W/ks"; mkdir -p "$W/ks"
+            set -- $mk
+            [ "$1" = none ] || python3 -I tests/whdkick.py "$1" "$W/ks/$2" ${3:+"$W/ks/$3"}
+            out=$(cd "$W" && HOME="$W/home" AMI68X_KICKSTARTS="$W/ks" AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload $sl 2>&1); rc=$?
+            ok=1; [ -z "$pat" ] || case "$out" in *"$pat"*) ;; *) ok=0 ;; esac
+            if [ $rc = "$want" ] && [ $ok = 1 ]; then echo "ok   whd kick.s $sl, $mk (exit $rc)"
+            else echo "FAIL whd kick.s $sl, $mk (exit $rc, expected $want \"$pat\")"; echo "$out"; status=1; fi
+        done
+        mkdir -p "$W/devs/Kickstarts"
+        python3 -I tests/whdkick.py plain "$W/devs/Kickstarts/kick34005.A500"
+        rm -f "$W/k.hdf"
+        python3 tools/mkadf.py "$W/k.hdf" -n Sys --size 2097152 "$W/devs=Devs" >/dev/null
+        for t in "-A DEVS=$W/devs|$W/devs/Kickstarts/kick34005.A500" "-M DH0=k.hdf -A DEVS=DH0:Devs|/kick34005.A500"; do
+            opts=${t%%|*}; pat=${t#*|}
+            out=$(cd "$W" && HOME="$W/home" AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDTRACE=1 AMI68X_LANG=en timeout 60 "$OLDPWD/ami68x" -n $opts ./shellcmd WHDLoad Slave=kick.slave 2>&1); rc=$?
+            case "$out" in *"[whd] Kickstart "*"$pat (CRC16 \$C0DE)"*) ok=1 ;; *) ok=0 ;; esac
+            case "$out" in *TDREASON_OK*) ;; *) ok=0 ;; esac
+            if [ $rc = 0 ] && [ $ok = 1 ]; then echo "ok   whd kick.s from the Shell, DEVS:Kickstarts (${opts%% *} ...)"
+            else echo "FAIL whd kick.s from the Shell, DEVS:Kickstarts ($opts, exit $rc)"; echo "$out"; status=1; fi
+        done
+    fi
     rm -rf "$W"
 fi
 exit $status

@@ -5111,8 +5111,80 @@ static int whdl_words(char *s, const char **out, int max)
     return n;
 }
 
+typedef struct { char name[108]; int dir; } whdl_ent_t;
+typedef struct { whdl_ent_t *e; int n, cap; } whdl_list_t;
+static void whdl_list_cb(void *ud, const char *name, int dir, long long size)
+{
+    (void)size;
+    whdl_list_t *l = ud;
+    if (l->n == l->cap) { l->cap = l->cap ? 2 * l->cap : 32; l->e = realloc(l->e, (size_t)l->cap * sizeof *l->e); }
+    snprintf(l->e[l->n].name, sizeof l->e[l->n].name, "%s", name);
+    l->e[l->n++].dir = dir;
+}
+
+/* kickemu: the other ami68x looks for the Kickstart images in this
+ * Workbench's DEVS:Kickstarts too (AMI68X_KICKSTARTS, whd_kick.c); on a
+ * disk image they are copied to a host directory for each game, which
+ * that ami68x removes when it ends (AMI68X_KICKTMP): this one does not
+ * wait for it from the Shell */
+static void whdl_setenv(const char *k, const char *v)
+{
+#ifdef _WIN32
+    _putenv_s(k, v);
+#else
+    if (*v) setenv(k, v, 1); else unsetenv(k);
+#endif
+}
+
+static void whdl_kick_env(void)
+{
+    static char orig[PATH_MAX];
+    static int saved;
+    static unsigned seq;
+    if (!saved) {
+        const char *o = getenv("AMI68X_KICKSTARTS");
+        snprintf(orig, sizeof orig, "%s", o ? o : "");
+        saved = 1;
+    }
+    char dir[PATH_MAX] = "";
+    int copied = 0;
+    char *h = amiga_to_host("DEVS:Kickstarts", cur_dir_host());
+    struct stat st;
+    if (h && stat(h, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (!realpath(h, dir)) snprintf(dir, sizeof dir, "%s", h);
+    } else if (nmounts) {
+        whdl_list_t l = { 0 };
+        const char *td = getenv("TMPDIR");
+        if (dos_handler_list("DEVS:Kickstarts", whdl_list_cb, &l) > 0) {
+            snprintf(dir, sizeof dir, "%s/ami68x-kick-%ld-%u", td && *td ? td : "/tmp", (long)getpid(), seq++);
+            if (mkdir(dir, 0700) != 0) *dir = 0;
+            for (int i = 0; *dir && i < l.n; i++) {
+                if (l.e[i].dir) continue;
+                char an[300], hn[PATH_MAX + 120];
+                snprintf(an, sizeof an, "DEVS:Kickstarts/%s", l.e[i].name);
+                size_t len = 0;
+                int err = 0;
+                uint8_t *b = dos_read_file(an, &len, &err);
+                if (!b) continue;
+                snprintf(hn, sizeof hn, "%s/%s", dir, l.e[i].name);
+                FILE *f = len <= (2u << 20) ? fopen(hn, "wb") : NULL;   /* images and rom.key, not much else */
+                if (f) { if (len) fwrite(b, 1, len, f); fclose(f); }
+                free(b);
+            }
+            copied = *dir != 0;
+        }
+        free(l.e);
+    }
+    free(h);
+    char env[PATH_MAX * 2 + 8];
+    snprintf(env, sizeof env, "%s%s%s", orig, *orig && *dir ? ";" : "", dir);
+    whdl_setenv("AMI68X_KICKSTARTS", env);
+    whdl_setenv("AMI68X_KICKTMP", copied ? dir : "");
+}
+
 static void whdl_spawn(const char **args, int n, const char *cwd)
 {
+    whdl_kick_env();
     if (host_spawn_self(args, n, cwd))
         whdl_say("non riesco ad avviare un altro ami68x per il gioco", "cannot start another ami68x for the game");
 }
@@ -5143,17 +5215,6 @@ static void whdl_ajoin(char *out, size_t n, const char *dir, const char *rel)
 {
     size_t l = strlen(dir);
     snprintf(out, n, "%s%s%s", dir, !l || dir[l - 1] == ':' || !*rel ? "" : "/", rel);
-}
-
-typedef struct { char name[108]; int dir; } whdl_ent_t;
-typedef struct { whdl_ent_t *e; int n, cap; } whdl_list_t;
-static void whdl_list_cb(void *ud, const char *name, int dir, long long size)
-{
-    (void)size;
-    whdl_list_t *l = ud;
-    if (l->n == l->cap) { l->cap = l->cap ? 2 * l->cap : 32; l->e = realloc(l->e, (size_t)l->cap * sizeof *l->e); }
-    snprintf(l->e[l->n].name, sizeof l->e[l->n].name, "%s", name);
-    l->e[l->n++].dir = dir;
 }
 
 /* the drawer adir/rel copied to tmp/rel: 0, or -1 */
@@ -5275,6 +5336,7 @@ static int whdl_job_start(cpu_t *c, const char *adir, const char *icon_name, con
     av[ac++] = "--whdload";
     if (icon_name) { snprintf(icon, sizeof icon, "%s/%s.info", j->tmp, icon_name); av[ac++] = icon; }
     for (int i = 0; i < n && ac < 66; i++) av[ac++] = args[i];
+    whdl_kick_env();
     if (host_spawn_self_h(av, ac, j->tmp, &j->h)) {
         whdl_say("non riesco ad avviare un altro ami68x per il gioco", "cannot start another ami68x for the game");
         host_rm_tree(j->tmp);

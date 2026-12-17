@@ -1268,7 +1268,10 @@ tradotta inline.
    `ProtectSMC`, per chi scrive le installazioni, usano le pagine
    dell'host al posto dell'MMU. I giochi e le demo AGA (`WHDLF_ReqAGA`, o
    l'opzione `AGA`) trovano un A1200: 8 piani, `FMODE`, 256 colori a 24
-   bit, HAM8, sprite larghi.
+   bit, HAM8, sprite larghi. Gli Slave che vogliono il Kickstart (kickemu)
+   usano la ROM dell'utente, da `~/.ami68x/Kickstarts`, da
+   `AMI68X_KICKSTARTS` o dalla `DEVS:Kickstarts` del Workbench (anche quelle
+   cifrate di Amiga Forever con `rom.key`): ami68x non può darla.
 
 ## Struttura
 
@@ -1308,6 +1311,7 @@ src/whd_paula.c      WHDLoad: audio DMA della Paula, ADKCON, filtro
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)
+src/whd_kick.c       WHDLoad: kickemu, il Kickstart dell'utente all'indirizzo della ROM
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/cputime.c        cicli 68000 delle istruzioni (l'orologio del modo WHDLoad)
 src/display_sdl.c    finestre native, input e message box con SDL2

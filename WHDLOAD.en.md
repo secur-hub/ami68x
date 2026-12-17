@@ -140,7 +140,7 @@ what ami68x's WHDLoad mode will have to set up:
 | Patch lists (`resload_Patch`) | missing | format in `whdload.i` (lines 596-700) and in the autodoc |
 | Host window, keyboard, mouse | **supported** | `display_sdl.c`: `disp_present`/`disp_present_rgb` suit one frame at a time |
 | Quit (QuitKey) and restore | missing | easy if the game runs in a process of its own |
-| Kickstart / kickemu | missing | needs an original Kickstart ROM from the user |
+| Kickstart / kickemu | **supported** | with the user's ROM, at its original address, without `.RTB` (§20) |
 | AGA | **supported** | with `WHDLF_ReqAGA` or the `AGA` option (§19) |
 
 ## 4. Proposed architecture
@@ -272,7 +272,8 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | `Data=` as an LhA/Zip archive; games installed on disk images (§17) | QA tests 6300-6448, 6600, 6610; an HDF from `tools/mkadf.py` |
 | after M8 ✅ | `resload_Protect*` and `ProtectSMC` with the host's pages; `ADKCON` modulation and the LED's filter (§18) | `tests/whd/protect.s`; `tests/whd/audio.s` with the WAV measured |
 | after M8 ✅ | AGA: 8 planes, `FMODE`, the 24-bit palette, HAM8, 4+4-plane dual playfield, wide sprites and their banks (§19) | `tests/whd/aga.s`; `display.s` again on AGA |
-| later | JIT in WHDLoad mode, kickemu with the user's ROM | |
+| after M8 ✅ | kickemu: the user's Kickstart from `DEVS:Kickstarts`, at the ROM's address; `resload_LoadKick` (§20) | `tests/whd/kick.s` on images from `tests/whdkick.py` (not a Kickstart) |
+| later | JIT in WHDLoad mode | |
 
 M1-M3 need no custom chips and already give a tested subsystem. M4-M7 are
 the bulk. I propose starting with M1.
@@ -393,7 +394,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-(§15), then `AGA` (§19).
+(§15), then `AGA` (§19). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -934,3 +935,56 @@ Tests:
 - `tests/whd/display.s` with the `AGA` option: the same picture;
 - by hand (Aminet, not in this repository): TBL, "Captured Dreams" (A1200,
   1997): the HAM8 and 256-colour pictures, the titles, the music.
+
+## 20. After M8: kickemu, the user's Kickstart
+
+Code: `src/whd_kick.c`; the memory layout in `src/whd_resload.c`; the
+Workbench's launcher in `src/os_dos.c`.
+
+**What the Slave asks for.** Slaves built on `kick13.s`, `kick31.s` and
+the like (games and programs that want the operating system) name a
+Kickstart image: `ws_kickname`, `ws_kicksize`, `ws_kickcrc`, or with
+`ws_kickcrc` = −1 a table of CRC16s and names. WHDLoad loads it from
+`DEVS:Kickstarts` at the start of ExpMem and relocates it there with the
+`.RTB` file; the Slave patches it (`resload_Patch` at offsets from its
+start) and jumps to its entry (`jmp (2,a0)`).
+
+**What ami68x does.** The address space is all its own: it puts ExpMem
+where the ROM is on the Amiga ($FC0000 for 256 KB, $F80000 for 512 KB; the
+Slave's fast memory follows, past $1000000). The image runs as it is,
+without relocation and without `.RTB` files, and the Slave's patches by
+offset land on the same bytes. After a table, `ws_kickcrc` says which
+image was loaded, as in WHDLoad. `resload_LoadKick` (from older Slaves,
+before `ws_kickname`) first moves ExpMem to the ROM's address, with its
+contents.
+
+**Where it looks.** The images are the user's (Amiga Forever, or read from
+an Amiga): ami68x contains none and downloads none. The directories of
+`AMI68X_KICKSTARTS` (separated by `;`), then `~/.ami68x/Kickstarts`; a game
+started from ami68x's Workbench (double click or Shell) also gets its
+`DEVS:Kickstarts`, copied to the host if it is on a disk image (and
+removed at the end). In each directory first the name (case ignored),
+then any file of the right size with the right CRC16: so
+`amiga-os-130.rom` serves for `kick34005.A500`. Amiga Forever's encrypted
+images (`AMIROMTYPE1` and the data XORed with `rom.key`, in the same
+directory) and dumps with each word's bytes swapped are read.
+Otherwise `TDREASON_LOADKICKLOAD` (not there, or `rom.key` missing, with
+the directories looked in) or `TDREASON_LOADKICKCRC` (a file with that name
+but another CRC16).
+
+Missing: Kickstarts larger than 512 KB (CD32 with the extended ROM).
+
+Tests:
+
+- `tests/whd/kick.s` on images from `tests/whdkick.py`: 256 KB that are not
+  a Kickstart, with a CRC16 of $C0DE; the Slave asks for a table (the first
+  name is missing), checks `ws_kickcrc`, ExpMem at $FC0000, the fast memory
+  after it, then patches the image and jumps into it; the image's code
+  takes its own address with `lea (pc)` (it must be $FC0000), reads a long
+  at $FC0010 and jumps to $FC0200, where the patch brings it back to the
+  Slave. By name, by CRC16, word-swapped, encrypted with `rom.key`, and
+  with `-DOLD=1` an older Slave that calls `resload_LoadKick`; then the
+  cases that must stop it (`rom.key` missing, another CRC16, no image);
+  last from ami68x's Shell with `DEVS:` on the host and on an HDF;
+- with a real Kickstart it is not tested here: no ROM in the repository
+  nor on the test machine.

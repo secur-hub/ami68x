@@ -98,6 +98,8 @@ int whd_run(int argc, char **argv);
 #define TDREASON_ACCESSFAULT    24
 #define TDREASON_DELETEFILE     27
 #define TDREASON_DECRUNCH       30
+#define TDREASON_LOADKICKLOAD   33
+#define TDREASON_LOADKICKCRC    34
 #define TDREASON_FAILMSG        43
 #define TDREASON_PATCHCMD       50
 #define TDREASON_PATCHDEST      51
@@ -164,6 +166,13 @@ void whd_prot_hold(int on);                               /* resload at work: th
 __attribute__((noreturn)) void whd_finish(int code);         /* the end: exit code (FullChip/S checked first) */
 /* whd_cpu.c: exceptions, interrupts, access faults, FullChip/S (M4) */
 void whd_cpu_setup(void);
+void whd_mem_off(uint32_t a, uint32_t end);                  /* [a, end) no longer accessible (whole pages) */
+/* kickemu (whd_kick.c): ExpMem at the ROM's address, the user's image there */
+uint32_t whd_kick_base(uint32_t size);                       /* $FC0000, $F80000; 0: no such ROM */
+void whd_kick_setup(void);
+void whd_kick_init(void);                                    /* at the start: AMI68X_KICKTMP removed at the end */
+void whd_move_expmem(uint32_t base);
+int  whd_LoadKick(struct cpu *c);
 int  whd_fullchip_check(void);                               /* 1 = changed (message printed) */
 int  whd_code_ok(uint32_t pc);
 int  whd_wait_irq(struct cpu *c);                            /* STOP: 1 when an interrupt may have come */

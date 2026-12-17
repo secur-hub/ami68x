@@ -125,7 +125,8 @@ void whd_abort(uint32_t reason, uint32_t primary, uint32_t secondary)
 void whd_fail(uint32_t reason, const char *fmt, ...)
 {
     va_list ap;
-    fprintf(stderr, "WHDLoad: TDREASON_%s: resload_%s: ", reason_name(reason), g_whd.fn ? g_whd.fn : "?");
+    if (g_whd.fn) fprintf(stderr, "WHDLoad: TDREASON_%s: resload_%s: ", reason_name(reason), g_whd.fn);
+    else fprintf(stderr, "WHDLoad: TDREASON_%s: ", reason_name(reason));      /* before the Slave runs */
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
@@ -503,13 +504,26 @@ static int r_Install(cpu_t *c)
 static int r_later(cpu_t *c)
 {
     static const struct { const char *fn, *ms; } m[] = {
-        { "LoadKick", "Kickstart" }, { "Delta", "WDelta" },
+        { "Delta", "WDelta" },
     };
     char what[64];
     snprintf(what, sizeof what, "resload_%s", g_whd.fn);
     for (size_t i = 0; i < sizeof m / sizeof *m; i++)
         if (!strcmp(m[i].fn, g_whd.fn)) not_yet(what, m[i].ms);
     not_yet(what, "?");
+}
+
+/* resload_LoadKick: ExpMem moves to the Kickstart's address, its contents
+ * with it; the old place is no longer accessible */
+void whd_move_expmem(uint32_t base)
+{
+    whd_t *w = &g_whd;
+    uint32_t n = (w->expsize + 0xFFF) & ~0xFFFu;
+    mem_map(base, n);
+    memcpy(H(base), H(w->exp), w->expsize);
+    whd_mem_off(w->exp, w->exp + n);
+    w->exp = base;
+    wr32_raw(w->slave + 32, base);                 /* ws_ExpMem */
 }
 
 static int r_ProtectRead(cpu_t *c) { return whd_Protect(c, 1); }
@@ -522,7 +536,7 @@ static const rfn fns[T_COUNT] = {
     r_Install, r_Abort, whd_LoadFile, whd_SaveFile, r_SetCACR, whd_ListFiles, whd_Decrunch, whd_LoadFileDecrunch,
     r_FlushCache, whd_GetFileSize, whd_DiskLoad, whd_DiskLoadDev, r_CRC16, r_Control, whd_SaveFileOffset,
     r_ProtectRead, r_ProtectReadWrite, r_ProtectWrite, whd_ProtectRemove, whd_LoadFileOffset, whd_Relocate,
-    r_Delay, whd_DeleteFile, r_ProtectSMC, r_SetCPU, whd_Patch, r_later, r_later, whd_GetFileSizeDec,
+    r_Delay, whd_DeleteFile, r_ProtectSMC, r_SetCPU, whd_Patch, whd_LoadKick, r_later, whd_GetFileSizeDec,
     whd_PatchSeg, whd_Examine, whd_ExNext, r_GetCustom, r_VSNPrintF, r_Log, r_ReadJoyPort,
 };
 /* functions that keep every register (autodoc NOTEs) */
@@ -579,6 +593,7 @@ static void usage_whd(void)
         "                       [ButtonWait] [PreLoad] [NoFileCache] [NoWriteCache] [FileLog]\n"
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [AGA]\n"
+        "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
 }
@@ -652,6 +667,7 @@ int whd_run(int argc, char **argv)
     whd_t *w = &g_whd;
     const char *path = NULL, *data = NULL, *savepath = NULL, *savedir = NULL;
     w->it = host_italian();
+    whd_kick_init();
     /* an icon, as WHDLoad started from the Workbench: the current directory
        is the icon's, its tool types are the options (Slave=, Data=,
        PreLoad, ...), the other arguments come after them and win */
@@ -736,7 +752,14 @@ int whd_run(int argc, char **argv)
         return 10;
     }
     if (s->flags & WHDLF_ReqAGA) w->aga = 1;        /* the machine has the AGA chips */
-    if (s->nkick || s->kicksize) not_yet(w->it ? "l'emulazione del Kickstart (kickemu)" : "Kickstart emulation (kickemu)", "kickemu");
+    if (s->nkick) {
+        uint32_t kexp = s->has_expmem ? (uint32_t)(s->expmem < 0 ? -s->expmem : s->expmem) : 0;
+        if (!whd_kick_base(s->kicksize))
+            not_yet(w->it ? "un Kickstart più grande di 512 KB (CD32)" : "a Kickstart larger than 512 KB (CD32)", "kickemu");
+        if (kexp < s->kicksize)
+            whd_fail(TDREASON_ILLEGALARGS, w->it ? "la ExpMem ($%X) è più piccola del Kickstart ($%X)"
+                                                 : "ExpMem ($%X) is smaller than the Kickstart ($%X)", kexp, s->kicksize);
+    }
     snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
     *strrchr(w->slavedir, '/') = 0;
     if (!*w->slavedir) snprintf(w->slavedir, sizeof w->slavedir, "/");
@@ -795,11 +818,16 @@ int whd_run(int argc, char **argv)
     memcpy(H(w->slave), s->code, s->alloc_len);
     if (expsize) {
         w->exp = w->slave + slave_pages + 0x10000;     /* a gap: nothing runs from the Slave into it */
+        if (s->nkick) {                                /* kickemu: where the ROM is on the Amiga */
+            w->exp = whd_kick_base(s->kicksize);
+            mem_map(w->exp, (expsize + 0xFFF) & ~0xFFFu);
+        }
         w->expsize = expsize;
         uint32_t e = s->flags & WHDLF_ClearMem ? 0 : 0xDDDDDDDDu;
         for (uint32_t a = 0; a < expsize; a += 4) wr32_raw(w->exp + a, e);
         wr32_raw(w->slave + 32, w->exp);           /* ws_ExpMem: WHDLoad writes the address there */
     }
+    if (s->nkick) whd_kick_setup();
     chip_whd_reset(w->aga);
     whd_cpu_setup();
     whd_chips_setup();
