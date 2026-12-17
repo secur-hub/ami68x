@@ -944,7 +944,10 @@ a questi, `AGA` lo dà a tutti.
 blocchi: con `FMODE` = 3 in lowres un blocco è di 64 pixel e il DMA finisce
 il blocco dopo quello in cui cade `DDFSTOP`, così $38-$D0 prende 384 pixel
 e i programmi usano il modulo −8 per averne 320 (come sul chip). Lo
-scorrimento di `BPLCON1` arriva a 64 pixel con i bit alti.
+scorrimento di `BPLCON1` arriva a 64 pixel con i bit alti, ma non oltre un
+blocco di prelievo: con `FMODE` = 1 in lowres (32 pixel) il valore 47 vale
+15, come sul chip. Oscar mette proprio 47 in un fotogramma su due; prima
+una fascia di 31 pixel a sinistra mostrava lo sfondo al posto del livello.
 
 **I colori.** 256 registri a 24 bit: `BPLCON3` sceglie il banco di 32
 (`BANK`) e la metà bassa dei 4 bit (`LOCT`); una scrittura senza `LOCT`

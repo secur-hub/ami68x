@@ -15,6 +15,9 @@
 ;  120-149  index 37 with BPLAM $C8: 237         $00FF00
 ;  150-179  dual playfield, playfield 2 colour 3 at PF2OF 16: 19  $0000FF
 ;  180-209  index 0, sprite 0 from lores $C1, 32 pixels: 49  $FFFF00
+;  220-249  index 37 fetched 16 bits (FMODE 0) with BPLCON1 $0C00: the
+;           scroll bits PF1H6-7 are beyond a fetch unit and do nothing, so
+;           the row starts at the window's left edge   $112233
 ; A wrong DENISEID ends it with TDREASON_FAILMSG. Built with -DNOREQ=1 it
 ; has no ReqAGA, as Slaves older than ws_Version 13: the "AGA" in its name
 ; is what gives it the AGA chips.
@@ -167,7 +170,9 @@ rows	dc.w	0,30,37,37
 	dc.w	90,30,5<<2,(63<<2)|2	; HAM8: colour 5, then red to 63
 	dc.w	120,30,37,37
 	dc.w	150,30,$0a,$0a		; planes 2 and 4: playfield 2, colour 3
-	dc.w	180,76,0,0
+	dc.w	180,40,0,0
+	dc.w	220,30,37,37
+	dc.w	250,6,0,0
 	dc.w	0,0,0,0
 
 colours	dc.w	1,5,$123,$123		; index 37
@@ -197,6 +202,7 @@ coplist	dc.w	$e0,PLANES>>16,$e2,PLANES&$ffff
 	dc.w	$138,0,$13a,NULLSPR
 	dc.w	$13c,0,$13e,NULLSPR
 	dc.w	$100,$0211		; BPLCON0: 8 planes (BPU3), COLOR, ECSENA
+	dc.w	$102,$0000		; BPLCON1
 	dc.w	$104,$0024		; BPLCON2: sprites in front
 	dc.w	$10c,$0011		; BPLCON4
 	dc.w	$1fc,$0007		; FMODE: bitplanes 64 bits, sprites 32 pixels
@@ -213,6 +219,10 @@ coplist	dc.w	$e0,PLANES>>16,$e2,PLANES&$ffff
 	dc.w	$100,$0211
 	dc.w	$106,$0c00
 	dc.w	$10c,$0031
+	dc.w	$ffdf,$fffe		; row 220 (line $108): 16-bit fetches
+	dc.w	$0801,$fffe
+	dc.w	$1fc,$0000		; FMODE 0: a fetch unit of 16 pixels
+	dc.w	$102,$0c00		; BPLCON1: PF1H6-7, 48 pixels on a fetch of 64
 	dc.w	$ffff,$fffe		; the end
 coplist_end
 

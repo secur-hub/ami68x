@@ -351,7 +351,11 @@ static void render_line(int line)
         for (int p = 0; p < bpu; p++) {
             uint32_t pt = (uint32_t)REG(0x0E0 + p * 4) << 16 | (REG(0x0E2 + p * 4) & 0xFFFE);
             int scroll = (p & 1) ? (con1 >> 4) & 15 : con1 & 15;           /* odd planes (1, 3, 5, 7): PF1 */
-            if (aga) scroll |= ((p & 1) ? (con1 >> 14) & 3 : (con1 >> 10) & 3) << 4;   /* AGA: 64 pixels */
+            if (aga) {                                  /* AGA: up to 64 pixels, but no more than a fetch unit */
+                scroll |= ((p & 1) ? (con1 >> 14) & 3 : (con1 >> 10) & 3) << 4;
+                int unit = 16 * fw >> res;              /* lores pixels a fetch: FMODE 1 lores 32, so 47 is 15 */
+                scroll &= (unit < 16 ? 16 : unit) - 1;
+            }
             int x = (first + scroll - vx0) * lpx;                           /* picture position */
             int pw = lpx >> res;                       /* picture pixels a pixel: 0 = one in two (super hires at 15 kHz) */
             for (int w = 0; w < words; w++) {

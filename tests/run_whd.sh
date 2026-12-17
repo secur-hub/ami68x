@@ -231,15 +231,15 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         done
     fi
     # AGA: aga.s (8 planes, FMODE, the 24-bit palette, HAM8, BPLAM, PF2OF, sprite banks
-    # and 32 pixels), then display.s on the AGA chips: its OCS picture unchanged
+    # and 32 pixels, BPLCON1 within a fetch unit), then display.s on the AGA chips: its OCS picture unchanged
     cp tests/whd/aga.s "$W"/
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o aga.slave aga.s >/dev/null); then
         echo "FAIL whd aga.s: vasm"; status=1
     else
         rm -f "$W/shot.bmp"
         out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload aga.slave 2>&1); rc=$?
-        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,52=112233 100,112=ADBECF 100,172=FF0000 40,232=445566 100,232=FC5566 100,292=00FF00 10,292=000000 100,352=0000FF 202,412=FFFF00 212,412=FFFF00 100,412=000000 2>&1)
-        if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd aga.s (AGA: FMODE, palette, HAM8, BPLAM, PF2OF, sprites)"
+        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 100,52=112233 100,112=ADBECF 100,172=FF0000 40,232=445566 100,232=FC5566 100,292=00FF00 10,292=000000 100,352=0000FF 202,412=FFFF00 212,412=FFFF00 100,412=000000 40,492=112233 60,492=112233 300,492=112233 40,470=000000 2>&1)
+        if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd aga.s (AGA: FMODE, palette, HAM8, BPLAM, PF2OF, sprites, scroll)"
         else echo "FAIL whd aga.s (exit $rc): $got"; echo "$out"; status=1; fi
         # without ReqAGA, as old Slaves: the "AGA" in its name gives the AGA chips; ECS takes them away
         if (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -DNOREQ=1 -o noreq.slave aga.s >/dev/null); then

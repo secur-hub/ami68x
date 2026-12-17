@@ -932,7 +932,10 @@ takes AGA away from these too, `AGA` gives it to all.
 blocks: with `FMODE` = 3 in lores a block is 64 pixels and the DMA ends
 the block after the one `DDFSTOP` falls in, so $38-$D0 takes 384 pixels
 and programs use a modulo of −8 to get 320 (as on the chip). `BPLCON1`'s
-scroll reaches 64 pixels with the high bits.
+scroll reaches 64 pixels with the high bits, but no further than a fetch
+block: with `FMODE` = 1 in lores (32 pixels) the value 47 is 15, as on the
+chip. Oscar writes just 47 in every other frame; before, a 31-pixel strip
+on the left showed the background instead of the level.
 
 **The colours.** 256 24-bit registers: `BPLCON3` picks the bank of 32
 (`BANK`) and the low half of the 4 bits (`LOCT`); a write without `LOCT`
