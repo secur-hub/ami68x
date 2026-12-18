@@ -416,7 +416,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         rm -f "$W/steady.ami68x"
         # Filter= and Fit=: the default, ~/.ami68x/whdload.prefs, an option over it, a wrong value;
         # only the window changes: the frame is the same
-        for k in "the default||Filter=CRT Fit=Stretch|" "whdload.prefs||Filter=Soft Fit=Zoom|Filter=Soft" \
+        for k in "the default||Filter=Super Fit=Stretch|" "whdload.prefs||Filter=Soft Fit=Zoom|Filter=Soft" \
                  "an option over whdload.prefs|Filter=Smooth|Filter=Smooth Fit=Zoom|Filter=Soft" \
                  "the options|Filter=sharp Fit=frame|Filter=Sharp Fit=Frame|" "a wrong value|Filter=Blur|usage|"; do
             IFS='|'; set -- $k; unset IFS

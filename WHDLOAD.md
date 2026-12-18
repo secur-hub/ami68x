@@ -1339,7 +1339,7 @@ refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 
 In cima alla finestra del gioco c'è una barra con sei pulsanti:
 **Salva stato**, **Carica stato**, **Schermo intero (F12)**, il filtro e
-il formato dell'immagine, **Filtro: CRT** e **Formato: pieno** (§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
+il formato dell'immagine, **Filtro: super** e **Formato: pieno** (§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
 (Turbo)** (§26); un settimo, **Colori: originali** / **Colori: fermi**,
 compare per i giochi che fanno lampeggiare un colore degli sprite (§27).
 In una finestra stretta la barra va su più righe. In schermo
@@ -1542,15 +1542,29 @@ pieno / originale / zoom**; di base *pieno*):
   più larghi; nella finestra, che ha già la forma del quadro, quasi non
   si vede).
 
-**Il filtro** (`Filter=CRT|Smooth|Soft|Sharp`, il pulsante **Filtro:
-CRT / liscio / morbido / nitido**; di base *CRT*):
+**Il filtro** (`Filter=Super|CRT|Sharp|Smooth|Soft`, il pulsante
+**Filtro: super / CRT / nitido / liscio / morbido**; di base *super*):
 
+- *super*, il predefinito: una via di mezzo fra morbido, liscio e nitido
+  (`super_make` in `src/display_sdl.c`). Sui pixel dell'immagine (quelli
+  lores quando ogni pixel è largo due), una riga per riga del gioco:
+  1. il dithering si fonde, come su un televisore: un pixel di una
+     scacchiera (i quattro vicini di un colore, le diagonali del suo), di
+     colonne alterne o di righe alterne (gli stessi cinque in fila e le
+     righe o colonne accanto) prende metà del colore dei vicini. Una riga
+     di testo spessa un pixel non è nessuna di queste e resta netta;
+  2. Scale2x a metà forza: un angolo dove due vicini sono uguali prende
+     metà del loro colore, non tutto, così gli scalini si ammorbidiscono
+     senza diventare bolle tonde; i confronti sono sui colori del gioco,
+     quindi una scacchiera non sembra un bordo;
+  3. la GPU lo ingrandisce di un numero intero con il più vicino e poi lo
+     scala in modo lineare dove va, come nitido: bordi puliti.
 - *nitido*: ogni pixel ingrandito di un numero intero di
   volte con il più vicino, fino ad avere almeno la misura di dove va, poi
   scalato lì in modo lineare (una texture di destinazione della GPU):
   pixel quadrati con bordi netti, e nessuna colonna più larga delle altre
   quando la misura non è un multiplo. Lo fa la GPU;
-- *CRT*, il predefinito: le righe e la morbidezza di un televisore. Ogni riga del gioco
+- *CRT*: le righe e la morbidezza di un televisore. Ogni riga del gioco
   diventa da 2 a 6 righe, quante ne stanno nell'altezza: chiare al centro
   (1 - 0,25 t²) e una scura in basso, più chiara dove la riga è luminosa
   (il fascio di elettroni è più largo), tutto un po' più luminoso (x1,2).
@@ -1561,12 +1575,13 @@ CRT / liscio / morbido / nitido**; di base *CRT*):
 - *liscio*: i bordi dei pixel arrotondati con Scale2x (EPX: un pixel
   diventa quattro, e un angolo prende il colore di due vicini che sono
   uguali), due volte per un'immagine lores, una per una hires; i colori
-  restano quelli del gioco. Va bene con i contorni netti; sulle immagini
-  molto retinate fa dei disegnini. Lo fa la CPU (`smooth_make`);
+  restano quelli del gioco. Arrotonda molto: va bene con i contorni netti,
+  sulle immagini molto retinate fa dei disegnini. Lo fa la CPU
+  (`smooth_make`);
 - *morbido*: scalato in modo lineare, sfumato, com'era prima.
 
 Il costo, misurato qui per un'immagine di 640 x 500: CRT da 0,8 a 1 ms a
-fotogramma, liscio 2,4 ms, su 20 ms di un fotogramma PAL; nitido e
+fotogramma, super 1,3 ms, liscio 2,4 ms, su 20 ms di un fotogramma PAL; nitido e
 morbido solo la GPU. Il gioco non rallenta.
 
 Il mouse segue la parte mostrata: le posizioni nella finestra tornano
@@ -1583,7 +1598,7 @@ sceglie nella finestra, poi `F12`.
 messaggio che non entra nell'ultima riga compare su una striscia scura
 in fondo all'immagine.
 
-Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (CRT,
+Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (super,
 pieno), con un `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), con
 `Filter=Smooth` sopra il file, con `Filter=sharp Fit=frame`, e con un valore
 sbagliato (l'uso, uscita 20); il fotogramma 50 è sempre lo stesso. A mano:

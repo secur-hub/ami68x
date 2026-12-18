@@ -1319,7 +1319,7 @@ log of the presents.
 
 At the top of the game's window there is a bar with six buttons:
 **Save state**, **Load state**, **Full screen (F12)**, the picture's
-filter and fit, **Filter: CRT** and **Fit: stretch** (§28), and the
+filter and fit, **Filter: super** and **Fit: stretch** (§28), and the
 CPU's speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26); a
 seventh, **Colours: original** / **Colours: steady**, appears for games
 that make a sprite colour pulse (§27). In a narrow window the bar goes
@@ -1518,15 +1518,29 @@ zoom**; *stretch* by default):
   window or screen, without bars (on a 16:9 the pixels become wider; in
   the window, which already has the frame's shape, it hardly shows).
 
-**The filter** (`Filter=CRT|Smooth|Soft|Sharp`, the button **Filter:
-CRT / smooth / soft / sharp**; *CRT* by default):
+**The filter** (`Filter=Super|CRT|Sharp|Smooth|Soft`, the button
+**Filter: super / CRT / sharp / smooth / soft**; *super* by default):
 
+- *super*, the default: halfway between soft, smooth and sharp
+  (`super_make` in `src/display_sdl.c`). On the picture's own pixels
+  (lores ones when every pixel is two wide), a row a line of the game:
+  1. the dithering melts, as on a television: a pixel of a checkerboard
+     (its four neighbours one colour, its diagonals its own), of
+     alternate columns or of alternate lines (the same five in a row and
+     the rows or columns beside) takes half its neighbours' colour. A line
+     of text one pixel thick is none of these, and stays sharp;
+  2. Scale2x at half strength: a corner where two neighbours agree takes
+     half their colour, not all of it, so stairs soften without becoming
+     round blobs; the tests are on the game's colours, so a checkerboard
+     is not taken for edges;
+  3. the GPU makes it bigger by whole numbers with the nearest, then
+     scales it linearly where it goes, as sharp: clean edges.
 - *sharp*: each pixel made bigger a whole number of times
   with the nearest, until it is at least as big as where it goes, then
   scaled there linearly (a render target texture on the GPU): square
   pixels with clean edges, and no column wider than the others when the
   size is not a multiple. The GPU does it;
-- *CRT*, the default: a television's lines and softness. Each line of the game becomes
+- *CRT*: a television's lines and softness. Each line of the game becomes
   2 to 6 rows, as many as fit in the height: bright in the middle
   (1 - 0.25 t²) and a dark one at the bottom, lighter where the line is
   bright (the electron beam is wider), all a little brighter (x1.2).
@@ -1537,12 +1551,12 @@ CRT / smooth / soft / sharp**; *CRT* by default):
 - *smooth*: the pixels' stairs rounded with Scale2x (EPX: a pixel becomes
   four, and a corner takes the colour of two neighbours that agree),
   twice for a lores picture, once for a hires one; the colours stay the
-  game's. It suits clean outlines; on heavily dithered pictures it makes
-  little patterns. The CPU does it (`smooth_make`);
+  game's. It rounds a lot: it suits clean outlines, on heavily dithered
+  pictures it makes little patterns. The CPU does it (`smooth_make`);
 - *soft*: scaled linearly, blurred, as before.
 
 The cost, measured here for a 640 x 500 picture: CRT 0.8 to 1 ms a
-frame, smooth 2.4 ms, out of the 20 ms of a PAL frame; sharp and soft
+frame, super 1.3 ms, smooth 2.4 ms, out of the 20 ms of a PAL frame; sharp and soft
 only the GPU. The game does not slow down.
 
 The mouse follows the part shown: positions in the window go back to
@@ -1559,7 +1573,7 @@ choose in the window, then `F12`.
 that does not fit in the last row shows on a dark strip at the bottom of
 the picture.
 
-Test: `tests/run_whd.sh` runs `steady.slave` without options (CRT,
+Test: `tests/run_whd.sh` runs `steady.slave` without options (super,
 stretch), with a `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), with
 `Filter=Smooth` over the file, with `Filter=sharp Fit=frame`, and with a
 wrong value (the usage, exit 20); frame 50 is always the same. By hand:

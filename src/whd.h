@@ -157,7 +157,7 @@ typedef struct {
     int      turbo_fast;             /* the speed of Turbo when it is on: the option's, else 4 */
     int      steady;                 /* SteadyColors: the picture does not take a sprite colour's cycle (whd_display.c) */
     int      steady_opt;             /* the option SteadyColors or NoSteadyColors was given: the .ami68x file does not count */
-    int      filter;                 /* the picture's filter: 0 soft, 1 sharp, 2 CRT (the default), 3 smooth (DISP_SOFT..) */
+    int      filter;                 /* the picture's filter: 0 soft, 1 sharp, 2 CRT, 3 smooth, 4 super (the default; DISP_SOFT..) */
     int      fit;                    /* 0 the whole frame, 1 zoomed on the game's picture, 2 that stretched over the window (the default) */
     int      filter_opt, fit_opt;    /* the options Filter= and Fit= were given: ~/.ami68x/whdload.prefs does not count */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */

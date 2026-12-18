@@ -46,6 +46,8 @@ struct disp {
     SDL_Rect src;                      /* the part shown by the last present */
     SDL_Texture *tex2;                 /* the picture made bigger: nearest (sharp), CRT lines, Scale2x */
     int t2w, t2h, t2target;
+    SDL_Texture *tex3;                 /* super: tex2 made bigger by whole numbers, nearest */
+    int t3w, t3h;
     uint32_t *buf, *buf2;              /* the filters made by the CPU */
     size_t bufn, buf2n;
     int maxtex;                        /* the renderer's largest texture */
@@ -329,6 +331,7 @@ void disp_close(disp_t *d)
     if (d->tex) SDL_DestroyTexture(d->tex);
     if (d->font) SDL_DestroyTexture(d->font);
     if (d->tex2) SDL_DestroyTexture(d->tex2);
+    if (d->tex3) SDL_DestroyTexture(d->tex3);
     free(d->buf); free(d->buf2);
     if (d->ren) SDL_DestroyRenderer(d->ren);
     SDL_DestroyWindow(d->win);
@@ -575,22 +578,116 @@ static int smooth_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
 }
 
 /* sharp: each pixel made a whole number of pixels bigger, nearest, until
- * the picture is at least as big as where it goes, then scaled there
- * linearly: square pixels with clean edges, and no pixel wider than its
- * neighbour at sizes that are not a multiple */
-static int sharp_draw(disp_t *d, SDL_Rect sr, SDL_Rect to)
+ * the picture is at least as big as where it goes (into the render target
+ * *t, *tw x *th), then scaled there linearly: square pixels with clean
+ * edges, and no pixel wider than its neighbour at sizes that are not a
+ * multiple. NULL: draw src itself (nearest) */
+static SDL_Texture *sharp_up(disp_t *d, SDL_Texture *src, SDL_Rect sr, SDL_Rect to, SDL_Texture **t, int *tw, int *th)
 {
     int nx = (to.w + sr.w - 1) / sr.w, ny = (to.h + sr.h - 1) / sr.h;
     if (nx < 1) nx = 1;
     if (ny < 1) ny = 1;
     while (nx > 1 && sr.w * nx > d->maxtex) nx--;
     while (ny > 1 && sr.h * ny > d->maxtex) ny--;
-    SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeNearest);
-    if ((to.w == sr.w * nx && to.h == sr.h * ny) || !SDL_RenderTargetSupported(d->ren)
-        || !tex2_get(d, sr.w * nx, sr.h * ny, 1)) return 0;
-    if (SDL_SetRenderTarget(d->ren, d->tex2)) return 0;
-    SDL_RenderCopy(d->ren, d->tex, &sr, NULL);
+    SDL_SetTextureScaleMode(src, SDL_ScaleModeNearest);
+    if ((to.w == sr.w * nx && to.h == sr.h * ny) || !SDL_RenderTargetSupported(d->ren)) return NULL;
+    if (!*t || *tw != sr.w * nx || *th != sr.h * ny) {
+        if (*t) SDL_DestroyTexture(*t);
+        *t = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, sr.w * nx, sr.h * ny);
+        *tw = sr.w * nx; *th = sr.h * ny;
+        if (!*t) return NULL;
+        SDL_SetTextureScaleMode(*t, SDL_ScaleModeLinear);
+    }
+    if (SDL_SetRenderTarget(d->ren, *t)) return NULL;
+    SDL_RenderCopy(d->ren, src, &sr, NULL);
     SDL_SetRenderTarget(d->ren, NULL);
+    return *t;
+}
+
+static int sharp_draw(disp_t *d, SDL_Rect sr, SDL_Rect to)
+{
+    if (d->tex2 && !d->t2target) { SDL_DestroyTexture(d->tex2); d->tex2 = NULL; }
+    d->t2target = 1;
+    return sharp_up(d, d->tex, sr, to, &d->tex2, &d->t2w, &d->t2h) != NULL;
+}
+
+static inline uint32_t mix2(uint32_t a, uint32_t b)       /* half and half */
+{
+    return ((a & 0xFEFEFE) >> 1) + ((b & 0xFEFEFE) >> 1) + (a & b & 0x010101);
+}
+
+/* super: between soft, smooth and sharp. At the picture's own pixels
+ * (lores ones when every pixel is two wide), a line a row:
+ * 1. the dithering melts, as on a TV: a pixel of a checkerboard (its four
+ *    neighbours one colour, its diagonals its own), of alternate columns
+ *    or of alternate lines (the same five across or down and the rows or
+ *    columns beside), takes half its neighbours' colour. A line of text one
+ *    pixel thick is none of these, and stays sharp;
+ * 2. Scale2x at half strength: a corner where two neighbours agree takes
+ *    half their colour, not all of it, so stairs soften without becoming
+ *    round blobs, and the tests are on the game's colours, so a
+ *    checkerboard is not taken for edges;
+ * 3. the GPU makes it bigger by whole numbers, nearest, then scales it
+ *    linearly where it goes (as sharp): clean edges. */
+static int super_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
+{
+    int rpl = d->rpl, L = sr.h / rpl;
+    if (L < 1) L = 1;
+    int lores = !(sr.x & 1) && sr.w >= 2;
+    for (int l = 0; l < L && lores; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        for (int x = 0; x + 1 < sr.w; x += 2) if (row[x] != row[x + 1]) { lores = 0; break; }
+    }
+    int bw = lores ? sr.w / 2 : sr.w, W = bw * 2, H = L * 2;
+    if (W > d->maxtex || H > d->maxtex) return 0;
+    size_t nb = (size_t)bw * L;
+    uint32_t *a = buf_get(&d->buf2, &d->buf2n, nb * 2);
+    uint32_t *o = buf_get(&d->buf, &d->bufn, (size_t)W * H);
+    if (!a || !o) return 0;
+    uint32_t *m = a + nb;                            /* a the game's pixels, m with the dithering melted */
+    for (int l = 0; l < L; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        uint32_t *t = a + (size_t)l * bw;
+        if (lores) for (int x = 0; x < bw; x++) t[x] = row[2 * x];
+        else memcpy(t, row, (size_t)bw * 4);
+    }
+    memcpy(m, a, nb * 4);
+#define A(x, y) a[(size_t)(y) * bw + (x)]
+    for (int y = 2; y < L - 2; y++)
+        for (int x = 2; x < bw - 2; x++) {
+            uint32_t C = A(x, y), Lf = A(x - 1, y), Rt = A(x + 1, y), U = A(x, y - 1), D = A(x, y + 1);
+            uint32_t n = C;
+            if (Lf == Rt && U == D && Lf == U && Lf != C) {                       /* a checkerboard */
+                if ((A(x - 1, y - 1) == C || A(x + 1, y + 1) == C) && (A(x + 1, y - 1) == C || A(x - 1, y + 1) == C)) n = Lf;
+            } else if (Lf == Rt && Lf != C && U == C && D == C && A(x - 2, y) == C && A(x + 2, y) == C
+                       && A(x - 1, y - 1) == Lf && A(x + 1, y - 1) == Lf && A(x - 1, y + 1) == Lf && A(x + 1, y + 1) == Lf) {
+                n = Lf;                                                            /* alternate columns */
+            } else if (U == D && U != C && Lf == C && Rt == C && A(x, y - 2) == C && A(x, y + 2) == C
+                       && A(x - 1, y - 1) == U && A(x + 1, y - 1) == U && A(x - 1, y + 1) == U && A(x + 1, y + 1) == U) {
+                n = U;                                                             /* alternate lines */
+            }
+            if (n != C) m[(size_t)y * bw + x] = mix2(C, n);
+        }
+    for (int y = 0; y < L; y++) {
+        uint32_t *o0 = o + (size_t)y * 2 * W, *o1 = o0 + W;
+        for (int x = 0; x < bw; x++) {
+            uint32_t E = A(x, y), B = y ? A(x, y - 1) : E, Hh = y < L - 1 ? A(x, y + 1) : E;
+            uint32_t Dd = x ? A(x - 1, y) : E, F = x < bw - 1 ? A(x + 1, y) : E;
+            uint32_t e = m[(size_t)y * bw + x];
+            uint32_t c0 = e, c1 = e, c2 = e, c3 = e;
+            if (B != Hh && Dd != F) {
+                if (Dd == B) c0 = mix2(e, m[(size_t)y * bw + x - 1]);
+                if (B == F) c1 = mix2(e, m[(size_t)y * bw + x + 1]);
+                if (Dd == Hh) c2 = mix2(e, m[(size_t)y * bw + x - 1]);
+                if (Hh == F) c3 = mix2(e, m[(size_t)y * bw + x + 1]);
+            }
+            o0[2 * x] = c0; o0[2 * x + 1] = c1; o1[2 * x] = c2; o1[2 * x + 1] = c3;
+        }
+    }
+#undef A
+    if (d->tex2 && d->t2target) { SDL_DestroyTexture(d->tex2); d->tex2 = NULL; }
+    if (!tex2_get(d, W, H, 0)) return 0;
+    SDL_UpdateTexture(d->tex2, NULL, o, W * 4);
     return 1;
 }
 
@@ -638,12 +735,18 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
         if (d->tex) {
             int made = 0;
             if (d->filter == DISP_SHARP) made = sharp_draw(d, sr, to);
-            else if (d->filter == DISP_CRT || d->filter == DISP_SMOOTH) {
+            else if (d->filter == DISP_CRT || d->filter == DISP_SMOOTH || d->filter == DISP_SUPER) {
                 made = !rgb && d->tex2 && !d->t2target;              /* the same frame again: as made last time */
-                if (rgb) made = d->filter == DISP_CRT ? crt_make(d, rgb, w, sr, to.h) : smooth_make(d, rgb, w, sr);
+                if (rgb) made = d->filter == DISP_CRT ? crt_make(d, rgb, w, sr, to.h)
+                              : d->filter == DISP_SMOOTH ? smooth_make(d, rgb, w, sr) : super_make(d, rgb, w, sr);
             }
             if (made) { t = d->tex2; from = NULL; }
             else if (d->filter != DISP_SHARP) SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeLinear);   /* sharp: nearest */
+            if (made && d->filter == DISP_SUPER) {                   /* then as sharp */
+                SDL_Rect all = { 0, 0, d->t2w, d->t2h };
+                SDL_Texture *up = sharp_up(d, d->tex2, all, to, &d->tex3, &d->t3w, &d->t3h);
+                if (up) t = up;
+            }
         }
         SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
         SDL_RenderClear(d->ren);

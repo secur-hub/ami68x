@@ -68,9 +68,9 @@ ricorda per ogni gioco, in un file accanto allo Slave
 sfondo insieme al puntatore (in Monkey Island, come su un Amiga, i pixel
 di un colore della stanza pulsano con il cursore) compare anche
 **Colori: originali**, che passa a **Colori: fermi**. **Filtro** sceglie
-come si vede l'immagine: *CRT* (il predefinito: le righe e la morbidezza
-di un televisore, il dithering si fonde come su un Amiga attaccato alla
-TV), *nitido* (pixel netti), *liscio* (i bordi dei pixel arrotondati,
+come si vede l'immagine: *super* (il predefinito: il dithering fuso, gli
+scalini dei pixel ammorbiditi ma non arrotondati, i bordi netti), *CRT*
+(le righe e la morbidezza di un televisore), *nitido* (pixel netti), *liscio* (i bordi dei pixel arrotondati,
 Scale2x) e *morbido* (sfumato); **Formato** sceglie quanto ne occupa lo
 schermo: *pieno* (il predefinito: l'immagine del gioco su tutto lo
 schermo, senza bordo né bande), *originale* (tutto il quadro, con il
@@ -86,6 +86,8 @@ il gioco continua. A schermo intero la barra sparisce.
 
 ![I quattro filtri su Cannon Fodder CD32, a 1920 x 1080: nitido, CRT, liscio, morbido](docs/whd-filtri.png)
 
+![Oscar AGA: super, liscio, nitido, morbido](docs/whd-super.png)
+
 | Tasto | Cosa fa |
 |---|---|
 | `F12` o `Alt+Invio` | schermo intero (a 50 Hz, se il monitor lo permette) e ritorno alla finestra |
@@ -98,7 +100,7 @@ il gioco continua. A schermo intero la barra sparisce.
 **Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
 `ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
 `PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `Turbo` o `Turbo=2`...`8`
-(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` e
+(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Super|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` e
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
 un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
 

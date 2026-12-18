@@ -90,9 +90,11 @@ non serve e non è incluso; i chip dell'Amiga sono emulati per loro.
   Monkey Island: i pixel di un colore della stanza lampeggiano con il
   puntatore, come su un Amiga; il pulsante Colori: fermi li tiene fermi
   (anche questo si ricorda nel file .ami68x).
-  Il pulsante Filtro cambia come si vede l'immagine: CRT (il
-  predefinito: le righe e la morbidezza di un televisore, il dithering si
-  fonde come su un Amiga attaccato alla TV), nitido (pixel netti), liscio
+  Il pulsante Filtro cambia come si vede l'immagine: super (il
+  predefinito: il dithering fuso, gli scalini dei pixel ammorbiditi ma
+  non arrotondati, i bordi netti), CRT (le righe e la morbidezza di un
+  televisore, il dithering si fonde come su un Amiga attaccato alla TV),
+  nitido (pixel netti), liscio
   (i bordi dei pixel arrotondati) e morbido (sfumato). Il pulsante
   Formato: pieno (il predefinito: su tutto lo schermo, senza bande nere),
   originale (tutto il quadro, con il bordo) e zoom (solo l'immagine del

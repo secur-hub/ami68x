@@ -67,9 +67,9 @@ in a file next to the Slave (`SecretOfMonkeyIslandIt.ami68x`). For games
 that make the picture pulse with the pointer (in Monkey Island, as on an
 Amiga, the pixels of one of the room's colours pulse with the cursor)
 **Colours: original** appears too, which switches to **Colours: steady**.
-**Filter** chooses how the picture looks: *CRT* (the default: a
-television's lines and softness, the dithering melts as on an Amiga
-plugged into a TV), *sharp* (clean pixels), *smooth* (the pixels' stairs rounded,
+**Filter** chooses how the picture looks: *super* (the default: the
+dithering melted, the pixels' stairs softened but not rounded, clean
+edges), *CRT* (a television's lines and softness), *sharp* (clean pixels), *smooth* (the pixels' stairs rounded,
 Scale2x) and *soft* (blurred); **Fit** chooses how much of the screen it
 takes: *stretch* (the default: the game's picture over the whole screen,
 without border or bars), *frame* (the whole picture, with the border)
@@ -86,6 +86,8 @@ game goes on. In full screen the bar goes away.
 
 ![The four filters on Cannon Fodder CD32, at 1920 x 1080: sharp, CRT, smooth, soft](docs/whd-filtri.png)
 
+![Oscar AGA: super, smooth, sharp, soft](docs/whd-super.png)
+
 | Key | What it does |
 |---|---|
 | `F12` or `Alt+Return` | full screen (at 50 Hz, when the display allows it) and back to the window |
@@ -98,7 +100,7 @@ game goes on. In full screen the bar goes away.
 **Options**, as the icon's tool types or on the command line: `AGA` and
 `ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
 `PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `Turbo` or `Turbo=2`...`8`
-(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` and
+(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Super|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` and
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
 a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
 

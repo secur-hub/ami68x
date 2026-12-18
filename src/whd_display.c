@@ -706,8 +706,8 @@ int64_t whd_display_paced(void)
 /* the toolbar: save, load, full screen, the filter, the format, the CPU's
  * speed; the colours (SteadyColors) once the game cycles a colour of the
  * sprites, or with the option on */
-static const char *const filter_it[4] = { "morbido", "nitido", "CRT", "liscio" };
-static const char *const filter_en[4] = { "soft", "sharp", "CRT", "smooth" };
+static const char *const filter_it[5] = { "morbido", "nitido", "CRT", "liscio", "super" };
+static const char *const filter_en[5] = { "soft", "sharp", "CRT", "smooth", "super" };
 static const char *const fit_it[3] = { "originale", "zoom", "pieno" };
 static const char *const fit_en[3] = { "frame", "zoom", "stretch" };
 
@@ -715,7 +715,7 @@ static void toolbar(void)
 {
     if (!win) return;
     char cpu[32], flt[32], fit[32];
-    snprintf(flt, sizeof flt, g_whd.it ? "Filtro: %s" : "Filter: %s", (g_whd.it ? filter_it : filter_en)[g_whd.filter & 3]);
+    snprintf(flt, sizeof flt, g_whd.it ? "Filtro: %s" : "Filter: %s", (g_whd.it ? filter_it : filter_en)[g_whd.filter % 5]);
     snprintf(fit, sizeof fit, g_whd.it ? "Formato: %s" : "Fit: %s", (g_whd.it ? fit_it : fit_en)[g_whd.fit % 3]);
     int now = whd_turbo_now();
     if (g_whd.turbo == 0) snprintf(cpu, sizeof cpu, now > 1 ? "CPU: Auto (x%d)" : "CPU: Auto (A500)", now);
@@ -769,23 +769,25 @@ static void toggle_steady(void)
         : (g_whd.it ? "Colori originali, come su un Amiga" : "original colours, as on an Amiga"));
 }
 
-/* the filter button: CRT (the default), smooth, soft, sharp, CRT again;
+/* the filter button: super (the default), CRT, sharp, smooth, soft, super again;
  * the format button: stretched (the default), the whole frame, zoomed. From the next frame, and
  * remembered for every game in ~/.ami68x/whdload.prefs */
 static void toggle_filter(void)
 {
-    static const char *const say_it[4] = {
+    static const char *const say_it[5] = {
         "Filtro morbido: l'immagine scalata e sfumata",
         "Filtro nitido: pixel quadrati e netti",
         "Filtro CRT: le righe e la morbidezza di un televisore",
-        "Filtro liscio: i bordi dei pixel arrotondati (Scale2x)" };
-    static const char *const say_en[4] = {
+        "Filtro liscio: i bordi dei pixel arrotondati (Scale2x)",
+        "Filtro super: il dithering fuso, i bordi ammorbiditi, i pixel nitidi" };
+    static const char *const say_en[5] = {
         "soft filter: the picture scaled and blurred",
         "sharp filter: square pixels with clean edges",
         "CRT filter: a television's lines and softness",
-        "smooth filter: the pixels' stairs rounded (Scale2x)" };
-    static const int next[4] = { DISP_SHARP, DISP_CRT, DISP_SMOOTH, DISP_SOFT };
-    g_whd.filter = next[g_whd.filter & 3];
+        "smooth filter: the pixels' stairs rounded (Scale2x)",
+        "super filter: the dithering melted, the stairs softened, the pixels clean" };
+    static const int next[5] = { DISP_SUPER, DISP_SMOOTH, DISP_SHARP, DISP_SOFT, DISP_CRT };
+    g_whd.filter = next[g_whd.filter % 5];
     toolbar();
     whd_video_prefs_save();
     whd_display_msg((g_whd.it ? say_it : say_en)[g_whd.filter]);

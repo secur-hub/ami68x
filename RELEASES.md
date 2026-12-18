@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.19
+
+### Italiano
+
+Novità:
+- WHDLoad: il filtro **super**, ora il predefinito: una via di mezzo fra morbido, liscio e nitido. Il dithering (le scacchiere e le righe alterne di puntini) si fonde nei colori che voleva dare, come su un televisore; gli scalini dei pixel si ammorbidiscono a metà, senza diventare le bolle tonde di *liscio*; poi l'immagine si ingrandisce come con *nitido*, con i bordi netti. Il testo sottile resta nitido. Costa circa 1,3 ms a fotogramma: il gioco non rallenta. Il pulsante **Filtro** passa da super a CRT, nitido, liscio e morbido; `Filter=Super` dai tooltype
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- WHDLoad: the **super** filter, now the default: halfway between soft, smooth and sharp. The dithering (checkerboards and alternate lines of dots) melts into the colours it stood for, as on a television; the pixels' stairs are softened by half, without becoming the round blobs of *smooth*; then the picture is made bigger as with *sharp*, with clean edges. Thin text stays sharp. It costs about 1.3 ms a frame: the game does not slow down. The **Filter** button goes from super to CRT, sharp, smooth and soft; `Filter=Super` from the tool types
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.18
 
 ### Italiano
