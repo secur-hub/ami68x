@@ -68,11 +68,17 @@ choices are in `~/.ami68x/ami68x.prefs` (on Windows
 `%USERPROFILE%\.ami68x\ami68x.prefs`), lines `Workbench=`, `Work=`,
 `Kickstarts=`, `Icons=` and `AutoStart=`.
 
-A disk with no Workbench (no `C/LoadWB`, or not an AmigaDOS disk) the
-window says so at once, instead of starting it. Started with a double
+A disk with no Workbench (no `C/LoadWB`, or not an AmigaDOS disk: a
+damaged or incomplete file, or a game that boots by itself from the floppy)
+the window says so at once with a message, when you choose it, when you
+drop it and when you press **Start the Workbench**. Started with a double
 click, with no console, ami68x writes its messages into
-`~/.ami68x/ami68x.log`; when the Workbench or a game stops with an error
-(a code of 10 or more), a window shows the last lines.
+`~/.ami68x/ami68x.log` (and a game started from the Workbench into
+`~/.ami68x/whdload.log`); when the Workbench or a game stops with an error
+(a code of 10 or more), a window shows the last lines. On Windows a game
+started from the Workbench no longer opens a console window behind it.
+Holding Shift at start, the settings window comes in front of the
+others.
 
 ### Double click on .adf, .hdf, .slave and .lha
 

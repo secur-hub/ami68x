@@ -48,7 +48,12 @@ static int spawn(const char *const *args, int n, const char *cwd, HANDLE *proc)
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
-    if (!CreateProcessA(self, line, NULL, NULL, FALSE, 0, NULL, cwd, &si, &pi)) return -1;
+    /* with no console window of our own (started by a double click), the
+     * other ami68x would open one: a game from the Workbench with a console
+     * window behind it. Without: what it writes goes into its log */
+    DWORD flags = GetConsoleWindow() == NULL ? CREATE_NO_WINDOW : 0;
+    if (!CreateProcessA(self, line, NULL, NULL, FALSE, flags, NULL, cwd, &si, &pi)) return -1;
+    AllowSetForegroundWindow(pi.dwProcessId);     /* its window in front */
     CloseHandle(pi.hThread);
     if (proc) *proc = pi.hProcess;
     else CloseHandle(pi.hProcess);

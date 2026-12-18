@@ -69,10 +69,16 @@ ami68x parte (Windows e macOS), oppure `ami68x --impostazioni` (anche
 `Kickstarts=`, `Icons=` e `AutoStart=`.
 
 Un disco che non ha il Workbench (manca `C/LoadWB`, o non è un disco
-AmigaDOS) la finestra lo dice subito, invece di avviarlo. Partito con un
+AmigaDOS: un file rovinato o incompleto, o un gioco che parte da solo dal
+dischetto) la finestra lo dice subito con un messaggio, quando lo scegli,
+quando lo trascini e quando premi **Avvia il Workbench**. Partito con un
 doppio clic, senza console, ami68x scrive i suoi messaggi in
-`~/.ami68x/ami68x.log`; se il Workbench o un gioco si fermano con un errore
-(codice 10 o più), una finestra ne mostra le ultime righe.
+`~/.ami68x/ami68x.log` (e un gioco avviato dal Workbench in
+`~/.ami68x/whdload.log`); se il Workbench o un gioco si fermano con un
+errore (codice 10 o più), una finestra ne mostra le ultime righe. Su
+Windows un gioco avviato dal Workbench non apre più una finestra di console
+dietro di sé. Tenendo premuto Maiusc all'avvio, la finestra delle
+impostazioni viene davanti alle altre.
 
 ### Doppio clic su .adf, .hdf, .slave e .lha
 

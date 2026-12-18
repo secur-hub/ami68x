@@ -182,23 +182,32 @@ static int place(const lprefs_t *p, char *err, size_t errn)
     return 0;
 }
 
+/* a disk for the Workbench: 0 = it has one; else why not, in err */
+static int wb_disk_bad(const char *wb, char *err, size_t errn)
+{
+    int sys = dos_image_probe(wb, NULL, 0);
+    if (sys < 0) {
+        snprintf(err, errn, T("%s non \xE8 un disco AmigaDOS leggibile: il file \xE8 rovinato o incompleto, oppure \xE8 un gioco che "
+                              "parte da solo dal dischetto. Scegli l'HDF con AmigaOS installato o il dischetto del Workbench.",
+                              "%s is not a readable AmigaDOS disk: the file is damaged or incomplete, or it is a game that boots "
+                              "by itself from the floppy. Choose the HDF with AmigaOS installed or the Workbench floppy."), base_name(wb));
+        return -1;
+    }
+    if (sys == 0) {
+        snprintf(err, errn, T("%s non ha il Workbench (manca C/LoadWB): scegli l'HDF con AmigaOS installato o il dischetto del Workbench.",
+                              "%s has no Workbench (no C/LoadWB): choose the HDF with AmigaOS installed or the Workbench floppy."), base_name(wb));
+        return -1;
+    }
+    return 0;
+}
+
 /* the Workbench: ami68x -M DH0=disk.hdf DH0:, or for the floppy
  * ami68x -L workbench.library -A LIBS=<ami68x>/libs -M DF0=disk.adf DF0:C/LoadWB */
 static int build_wb_from(const lprefs_t *p, const char *wb, char *argv0, int *argc, char ***argv, char *err, size_t errn)
 {
     if (!*wb) { snprintf(err, errn, "%s", T("Scegli prima il disco del Workbench (HDF o ADF)", "Choose the Workbench's disk first (HDF or ADF)")); return -1; }
     if (!is_file(wb)) { snprintf(err, errn, T("Non trovo %s", "%s not found"), wb); return -1; }
-    int sys = dos_image_probe(wb, NULL, 0);
-    if (sys < 0) {
-        snprintf(err, errn, T("%s non \xE8 un disco AmigaDOS: scegli l'HDF con AmigaOS installato o il dischetto del Workbench",
-                              "%s is not an AmigaDOS disk: choose the HDF with AmigaOS installed or the Workbench floppy"), base_name(wb));
-        return -1;
-    }
-    if (sys == 0) {
-        snprintf(err, errn, T("%s non ha il Workbench (manca C/LoadWB): scegli l'HDF con AmigaOS installato o il dischetto del Workbench",
-                              "%s has no Workbench (no C/LoadWB): choose the HDF with AmigaOS installed or the Workbench floppy"), base_name(wb));
-        return -1;
-    }
+    if (wb_disk_bad(wb, err, errn)) return -1;
     int adf = has_ext(wb, ".adf");
     char lib[PATH_MAX + 32];
     snprintf(lib, sizeof lib, "%s/libs/workbench.library", exedir);
@@ -347,25 +356,42 @@ void launcher_report(int code)
     exit_code = 0;                                /* once */
 }
 
-/* the run starts: with no console, what it writes into the log */
-static void capture(void)
+/* stderr is nowhere to be read: Windows, no console window (a double
+ * click, or a game the Workbench started); else /dev/null (the Finder) */
+static int unseen(void)
 {
 #ifdef _WIN32
-    if (!noconsole) return;
+    return noconsole || GetConsoleWindow() == NULL;
 #else
-    struct stat a, b;                             /* the Finder: stderr is /dev/null */
-    if (fstat(2, &a) || stat("/dev/null", &b) || !S_ISCHR(a.st_mode) || a.st_rdev != b.st_rdev) return;
+    struct stat a, b;
+    return !fstat(2, &a) && !stat("/dev/null", &b) && S_ISCHR(a.st_mode) && a.st_rdev == b.st_rdev;
 #endif
+}
+
+/* the run starts: with no console, what it writes into the log name */
+static void capture_to(const char *name)
+{
+    if (*logpath || !unseen()) return;            /* once */
     char d[PATH_MAX];
     if (!prefs_path(d, sizeof d, 1)) return;
     char *s = strrchr(d, '/');
     if (!s) return;
-    snprintf(s + 1, sizeof d - (size_t)(s + 1 - d), "ami68x.log");
+    snprintf(s + 1, sizeof d - (size_t)(s + 1 - d), "%s", name);
     if (!freopen(d, "w", stderr)) return;
     setvbuf(stderr, NULL, _IONBF, 0);
     snprintf(logpath, sizeof logpath, "%s", d);
     g_on_exit_code = launcher_exit_code;
     atexit(report);
+}
+
+static void capture(void) { capture_to("ami68x.log"); }
+
+void launcher_capture_game(void)
+{
+#ifdef _WIN32
+    it = host_italian();
+    capture_to("whdload.log");                    /* the Workbench may be writing ami68x.log */
+#endif
 }
 
 static int run(int r) { if (r == 0) capture(); return r; }
@@ -1163,6 +1189,7 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
             }
             if (h == H_WB) {
                 if (dir || !(has_ext(dropped, ".hdf") || has_ext(dropped, ".adf"))) { say(1, "%s", T("Il Workbench vuole un file .hdf o .adf", "The Workbench needs an .hdf or .adf file")); continue; }
+                if (wb_disk_bad(dropped, err, sizeof err)) { say(1, "%s", err); alert(err); continue; }
                 snprintf(p->wb, sizeof p->wb, "%s", dropped);
             } else {
                 char d[PATH_MAX];
@@ -1175,8 +1202,10 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
         char got[PATH_MAX];
         switch (act) {
         case H_WB: case H_PICK_WB:
-            if (pick(0, T("Il disco del Workbench (HDF o ADF)", "The Workbench's disk (HDF or ADF)"), got, sizeof got))
+            if (pick(0, T("Il disco del Workbench (HDF o ADF)", "The Workbench's disk (HDF or ADF)"), got, sizeof got)) {
+                if (wb_disk_bad(got, err, sizeof err)) { say(1, "%s", err); alert(err); break; }
                 snprintf(p->wb, sizeof p->wb, "%s", got);
+            }
             break;
         case H_WORK: case H_PICK_WORK:
             if (pick(2, T("La cartella che diventa Work:", "The folder that becomes Work:"), got, sizeof got))
@@ -1209,7 +1238,7 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
             break;
 #endif
         case H_START:
-            if (build_wb(p, argv0, argc, argv, err, sizeof err)) { say(1, "%s", err); break; }
+            if (build_wb(p, argv0, argc, argv, err, sizeof err)) { say(1, "%s", err); alert(err); break; }
             if (prefs_save(p)) fprintf(stderr, "ami68x: cannot save the settings\n");
             return 0;
         case H_GAME:
@@ -1224,6 +1253,26 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
 }
 
 /* -1 = no display */
+/* the window in front and not minimized: started with Shift held, Windows
+ * may give it to the taskbar, or leave the console's window in front */
+static void to_front(SDL_Window *w)
+{
+    SDL_RestoreWindow(w);
+    SDL_RaiseWindow(w);
+#ifdef _WIN32
+    SDL_SysWMinfo wi;
+    SDL_VERSION(&wi.version);
+    if (!SDL_GetWindowWMInfo(w, &wi)) return;
+    HWND h = wi.info.win.window, fg = GetForegroundWindow();
+    DWORD ft = fg ? GetWindowThreadProcessId(fg, NULL) : 0, me = GetCurrentThreadId();
+    if (ft && ft != me) AttachThreadInput(ft, me, TRUE);   /* allowed to take the foreground */
+    ShowWindow(h, SW_RESTORE);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    if (ft && ft != me) AttachThreadInput(ft, me, FALSE);
+#endif
+}
+
 static int window(lprefs_t *p, const char *first_msg, char *argv0, int *argc, char ***argv)
 {
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -1239,6 +1288,7 @@ static int window(lprefs_t *p, const char *first_msg, char *argv0, int *argc, ch
     make_font();
     if (icon) logo = SDL_CreateTextureFromSurface(ren, icon);
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
+    to_front(win);
     if (first_msg && *first_msg) say(1, "%s", first_msg);
 #ifdef _WIN32
     assoc_on = assoc_is_set();

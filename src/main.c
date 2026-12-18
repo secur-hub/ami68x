@@ -373,6 +373,7 @@ int main(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "--whdload")) {
         install_fault_handlers();
+        launcher_capture_game();
         int r = whd_run(argc - 2, argv + 2);
         launcher_exit_code(r);
         return r;

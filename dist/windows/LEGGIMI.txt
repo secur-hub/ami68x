@@ -15,8 +15,11 @@ ami68x.exe --impostazioni). "Avvia un gioco..." fa partire un gioco
 WHDLoad (il suo .slave, la sua icona o il suo archivio .lha). File e
 cartelle si possono anche trascinare sulla finestra. Le scelte stanno in
 %USERPROFILE%\.ami68x\ami68x.prefs. Partito con un doppio clic, ami68x
-scrive i suoi messaggi in %USERPROFILE%\.ami68x\ami68x.log, e se si
-ferma con un errore una finestra ne mostra le ultime righe.
+scrive i suoi messaggi in %USERPROFILE%\.ami68x\ami68x.log (un gioco
+avviato dal Workbench in whdload.log, nella stessa cartella, senza aprire
+una console), e se si ferma con un errore una finestra ne mostra le
+ultime righe. Un disco rovinato o senza Workbench la finestra lo dice con
+un messaggio appena lo scegli.
 
 Doppio clic sui file Amiga: nelle impostazioni, "Associa ad ami68x" fa
 aprire ad ami68x i file .adf, .hdf, .slave e .lha con un doppio clic (gli

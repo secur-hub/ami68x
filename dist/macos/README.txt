@@ -27,7 +27,9 @@ games look, then "Start the Workbench". From then on the Workbench starts
 at once; to come back to the settings hold Shift while you start it (or
 ./ami68x --settings). "Start a game..." starts a WHDLoad game (its .slave,
 its icon or its .lha). Files and folders can also be dropped onto the
-window. The choices are in ~/.ami68x/ami68x.prefs.
+window. The choices are in ~/.ami68x/ami68x.prefs. A damaged disk, or one
+with no Workbench, the window tells you with a message as soon as you
+choose it.
 
   ./ami68x disk.adf       a disk with the Workbench starts; another disk
                           goes into the Workbench of the settings

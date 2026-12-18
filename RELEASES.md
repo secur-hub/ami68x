@@ -2,6 +2,26 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.23
+
+### Italiano
+
+Correzioni:
+- Windows: un gioco aperto dal Workbench non apre più una finestra di console dietro di sé (sembrava aperto due volte, e chiudere quella finestra chiudeva il gioco). I suoi messaggi vanno in `.ami68x\whdload.log` (nella cartella dell'utente) e, se il gioco si ferma con un errore, una finestra ne mostra il motivo.
+- Un disco `.adf` o `.hdf` rovinato, incompleto o senza Workbench: la finestra delle impostazioni lo dice con un messaggio appena lo scegli o lo trascini, non solo quando premi **Avvia il Workbench**.
+- Tenendo premuto Maiusc all'avvio, la finestra delle impostazioni viene davanti alle altre invece di restare ridotta a icona.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- Windows: a game opened from the Workbench no longer opens a console window behind it (it looked opened twice, and closing that window closed the game). Its messages go into `.ami68x\whdload.log` (in the user's folder) and, when the game stops with an error, a window shows why.
+- A damaged, incomplete or Workbench-less `.adf` or `.hdf` disk: the settings window says so with a message as soon as you choose or drop it, not only when you press **Start the Workbench**.
+- Holding Shift at start, the settings window comes in front of the others instead of staying minimized.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.22
 
 ### Italiano

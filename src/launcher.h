@@ -29,6 +29,9 @@ void launcher_hold_console(void);
  * launcher_exit_code() says the code the run ends with (before exit());
  * launcher_report() shows them at once (before _exit(), a crash) */
 void launcher_exit_code(int code);
+/* Windows, ami68x --whdload with no console window (a game the Workbench
+ * started): the same, into .ami68x/whdload.log */
+void launcher_capture_game(void);
 void launcher_report(int code);
 
 /* every member of an LhA archive (also one inside a self-extracting .run)

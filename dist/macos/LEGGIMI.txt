@@ -28,7 +28,8 @@ parte subito il Workbench; per tornare alle impostazioni tieni premuto
 Maiusc mentre lo avvii (o ./ami68x --impostazioni). "Avvia un gioco..." fa
 partire un gioco WHDLoad (il suo .slave, la sua icona o il suo .lha). File
 e cartelle si possono anche trascinare sulla finestra. Le scelte stanno in
-~/.ami68x/ami68x.prefs.
+~/.ami68x/ami68x.prefs. Un disco rovinato o senza Workbench la finestra lo
+dice con un messaggio appena lo scegli.
 
   ./ami68x disco.adf      un disco con il Workbench parte; un altro disco
                           entra nel Workbench delle impostazioni

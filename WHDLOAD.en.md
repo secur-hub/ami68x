@@ -796,7 +796,12 @@ run WHDLoad: whoever loads a program named `WHDLoad` (the Workbench with
 ami68x's own that starts another ami68x on the host, with `--whdload` on
 the icon (from the Workbench) or on the arguments (from the Shell, where
 Amiga names with a device become host paths). That ami68x has a machine of
-its own, as WHDLoad takes the Amiga; the Workbench stays open.
+its own, as WHDLoad takes the Amiga; the Workbench stays open. On
+Windows, when the first ami68x has no console (started with a double
+click), the second one starts with no console window (`CREATE_NO_WINDOW`):
+its messages go into `%USERPROFILE%\.ami68x\whdload.log` and, when the
+game stops with an error, a window shows the last lines. Before, an empty
+console opened behind the game, and closing it closed the game.
 `ami68x --whdload Game.info` does the same from the host: the current
 directory becomes the icon's, the tool types come before the options given
 by hand, those in parentheses ("`(PreLoad)`") are off. Like WHDLoad, ami68x reads its own tool types only: the others (the
