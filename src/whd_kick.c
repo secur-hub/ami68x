@@ -151,7 +151,11 @@ static int load_image(uint32_t size, const uint16_t *crcs, const char *const *na
             if (r < 0) { nokey = 1; snprintf(bad, sizeof bad, "%s", path); continue; }
             if (!r) continue;
             uint16_t c = crc16(out, size);
-            if (c == crcs[k]) { if (w->trace) fprintf(stderr, "[whd] Kickstart %s (CRC16 $%04X)\n", path, c); return k; }
+            if (c == crcs[k]) {
+                if (w->trace) fprintf(stderr, "[whd] Kickstart %s (CRC16 $%04X)\n", path, c);
+                snprintf(w->kickpath, sizeof w->kickpath, "%s", path);
+                return k;
+            }
             snprintf(bad, sizeof bad, "%s", path); badcrc = c; badwant = crcs[k];
         }
     for (int i = 0; i < ndirs; i++) {                      /* by contents: any file of the right size */
@@ -166,6 +170,7 @@ static int load_image(uint32_t size, const uint16_t *crcs, const char *const *na
             for (int k = 0; k < n; k++)
                 if (c == crcs[k]) {
                     if (w->trace) fprintf(stderr, "[whd] Kickstart %s for %s (CRC16 $%04X)\n", path, names[k], c);
+                    snprintf(w->kickpath, sizeof w->kickpath, "%s", path);
                     closedir(d);
                     return k;
                 }

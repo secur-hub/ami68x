@@ -2,6 +2,24 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.24
+
+### Italiano
+
+Novità e correzioni:
+- Windows: nuovo **ami68xw.exe**, da usare per il doppio clic. Avvia ami68x senza la finestra nera della console, che prima si vedeva per un attimo aprendo un HDF, un ADF o un gioco. Le associazioni dei file, "Apri con ami68x" e "Invia a" ora usano ami68xw.exe (quelle già fatte passano a lui da sole). ami68x.exe resta per il Prompt dei comandi e PowerShell.
+- Giochi WHDLoad: se un gioco si ferma con un errore, il log `.ami68x\whdload.log` contiene ora anche gli ultimi blocchi eseguiti, il codice, lo stack, la memoria e il Kickstart usato, per capire dove è andato storto.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New and fixed:
+- Windows: new **ami68xw.exe**, for the double click. It starts ami68x without the black console window, which before showed for a moment when opening an HDF, an ADF or a game. The file associations, "Open with ami68x" and "Send To" now use ami68xw.exe (those already made move to it by themselves). ami68x.exe stays for the Command Prompt and PowerShell.
+- WHDLoad games: when a game stops with an error, the log `.ami68x\whdload.log` now also holds the last blocks run, the code, the stack, the memory and the Kickstart used, to see where it went wrong.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.23
 
 ### Italiano

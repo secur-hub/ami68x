@@ -70,6 +70,13 @@ $(BUILD):
 $(BUILD)/ami68x_res.o: src/win/ami68x.rc dist/windows/ami68x.ico | $(BUILD)
 	x86_64-w64-mingw32-windres $< -O coff -o $@
 
+# ami68xw.exe: the double click with no console window (src/win/ami68xw.c)
+ifeq ($(WIN),1)
+all: ami68xw.exe
+ami68xw.exe: src/win/ami68xw.c $(BUILD)/ami68x_res.o
+	$(CC) -O2 -s -Wall -Wextra -mwindows -o $@ $^ -lshell32
+endif
+
 # ami68x.exe for Windows: needs gcc-mingw-w64-x86-64 and SDL2's mingw package
 # (SDL2-devel-2.x-mingw.tar.gz from github.com/libsdl-org/SDL/releases); PNG_WIN,
 # optional, is a prefix with zlib and libpng built for mingw
@@ -109,7 +116,7 @@ lvo:
 	python3 tools/gen_lvo.py > src/lvo_tables.c
 
 clean:
-	rm -rf build build-win ami68x ami68x.exe tests/cputest tests/jittest tests/lhatest
+	rm -rf build build-win ami68x ami68x.exe ami68xw.exe tests/cputest tests/jittest tests/lhatest
 
 -include $(OBJ:.o=.d)
 

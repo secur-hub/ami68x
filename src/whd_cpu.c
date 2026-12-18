@@ -25,6 +25,7 @@
 #include "cpu.h"
 #include "chip.h"
 #include "util.h"
+#include "mem.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -55,6 +56,40 @@ int whd_code_ok(uint32_t pc)
     return whd_area(pc, &s, &e) || (pc >= g_whd.tower && pc < g_whd.tower + 0x100);
 }
 
+/* after the registers, for the log only (lines "  # ", which the window
+ * of the error leaves out, launcher.c): what is needed to see where the
+ * program went wrong, from a user's log */
+extern uint32_t g_pc_ring[64];
+extern unsigned g_pc_ring_pos;
+static void prot_pause(void);
+static void diag(cpu_t *c)
+{
+    const whd_t *w = &g_whd;
+    g_in_insn = 0;                                  /* the protected areas can be read here */
+    prot_pause();
+    fprintf(stderr, "  # Slave %s/%s $%08X-$%08X, BaseMem $%X, ExpMem $%08X+$%X, Turbo %d\n", w->slavedir, w->slavefile,
+            w->slave, w->slave_end, w->basemem, w->exp, w->expsize, w->turbo);
+    if (*w->kickpath) fprintf(stderr, "  # Kickstart %s\n", w->kickpath);
+    fprintf(stderr, "  # last blocks:");
+    for (unsigned i = 0, n = 0; i < 64; i++) {
+        uint32_t pc = g_pc_ring[(g_pc_ring_pos + i) & 63];
+        if (pc) fprintf(stderr, "%s$%08X", n++ % 8 ? " " : "\n  #   ", pc);
+    }
+    fprintf(stderr, "\n");
+    uint32_t at = (c->cur ? c->cur->pc : c->pc) & ~1u, s0, e0;
+    if (whd_area(at - 32, &s0, &e0) && at + 32 <= e0) {     /* the program's memory only: the rest faults */
+        fprintf(stderr, "  # code at $%08X:", at - 32);
+        for (uint32_t i = 0; i < 64; i += 2) fprintf(stderr, "%s%04X", i % 32 ? " " : "\n  #   ", rd16(at - 32 + i));
+        fprintf(stderr, "\n");
+    }
+    uint32_t sp = c->a[7] & ~1u;
+    if (whd_area(sp, &s0, &e0) && sp + 64 <= e0) {
+        fprintf(stderr, "  # stack at $%08X:", sp);
+        for (uint32_t i = 0; i < 64; i += 4) fprintf(stderr, "%s%08X", i % 32 ? " " : "\n  #   ", rd32(sp + i));
+        fprintf(stderr, "\n");
+    }
+}
+
 static __attribute__((noreturn)) void exc_abort(cpu_t *c, uint32_t vec, uint32_t pc, uint32_t ia, const char *why)
 {
     char b[32];
@@ -62,6 +97,7 @@ static __attribute__((noreturn)) void exc_abort(cpu_t *c, uint32_t vec, uint32_t
                              : "WHDLoad: TDREASON_EXCEPTION: exception \"%s\" (vector %u) at PC=$%08X, instruction at $%08X%s%s\n",
             exc_name(vec, b, sizeof b), vec, pc, ia, why ? ": " : "", why ? why : "");
     cpu_dump(c);
+    diag(c);
     whd_finish(100 + 3);
 }
 
@@ -131,6 +167,7 @@ static void on_block(cpu_t *c)
                                      : "ami68x: WHDLoad: STOP at $%08X (SR $%04X) and no interrupt can come: the program stops here\n",
                     c->pc - 4, get_sr(c));
             cpu_dump(c);
+            diag(c);
             whd_finish(20);
         }
     }
@@ -140,6 +177,7 @@ static void on_block(cpu_t *c)
                                  : "WHDLoad: TDREASON_ACCESSFAULT: Instruction stream from $%08X (jump from the instruction at $%08X)\n",
                 c->pc, c->cur ? c->cur->pc : 0);
         cpu_dump(c);
+        diag(c);
         whd_finish(100 + 24);
     }
 }
@@ -160,6 +198,7 @@ static void on_fault(uint32_t ga, int write, int width)
                 write == 1 ? "Write" : "Read", write == 1 ? "to" : "from", ga, g_whd.it ? "dall'istruzione a" : "by the instruction at",
                 c->cur ? c->cur->pc : 0);
     cpu_dump(c);
+    diag(c);
     whd_finish(100 + 24);
 }
 

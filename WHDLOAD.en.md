@@ -801,7 +801,13 @@ Windows, when the first ami68x has no console (started with a double
 click), the second one starts with no console window (`CREATE_NO_WINDOW`):
 its messages go into `%USERPROFILE%\.ami68x\whdload.log` and, when the
 game stops with an error, a window shows the last lines. Before, an empty
-console opened behind the game, and closing it closed the game.
+console opened behind the game, and closing it closed the game. After an
+error of the program (Access Fault, exception, STOP with no interrupt),
+below the registers the log also has the lines `  # ` (which the window
+leaves out): the Slave and where BaseMem and ExpMem are, the Kickstart file
+used, the last 64 blocks run, the code around the instruction and the top
+of the stack: what is needed to see, from a player's log, where the program
+went wrong.
 `ami68x --whdload Game.info` does the same from the host: the current
 directory becomes the icon's, the tool types come before the options given
 by hand, those in parentheses ("`(PreLoad)`") are off. Like WHDLoad, ami68x reads its own tool types only: the others (the

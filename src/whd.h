@@ -167,6 +167,7 @@ typedef struct {
     char    *custom_str;             /* Custom/K */
     char     slavedir[4096];         /* host directory of the Slave file */
     char     slavefile[256];         /* the Slave file's name */
+    char     kickpath[1200];         /* kickemu: the Kickstart image's file, "" = none */
     char     data[4096];             /* host data directory */
     int      data_ro;                /* Data= was an archive: read-only (whd_vfs.c) */
     char     save[4096];             /* SavePath + SaveDir, "" = none */

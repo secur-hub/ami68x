@@ -32,8 +32,9 @@ It does not emulate a whole Amiga the way UAE does: it works like Rosetta on the
 
 ![The ami68x settings window](docs/settings.png)
 
-With no arguments (a double click on the icon of `ami68x.exe`, or `ami68x`
-alone) ami68x opens the **ami68x settings** window, where you choose:
+With no arguments (a double click on the icon of `ami68xw.exe` on Windows,
+or `ami68x` alone) ami68x opens the **ami68x settings** window, where you
+choose:
 
 * the **Workbench disk**: an HDF with AmigaOS installed (like the one made by
   `tools/crea-hdf-wb31.py`: it starts with `-M DH0=… DH0:`) or the Workbench
@@ -1301,10 +1302,19 @@ make                  # with SDL2 (libsdl2-dev) the windows work
 ### On Windows
 
 `ami68x.exe` is the same program built for 64-bit Windows (Intel/AMD):
-a single file, with SDL2 inside: a double click opens the [settings
-window](#with-a-double-click-the-settings-window) (or the Workbench at once),
-and with arguments it is launched from the Command Prompt or from
-PowerShell. The JIT generates code for the Windows calling convention, Amiga
+a single file, with SDL2 inside, launched with arguments from the Command
+Prompt or from PowerShell. Next to it is `ami68xw.exe`, for the double
+click: it opens the [settings
+window](#with-a-double-click-the-settings-window) (or the Workbench at once)
+with no console window at all. `ami68x.exe` is a console program (so the
+Command Prompt waits for it and shows the Amiga CLI programs), and Windows
+opens a console for it before it even starts: ami68x closes it at once, but
+it shows for a moment. `ami68xw.exe` is a Windows program with no console
+that starts `ami68x.exe` with no console window (`CREATE_NO_WINDOW`) and the
+same arguments; the file associations, *Open with ami68x* and *Send To* use
+it, and those made before with `ami68x.exe` move to it by themselves. A file
+that is neither a disk nor a game (an Amiga CLI program) gets its console
+instead, to show what it writes. The JIT generates code for the Windows calling convention, Amiga
 tasks run on fibers, and Amiga memory is reserved with `VirtualAlloc`.
 
 ```

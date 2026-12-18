@@ -32,8 +32,9 @@ Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
 
 ![La finestra Impostazioni di ami68x](docs/impostazioni.png)
 
-Senza argomenti (un doppio clic sull'icona di `ami68x.exe`, o `ami68x` da
-solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
+Senza argomenti (un doppio clic sull'icona di `ami68xw.exe` su Windows, o
+`ami68x` da solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si
+sceglie:
 
 * il **disco del Workbench**: un HDF con AmigaOS installato (come quello di
   `tools/crea-hdf-wb31.py`: parte con `-M DH0=… DH0:`) o il dischetto
@@ -1301,10 +1302,19 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
 ### Su Windows
 
 `ami68x.exe` è lo stesso programma compilato per Windows a 64 bit (Intel/AMD):
-un solo file, con SDL2 dentro: un doppio clic apre la [finestra delle
+un solo file, con SDL2 dentro, che si lancia con gli argomenti dal Prompt dei
+comandi o da PowerShell. Accanto c'è `ami68xw.exe`, per il doppio clic: apre
+la [finestra delle
 impostazioni](#con-un-doppio-clic-la-finestra-delle-impostazioni) (o subito il
-Workbench), e con gli argomenti si lancia dal Prompt dei comandi o da
-PowerShell. Il JIT genera codice per la convenzione di chiamata di Windows, i
+Workbench) senza nessuna finestra di console. `ami68x.exe` è un programma da
+console (così il Prompt aspetta che finisca e ci si vedono i programmi CLI
+Amiga), e Windows gli apre una console prima ancora che parta: ami68x la
+chiude subito, ma si vede per un attimo. `ami68xw.exe` è un programma Windows
+senza console che avvia `ami68x.exe` senza finestra di console
+(`CREATE_NO_WINDOW`) con gli stessi argomenti; le associazioni dei file, *Apri
+con ami68x* e *Invia a* usano lui, e quelle fatte prima con `ami68x.exe`
+passano a lui da sole. Un file che non è un disco né un gioco (un programma
+CLI Amiga) ha invece la sua console, per vedere cosa scrive. Il JIT genera codice per la convenzione di chiamata di Windows, i
 task Amiga girano su fiber, la memoria Amiga è riservata con `VirtualAlloc`.
 
 ```

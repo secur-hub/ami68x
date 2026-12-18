@@ -814,6 +814,12 @@ secondo parte senza finestra di console (`CREATE_NO_WINDOW`): i suoi
 messaggi vanno in `%USERPROFILE%\.ami68x\whdload.log` e, se il gioco si
 ferma con un errore, una finestra ne mostra le ultime righe. Prima si
 apriva una console vuota dietro il gioco, e chiuderla chiudeva il gioco.
+Dopo un errore del programma (Access Fault, eccezione, STOP senza
+interrupt), sotto i registri il log ha anche le righe `  # ` (che la
+finestra non mostra): lo Slave e dove stanno BaseMem ed ExpMem, il file del
+Kickstart usato, gli ultimi 64 blocchi eseguiti, il codice attorno
+all'istruzione e la cima dello stack: quanto serve per capire, dal log di
+chi gioca, dove il programma è andato storto.
 `ami68x --whdload Gioco.info` fa la stessa cosa dall'host: la cartella
 corrente diventa quella dell'icona, i tooltype vengono prima delle opzioni
 date a mano, quelli fra parentesi ("`(PreLoad)`") sono spenti. Come WHDLoad, ami68x legge solo i suoi tooltype: gli altri (le
