@@ -11,18 +11,23 @@ Workbench.adf floppy), if you like the Work: folder, the Kickstart ROMs
 folder, the icons and how the games look, then "Start the Workbench".
 From then on the double click opens the Workbench at once; to come back
 to the settings hold Shift while you start it (or ami68x.exe --settings).
-"Start a game..." starts a WHDLoad game (its .slave or its icon). Files
-and folders can also be dropped onto the window. The choices are in
-%USERPROFILE%\.ami68x\ami68x.prefs.
+"Start a game..." starts a WHDLoad game (its .slave, its icon or its
+.lha). Files and folders can also be dropped onto the window. The choices
+are in %USERPROFILE%\.ami68x\ami68x.prefs.
 
 Double click on Amiga files: in the settings, "Open them with ami68x" makes
-a double click open .adf, .hdf and .slave files with ami68x, and adds
+a double click open .adf, .hdf, .slave and .lha files with ami68x (the
+.lha ones only when WinRAR or 7-Zip has not taken them), and adds
 "Open with ami68x" to the right-click menu and ami68x to "Send to" (for
 the Amiga programs, which have no extension). No administrator is needed;
 "Remove the association" takes it all away. If Windows still opens .adf
 files with another program: right click, Open with, Choose another app,
 ami68x, Always. Files can also be dropped onto the icon of ami68x.exe.
   - a Slave (or the icon of a WHDLoad game) starts the game;
+  - the .lha archive of a WHDLoad game (as downloaded) is unpacked once
+    into %USERPROFILE%\.ami68x\WHDLoad\<name> and the game starts;
+    unpacked again only when the archive changes, the saves stay; an
+    archive with no game: it asks whether to unpack it beside it;
   - a disk with the Workbench (with C/LoadWB) starts as the Workbench;
   - another disk goes into your Workbench, in DF1: (or DF0:) or DH1:;
   - a floppy that is not AmigaDOS (a game that boots by itself) is

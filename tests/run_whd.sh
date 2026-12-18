@@ -442,6 +442,32 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDKEYS=12:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" steady.slave 2>&1); rc=$?
         if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=Super"; then echo "ok   whd steady.slave opened as a file (no --whdload)"
         else echo "FAIL whd steady.slave opened as a file (exit $rc)"; echo "$out" | tail -5; status=1; fi
+        # a game in its LhA archive, as it comes from the Internet: unpacked once into
+        # ~/.ami68x/WHDLoad/<name> (the game's saves stay there), again when the archive changes
+        if command -v python3 >/dev/null; then
+            rm -rf "$W/lz"; mkdir -p "$W/lz/Gioco"; cp "$W/steady.slave" "$W/lz/Gioco/Gioco.slave"; echo "leggimi" > "$W/lz/Gioco/ReadMe"
+            python3 tools/gen_lha.py "$W/Gioco.lha" -C "$W/lz" Gioco/Gioco.slave Gioco/ReadMe >/dev/null
+            G="$W/home/.ami68x/WHDLoad/Gioco"
+            run_lha() { (cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDKEYS=12:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" "$@" 2>&1); }
+            out=$(run_lha Gioco.lha); rc=$?
+            if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=Super" && [ -f "$G/Gioco/Gioco.slave" ] && [ -f "$G/.ami68x-from" ]; then
+                echo "ok   whd a game's .lha opened as a file: unpacked and started"
+            else echo "FAIL whd a game's .lha opened as a file (exit $rc)"; echo "$out" | tail -5; status=1; fi
+            echo "salvato" > "$G/Gioco/ReadMe"
+            out=$(run_lha Gioco.lha); rc=$?
+            if [ $rc = 0 ] && echo "$out" | grep -q "the picture:" && grep -q salvato "$G/Gioco/ReadMe"; then echo "ok   whd the same .lha again: not unpacked again"
+            else echo "FAIL whd the same .lha again (exit $rc)"; echo "$out" | tail -5; status=1; fi
+            touch -t 200101010000 "$W/Gioco.lha"
+            out=$(run_lha Gioco.lha); rc=$?
+            if [ $rc = 0 ] && grep -q leggimi "$G/Gioco/ReadMe"; then echo "ok   whd the .lha changed: unpacked again"
+            else echo "FAIL whd the .lha changed (exit $rc)"; echo "$out" | tail -5; status=1; fi
+            python3 tools/gen_lha.py "$W/Altro.lha" -C "$W/lz" Gioco/ReadMe >/dev/null
+            out=$(run_lha Altro.lha); rc=$?
+            if [ $rc = 0 ] && echo "$out" | grep -q "Altro.lha holds no WHDLoad game" && [ ! -e "$W/Altro" ] && [ ! -e "$W/home/.ami68x/WHDLoad/Altro" ]; then
+                echo "ok   whd an .lha with no game in it: asked, nothing unpacked"
+            else echo "FAIL whd an .lha with no game in it (exit $rc)"; echo "$out" | tail -5; status=1; fi
+            rm -rf "$W/lz" "$W/Gioco.lha" "$W/Altro.lha"
+        fi
         head -c 901120 /dev/zero > "$W/boot.adf"
         out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" boot.adf 2>&1); rc=$?
         if [ $rc = 0 ] && echo "$out" | grep -q "boot.adf: not an AmigaDOS disk"; then echo "ok   a floppy that is not AmigaDOS, opened as a file: refused"

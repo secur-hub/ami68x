@@ -56,7 +56,7 @@ possono anche trascinare sulla finestra, sul campo giusto (un `.hdf` o `.adf`
 va da solo nel Workbench, una cartella in Work:). Il clic destro su un valore
 torna indietro. **Avvia il Workbench** (o Invio) salva e lo avvia; **Avvia un
 gioco...** salva e fa partire un gioco WHDLoad, scelto o trascinato (il suo
-`.slave` o la sua icona); **Esci** (o Esc) chiude senza avviare niente.
+`.slave`, la sua icona o il suo archivio `.lha`); **Esci** (o Esc) chiude senza avviare niente.
 
 Con la casella *Al prossimo avvio apri subito il Workbench* (attiva di
 base), dal doppio clic seguente il Workbench parte direttamente, senza
@@ -66,11 +66,13 @@ ami68x parte (Windows e macOS), oppure `ami68x --impostazioni` (anche
 `%USERPROFILE%\.ami68x\ami68x.prefs`), righe `Workbench=`, `Work=`,
 `Kickstarts=`, `Icons=` e `AutoStart=`.
 
-### Doppio clic su .adf, .hdf e .slave
+### Doppio clic su .adf, .hdf, .slave e .lha
 
-Su Windows il pulsante **Associa ad ami68x** (riga *File .adf, .hdf e
-.slave* delle impostazioni) fa aprire questi file ad ami68x con un doppio
-clic, con il loro nome e l'icona di ami68x. Aggiunge anche **Apri con
+Su Windows il pulsante **Associa ad ami68x** (riga *.adf .hdf .slave .lha*
+delle impostazioni) fa aprire questi file ad ami68x con un doppio clic, con
+il loro nome e l'icona di ami68x. Gli archivi `.lha` (e `.lzh`) li prende
+solo se nessun altro programma li apre già: con WinRAR o 7-Zip il doppio
+clic resta a loro, e ami68x è in *Apri con* e in **Apri con ami68x**. Aggiunge anche **Apri con
 ami68x** al menu del tasto destro di ogni file (su Windows 11 sotto *Mostra
 altre opzioni*) e ami68x a **Invia a**, per i programmi Amiga, che non hanno
 estensione. Tutto sta in `HKEY_CURRENT_USER`: non serve l'amministratore, e
@@ -78,12 +80,22 @@ estensione. Tutto sta in `HKEY_CURRENT_USER`: non serve l'amministratore, e
 esempio) era già stato scelto per gli `.adf`, Windows può continuare a usare
 quello: tasto destro, *Apri con*, *Scegli un'altra app*, ami68x, *Usa
 sempre*. Gli stessi file si possono anche trascinare sull'icona di
-`ami68x.exe` (e su ogni sistema: `ami68x disco.adf`, `ami68x Gioco.slave`).
+`ami68x.exe` (e su ogni sistema: `ami68x disco.adf`, `ami68x Gioco.slave`,
+`ami68x Gioco.lha`).
 
 Cosa succede:
 
 * uno **Slave** (`.slave`, o l'icona `.info` di un gioco WHDLoad) fa partire
   il gioco, come `--whdload`;
+* un **archivio LhA di un gioco WHDLoad** (`.lha` o `.lzh`, come si scarica
+  da Internet) viene estratto una volta sola in `~/.ami68x/WHDLoad/<nome>`
+  (su Windows `%USERPROFILE%\.ami68x\WHDLoad\<nome>`) e il gioco parte da
+  lì: dalla sua icona, se c'è, così valgono i suoi tooltype, se no dal suo
+  Slave. Le volte dopo parte subito; l'archivio viene estratto di nuovo solo
+  se cambia (un'altra versione), sopra la cartella di prima, e i salvataggi
+  del gioco restano. Un archivio senza Slave (un programma, non un gioco):
+  ami68x chiede se estrarlo in una cartella accanto all'archivio, e poi la
+  apre;
 * un **disco con il Workbench** (un `.adf` o `.hdf` con `C/LoadWB`) parte
   come Workbench;
 * un **altro disco** (dati, programmi) entra nel Workbench delle

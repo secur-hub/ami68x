@@ -55,8 +55,8 @@ macOS, zenity or kdialog on Linux); files and folders can also be dropped
 onto the window, onto the right field (an `.hdf` or `.adf` goes to the
 Workbench by itself, a folder to Work:). A right click on a value goes back.
 **Start the Workbench** (or Enter) saves and starts it; **Start a game...**
-saves and starts a WHDLoad game, chosen or dropped (its `.slave` or its
-icon); **Quit** (or Esc) closes without starting anything.
+saves and starts a WHDLoad game, chosen or dropped (its `.slave`, its
+icon or its `.lha` archive); **Quit** (or Esc) closes without starting anything.
 
 With the box *Start the Workbench at once next time* (ticked by default),
 from the next double click on the Workbench starts directly, without the
@@ -66,11 +66,14 @@ choices are in `~/.ami68x/ami68x.prefs` (on Windows
 `%USERPROFILE%\.ami68x\ami68x.prefs`), lines `Workbench=`, `Work=`,
 `Kickstarts=` and `AutoStart=`.
 
-### Double click on .adf, .hdf and .slave
+### Double click on .adf, .hdf, .slave and .lha
 
-On Windows the **Open them with ami68x** button (the *.adf, .hdf and .slave
-files* row of the settings) makes a double click open these files with
-ami68x, with their name and ami68x's icon. It also adds **Open with
+On Windows the **Open them with ami68x** button (the *.adf .hdf .slave .lha*
+row of the settings) makes a double click open these files with ami68x,
+with their name and ami68x's icon. The `.lha` (and `.lzh`) archives it takes
+only when no other program opens them already: with WinRAR or 7-Zip the
+double click stays theirs, and ami68x is in *Open with* and in **Open with
+ami68x**. It also adds **Open with
 ami68x** to the right-click menu of every file (on Windows 11 under *Show
 more options*) and ami68x to **Send to**, for the Amiga programs, which have
 no extension. All of it is in `HKEY_CURRENT_USER`: no administrator is
@@ -78,12 +81,21 @@ needed, and **Remove the association** takes it away. If another program
 (WinUAE, for example) was already chosen for `.adf` files, Windows may keep
 using it: right click, *Open with*, *Choose another app*, ami68x, *Always*.
 The same files can also be dropped onto the icon of `ami68x.exe` (and on
-every system: `ami68x disk.adf`, `ami68x Game.slave`).
+every system: `ami68x disk.adf`, `ami68x Game.slave`, `ami68x Game.lha`).
 
 What happens:
 
 * a **Slave** (`.slave`, or the `.info` icon of a WHDLoad game) starts the
   game, as `--whdload` does;
+* the **LhA archive of a WHDLoad game** (`.lha` or `.lzh`, as downloaded from
+  the Internet) is unpacked once into `~/.ami68x/WHDLoad/<name>` (on Windows
+  `%USERPROFILE%\.ami68x\WHDLoad\<name>`) and the game starts from there:
+  from its icon, when there is one, so that its tool types count, otherwise
+  from its Slave. The next times it starts at once; the archive is unpacked
+  again only when it changes (another version), over the folder of before,
+  and the game's saves stay. An archive with no Slave (a program, not a
+  game): ami68x asks whether to unpack it into a folder beside the archive,
+  then opens it;
 * a **disk with the Workbench** (an `.adf` or `.hdf` with `C/LoadWB`) starts
   as the Workbench;
 * **another disk** (data, programs) goes into the Workbench of the settings,

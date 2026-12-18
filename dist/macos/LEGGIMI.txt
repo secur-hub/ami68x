@@ -26,13 +26,15 @@ Workbench.adf), se vuoi la cartella Work:, quella delle ROM Kickstart, le
 icone e come si vedono i giochi, poi "Avvia il Workbench". Dalla volta dopo
 parte subito il Workbench; per tornare alle impostazioni tieni premuto
 Maiusc mentre lo avvii (o ./ami68x --impostazioni). "Avvia un gioco..." fa
-partire un gioco WHDLoad (il suo .slave o la sua icona). File e cartelle si
-possono anche trascinare sulla finestra. Le scelte stanno in
+partire un gioco WHDLoad (il suo .slave, la sua icona o il suo .lha). File
+e cartelle si possono anche trascinare sulla finestra. Le scelte stanno in
 ~/.ami68x/ami68x.prefs.
 
   ./ami68x disco.adf      un disco con il Workbench parte; un altro disco
                           entra nel Workbench delle impostazioni
   ./ami68x Gioco.slave    il gioco WHDLoad
+  ./ami68x Gioco.lha      il gioco WHDLoad come si scarica: estratto una
+                          volta sola in ~/.ami68x/WHDLoad/Gioco, poi parte
 
 Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
 

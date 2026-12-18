@@ -22,4 +22,9 @@ int launcher_open(int *argc, char ***argv);
  * stays until a key is pressed, so that what it wrote can be read */
 void launcher_hold_console(void);
 
+/* every member of an LhA archive (also one inside a self-extracting .run)
+ * into the host directory dir (main.c, ami68x -X): 0 = all, 10 = some not,
+ * 20 = not an archive; quiet: no summary line */
+int host_extract_lha(const char *arcpath, const char *dir, int quiet);
+
 #endif

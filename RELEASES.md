@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.21
+
+### Italiano
+
+Novità:
+- Doppio clic sugli archivi **.lha** dei giochi WHDLoad, come si scaricano da Internet: ami68x li estrae una volta sola in `.ami68x\WHDLoad\<nome>` (nella cartella dell'utente) e il gioco parte, dalla sua icona (così valgono i suoi tooltype) o dal suo Slave. Le volte dopo parte subito; l'archivio viene estratto di nuovo solo se cambia, e i salvataggi del gioco restano. Un archivio senza gioco: ami68x chiede se estrarlo in una cartella accanto e poi la apre. **Associa ad ami68x** ora comprende anche .lha e .lzh, ma prende il doppio clic solo se nessun altro programma li apre già (con WinRAR o 7-Zip resta a loro, e ami68x è in **Apri con**). Gli archivi si possono anche trascinare sull'icona o sulla finestra delle impostazioni, o scegliere con **Avvia un gioco...**
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- Double click on the **.lha** archives of WHDLoad games, as downloaded from the Internet: ami68x unpacks them once into `.ami68x\WHDLoad\<name>` (in the user's folder) and the game starts, from its icon (so that its tool types count) or from its Slave. The next times it starts at once; the archive is unpacked again only when it changes, and the game's saves stay. An archive with no game: ami68x asks whether to unpack it into a folder beside it, then opens it. **Open them with ami68x** now covers .lha and .lzh too, but takes the double click only when no other program opens them already (with WinRAR or 7-Zip it stays theirs, and ami68x is in **Open with**). The archives can also be dropped onto the icon or onto the settings window, or chosen with **Start a game...**
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.20
 
 ### Italiano

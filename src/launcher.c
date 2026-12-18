@@ -16,10 +16,13 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include "launcher.h"
 #include "util.h"
 #include "whd.h"
 #include "os.h"
+#include "lha.h"
+#include <dirent.h>
 #ifdef HAVE_SDL
 #include <SDL2/SDL.h>
 #ifdef _WIN32
@@ -30,6 +33,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <conio.h>
 #endif
 #ifdef __APPLE__
@@ -278,13 +282,217 @@ static void alert(const char *m)
 #endif
 }
 
+/* an icon (.info) whose tool types name a Slave: a WHDLoad game's */
+static int is_whd_icon(const char *path)
+{
+    if (!has_ext(path, ".info")) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    static char b[1 << 16];
+    size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    for (size_t i = 0; i + 6 <= n; i++) if (!strncasecmp(b + i, "SLAVE=", 6)) return 1;
+    return 0;
+}
+
+static const char *base_name(const char *p)
+{
+    const char *s = strrchr(p, '/');
+#ifdef _WIN32
+    const char *b = strrchr(p, '\\');
+    if (b && (!s || b > s)) s = b;
+#endif
+    return s ? s + 1 : p;
+}
+
+/* 1 = yes; asked in a window of the host's own (Latin-1 text) */
+static int ask(const char *m)
+{
+#ifdef _WIN32
+    return MessageBoxA(NULL, m, "ami68x", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES;
+#else
+    char u[4096];
+    latin1_to_utf8(m, u, sizeof u);
+#ifdef HAVE_SDL
+    const SDL_MessageBoxButtonData b[2] = {
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "No" },
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, it ? "S\xC3\xAC" : "Yes" } };
+    const SDL_MessageBoxData d = { SDL_MESSAGEBOX_INFORMATION, NULL, "ami68x", u, 2, b, NULL };
+    int id = 0;
+    if (SDL_ShowMessageBox(&d, &id) == 0) return id == 1;
+#endif
+    fprintf(stderr, "ami68x: %s\n", u);
+    return 0;
+#endif
+}
+
+/* a folder in the host's file manager */
+static void show_folder(const char *d)
+{
+#ifdef _WIN32
+    char w[MAX_PATH];
+    snprintf(w, sizeof w, "%s", d);
+    for (char *q = w; *q; q++) if (*q == '/') *q = '\\';
+    ShellExecuteA(NULL, "open", w, NULL, NULL, SW_SHOWNORMAL);
+#else
+    if (fork() == 0) {
+        int nul = open("/dev/null", O_WRONLY);
+        if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
+#ifdef __APPLE__
+        execlp("open", "open", d, (char *)NULL);
+#else
+        execlp("xdg-open", "xdg-open", d, (char *)NULL);
+#endif
+        _exit(127);
+    }
+#endif
+}
+
+static void make_dirs(const char *p)
+{
+    char t[PATH_MAX];
+    snprintf(t, sizeof t, "%s", p);
+    for (char *q = t + 1; *q; q++)
+        if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; }
+    mkdir(t, 0755);
+}
+
+/* the names in an LhA archive: 1 = a Slave among them, 0 = none, -1 not an archive */
+static int lha_has_slave(const char *arc)
+{
+    FILE *f = fopen(arc, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *b = len > 0 ? malloc((size_t)len) : NULL;
+    int r = -1;
+    if (b && fread(b, 1, (size_t)len, f) == (size_t)len) {
+        lha_entry_t *e = NULL;
+        int n = lha_index(b, (size_t)len, &e);
+        if (n > 0) r = 0;
+        for (int k = 0; k < n; k++) if (e[k].name && has_ext(e[k].name, ".slave")) r = 1;
+        lha_free_index(e, n > 0 ? n : 0);
+    }
+    free(b);
+    fclose(f);
+    return r;
+}
+
+/* the game in a folder: the icon of a Slave (its tool types count) before
+ * the Slave itself, the one nearest the top, by name */
+static void find_slave(const char *dir, int depth, char *best, size_t n, int *score)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char f[PATH_MAX];
+        if (snprintf(f, sizeof f, "%s/%s", dir, e->d_name) >= (int)sizeof f) continue;
+        if (is_dir(f)) {
+            if (depth < 3) find_slave(f, depth + 1, best, n, score);
+            continue;
+        }
+        int sc = has_ext(f, ".slave") ? depth * 2 + 1 : is_whd_icon(f) ? depth * 2 : -1;
+        if (sc < 0) continue;
+        if (*score < 0 || sc < *score || (sc == *score && strcasecmp(f, best) < 0)) {
+            snprintf(best, n, "%s", f);
+            *score = sc;
+        }
+    }
+    closedir(d);
+}
+
+/* a WHDLoad game in an LhA archive (as they come from the Internet):
+ * unpacked once into ~/.ami68x/WHDLoad/<name>, again only when the archive
+ * changes, so the game's saves stay there. 0 = its Slave (or icon) in
+ * slave; 1 = no game in it (the archive unpacked beside itself, if wanted);
+ * -1 = err says why */
+static int lha_game(const char *arc, char *slave, size_t sn, char *err, size_t errn)
+{
+    struct stat st;
+    if (stat(arc, &st)) { snprintf(err, errn, T("Non trovo %s", "%s not found"), arc); return -1; }
+    int has = lha_has_slave(arc);
+    if (has < 0) { snprintf(err, errn, T("%s: non \xE8 un archivio LhA", "%s: not an LhA archive"), base_name(arc)); return -1; }
+    char name[256], dir[PATH_MAX], mark[PATH_MAX + 32], want[PATH_MAX + 64], got[PATH_MAX + 64] = "";
+    snprintf(name, sizeof name, "%s", base_name(arc));
+    char *dot = strrchr(name, '.');
+    if (dot && dot > name) *dot = 0;
+    if (!has) {
+        char m[1024];
+        snprintf(m, sizeof m, T("In %s non c'\xE8 un gioco WHDLoad (nessun file .slave).\n\nLo estraggo in una cartella "
+                                "accanto all'archivio?",
+                                "%s holds no WHDLoad game (no .slave file).\n\nUnpack it into a folder beside the archive?"),
+                 base_name(arc));
+        if (!ask(m)) return 1;
+        char base[PATH_MAX];
+        snprintf(base, sizeof base, "%s", arc);
+        char *e = strrchr(base, '.'), *sl = strrchr(base, '/');
+        if (e && (!sl || e > sl)) *e = 0;
+        snprintf(dir, sizeof dir, "%s", base);
+        for (int k = 2; k < 100 && (is_dir(dir) || is_file(dir)); k++) snprintf(dir, sizeof dir, "%.4000s (%d)", base, k);
+        make_dirs(dir);
+        if (host_extract_lha(arc, dir, 1) == 20) { snprintf(err, errn, T("Non riesco a estrarre %s", "Cannot unpack %s"), base_name(arc)); return -1; }
+        show_folder(dir);
+        return 1;
+    }
+    const char *home = getenv("HOME");
+    if (!home || !*home) { snprintf(err, errn, "%s", T("Non trovo la cartella dell'utente (HOME)", "No user folder (HOME)")); return -1; }
+    snprintf(want, sizeof want, "%s\n%lld %lld\n", arc, (long long)st.st_size, (long long)st.st_mtime);
+    for (int k = 1; k < 100; k++) {
+        if (k == 1) snprintf(dir, sizeof dir, "%.3000s/.ami68x/WHDLoad/%s", home, name);
+        else snprintf(dir, sizeof dir, "%.3000s/.ami68x/WHDLoad/%s (%d)", home, name, k);
+        snprintf(mark, sizeof mark, "%s/.ami68x-from", dir);
+        got[0] = 0;
+        FILE *f = fopen(mark, "rb");
+        if (f) { size_t l = fread(got, 1, sizeof got - 1, f); got[l] = 0; fclose(f); }
+        else if (!is_dir(dir)) break;             /* a new one */
+        if (!strncmp(got, arc, strlen(arc)) && got[strlen(arc)] == '\n') break;   /* this archive's, maybe older */
+    }
+    if (strcmp(got, want)) {                      /* not unpacked yet, or the archive changed */
+        make_dirs(dir);
+        remove(mark);
+        int r = host_extract_lha(arc, dir, 1);
+        if (r == 20) { snprintf(err, errn, T("Non riesco a estrarre %s", "Cannot unpack %s"), base_name(arc)); return -1; }
+        FILE *f = fopen(mark, "wb");
+        if (f) {
+            if (r) fprintf(f, "%s\nsome files missing\n", arc);   /* again next time, in here */
+            else fputs(want, f);
+            fclose(f);
+        }
+    }
+    int score = -1;
+    find_slave(dir, 0, slave, sn, &score);
+    if (score < 0) { snprintf(err, errn, T("Non trovo il .slave estratto da %s", "No .slave unpacked from %s"), base_name(arc)); return -1; }
+    return 0;
+}
+
+/* a game: its Slave, its icon or its archive. 0 = the command line is
+ * built; otherwise err says why, or is empty when there is nothing to say */
+static int start_game(const lprefs_t *p, const char *f, char *argv0, int *argc, char ***argv, char *err, size_t errn)
+{
+    char sl[PATH_MAX];
+    *err = 0;
+    if (has_ext(f, ".lha") || has_ext(f, ".lzh")) {
+        if (lha_game(f, sl, sizeof sl, err, errn)) return -1;
+        f = sl;
+    }
+    return build_game(p, f, argv0, argc, argv, err, errn);
+}
+
 #ifdef _WIN32
 /* ---- the files Windows opens with ami68x: in HKEY_CURRENT_USER, so no
  * administrator is needed, and only for this user ---- */
-static const struct { const char *ext, *progid, *it, *en; } assoc[3] = {
-    { ".adf", "ami68x.adf", "Dischetto Amiga (ADF)", "Amiga floppy disk (ADF)" },
-    { ".hdf", "ami68x.hdf", "Hard disk Amiga (HDF)", "Amiga hard disk (HDF)" },
-    { ".slave", "ami68x.slave", "Gioco WHDLoad (Slave)", "WHDLoad game (Slave)" } };
+#define NASSOC 5
+/* soft: the double click only if no other program (WinRAR, 7-Zip) has the
+ * type; ami68x is in its Open with all the same */
+static const struct { const char *ext, *progid, *it, *en; int soft; } assoc[NASSOC] = {
+    { ".adf", "ami68x.adf", "Dischetto Amiga (ADF)", "Amiga floppy disk (ADF)", 0 },
+    { ".hdf", "ami68x.hdf", "Hard disk Amiga (HDF)", "Amiga hard disk (HDF)", 0 },
+    { ".slave", "ami68x.slave", "Gioco WHDLoad (Slave)", "WHDLoad game (Slave)", 0 },
+    { ".lha", "ami68x.lha", "Archivio LhA (gioco WHDLoad)", "LhA archive (WHDLoad game)", 1 },
+    { ".lzh", "ami68x.lzh", "Archivio LhA (gioco WHDLoad)", "LhA archive (WHDLoad game)", 1 } };
 
 static void exe_path(char *out, DWORD n)
 {
@@ -357,7 +565,7 @@ static int assoc_set(int on)
     snprintf(cmd, sizeof cmd, "\"%s\" \"%%1\"", exe);
     snprintf(icon, sizeof icon, "\"%s\",0", exe);
     int bad = 0;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < NASSOC; k++) {
         snprintf(key, sizeof key, "Software\\Classes\\%s", assoc[k].progid);
         if (on) {
             bad |= reg_set(key, NULL, it ? assoc[k].it : assoc[k].en);
@@ -366,7 +574,10 @@ static int assoc_set(int on)
             snprintf(key, sizeof key, "Software\\Classes\\%s\\shell\\open\\command", assoc[k].progid);
             bad |= reg_set(key, NULL, cmd);
             snprintf(key, sizeof key, "Software\\Classes\\%s", assoc[k].ext);
-            bad |= reg_set(key, NULL, assoc[k].progid);
+            DWORD vn = sizeof v;                  /* what Windows opens it with now, for everyone */
+            if (!assoc[k].soft || RegGetValueA(HKEY_CLASSES_ROOT, assoc[k].ext, NULL, RRF_RT_REG_SZ, NULL, v, &vn) != ERROR_SUCCESS ||
+                !*v || !strcasecmp(v, assoc[k].progid))
+                bad |= reg_set(key, NULL, assoc[k].progid);
             snprintf(key, sizeof key, "Software\\Classes\\%s\\OpenWithProgids", assoc[k].ext);
             bad |= reg_set(key, assoc[k].progid, "");
         } else {
@@ -383,7 +594,7 @@ static int assoc_set(int on)
         snprintf(key, sizeof key, "Software\\Classes\\Applications\\%s\\shell\\open\\command", base);
         bad |= reg_set(key, NULL, cmd);
         snprintf(key, sizeof key, "Software\\Classes\\Applications\\%s\\SupportedTypes", base);
-        for (int k = 0; k < 3; k++) bad |= reg_set(key, assoc[k].ext, "");
+        for (int k = 0; k < NASSOC; k++) bad |= reg_set(key, assoc[k].ext, "");
     } else RegDeleteTreeA(HKEY_CURRENT_USER, key);
     if (on) {
         bad |= reg_set("Software\\Classes\\*\\shell\\ami68x", NULL, T("Apri con ami68x", "Open with ami68x"));
@@ -571,12 +782,13 @@ static const char *help(int id)
         return T("ami68x --impostazioni riapre questa finestra", "ami68x --settings opens this window again");
 #endif
     case H_START: return T("Salva e avvia il Workbench (Invio)", "Save and start the Workbench (Enter)");
-    case H_GAME: return T("Salva e avvia un gioco WHDLoad: il suo .slave o la sua icona", "Save and start a WHDLoad game: its .slave or its icon");
+    case H_GAME: return T("Salva e avvia un gioco WHDLoad: il suo .slave, la sua icona o il suo archivio .lha",
+                          "Save and start a WHDLoad game: its .slave, its icon or its .lha archive");
     case H_SAVE: return T("Salva le impostazioni", "Save the settings");
     case H_QUIT: return T("Chiudi senza avviare niente (Esc)", "Close without starting anything (Esc)");
     case H_ASSOC:
-        return T("Doppio clic su .adf, .hdf e .slave apre ami68x; e \"Apri con ami68x\" e \"Invia a\" per gli altri file",
-                 "A double click on .adf, .hdf and .slave opens ami68x; and \"Open with ami68x\" and \"Send to\" for other files");
+        return T("Doppio clic su .adf .hdf .slave (e .lha, se non c'\xE8 WinRAR) apre ami68x; e \"Apri con ami68x\" per gli altri file",
+                 "A double click on .adf .hdf .slave (and .lha, if no WinRAR) opens ami68x; \"Open with ami68x\" for the rest");
     }
     return "";
 }
@@ -634,7 +846,7 @@ static void draw(const lprefs_t *p)
     cycle(H_FS, cx, y, cw, p->fs ? T("s\xEC", "yes") : "no");
     y += 40;
 #ifdef _WIN32
-    text(T("File .adf, .hdf e .slave", ".adf .hdf .slave files"), lx, y + 7, S, C_TEXT);
+    text(".adf .hdf .slave .lha", lx, y + 7, S, C_TEXT);
     {
         const char *l = assoc_on ? T("Togli l'associazione", "Remove the association") : T("Associa ad ami68x", "Open them with ami68x");
         int bw = text_w(l, S) + 24 > cw ? text_w(l, S) + 24 : cw;
@@ -732,7 +944,7 @@ static int pick_host(int kind, const char *title, char *out, size_t n)
         o.lStructSize = sizeof o;
         o.hwndOwner = owner;
         o.lpstrFilter = kind == 0 ? "Amiga HDF / ADF (*.hdf, *.adf)\0*.hdf;*.adf\0*.*\0*.*\0"
-                                  : "WHDLoad (*.slave, *.info)\0*.slave;*.info\0*.*\0*.*\0";
+                                  : "WHDLoad (*.slave, *.info, *.lha)\0*.slave;*.info;*.lha;*.lzh\0*.*\0*.*\0";
         o.lpstrFile = got;
         o.nMaxFile = sizeof got;
         o.lpstrTitle = title;
@@ -854,10 +1066,10 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
             if (h != H_WB && h != H_WORK && h != H_KICK) {
                 if (dir) h = H_WORK;
                 else if (has_ext(dropped, ".hdf") || has_ext(dropped, ".adf")) h = H_WB;
-                else if (has_ext(dropped, ".slave") || has_ext(dropped, ".info")) {
+                else if (has_ext(dropped, ".slave") || has_ext(dropped, ".info") || has_ext(dropped, ".lha") || has_ext(dropped, ".lzh")) {
                     if (prefs_save(p)) say(1, T("Non riesco a salvare le impostazioni", "Cannot save the settings"), NULL);
-                    if (!build_game(p, dropped, argv0, argc, argv, err, sizeof err)) return 0;
-                    say(1, "%s", err);
+                    if (!start_game(p, dropped, argv0, argc, argv, err, sizeof err)) return 0;
+                    if (*err) say(1, "%s", err);
                     continue;
                 } else h = H_KICK;                /* a ROM: its folder */
             }
@@ -902,8 +1114,8 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
 #ifdef _WIN32
         case H_ASSOC:
             if (assoc_set(!assoc_on)) say(1, "%s", T("Non riesco a scrivere nel registro di Windows", "Cannot write to the Windows registry"));
-            else if (!assoc_on) say(0, "%s", T("Fatto: il doppio clic su .adf .hdf .slave apre ami68x (se no: tasto destro, Apri con, ami68x)",
-                                               "Done: a double click on .adf .hdf .slave opens ami68x (if not: right click, Open with, ami68x)"));
+            else if (!assoc_on) say(0, "%s", T("Fatto: il doppio clic su .adf .hdf .slave .lha apre ami68x (se no: tasto destro, Apri con)",
+                                               "Done: a double click on .adf .hdf .slave .lha opens ami68x (if not: right click, Open with)"));
             else say(0, "%s", T("Associazione tolta", "Association removed"));
             assoc_on = assoc_is_set();
             break;
@@ -913,10 +1125,11 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
             if (prefs_save(p)) fprintf(stderr, "ami68x: cannot save the settings\n");
             return 0;
         case H_GAME:
-            if (!pick(1, T("Un gioco WHDLoad: il suo .slave o la sua icona", "A WHDLoad game: its .slave or its icon"), got, sizeof got)) break;
+            if (!pick(1, T("Un gioco WHDLoad: il suo .slave, la sua icona o il suo archivio .lha",
+                           "A WHDLoad game: its .slave, its icon or its .lha archive"), got, sizeof got)) break;
             if (prefs_save(p)) fprintf(stderr, "ami68x: cannot save the settings\n");
-            if (!build_game(p, got, argv0, argc, argv, err, sizeof err)) return 0;
-            say(1, "%s", err);
+            if (!start_game(p, got, argv0, argc, argv, err, sizeof err)) return 0;
+            if (*err) say(1, "%s", err);
             break;
         }
     }
@@ -980,35 +1193,13 @@ int launcher(int *argc, char ***argv, int force)
 #endif
 }
 
-/* an icon (.info) whose tool types name a Slave: a WHDLoad game's */
-static int is_whd_icon(const char *path)
-{
-    if (!has_ext(path, ".info")) return 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    static char b[1 << 16];
-    size_t n = fread(b, 1, sizeof b, f);
-    fclose(f);
-    for (size_t i = 0; i + 6 <= n; i++) if (!strncasecmp(b + i, "SLAVE=", 6)) return 1;
-    return 0;
-}
-
-static const char *base_name(const char *p)
-{
-    const char *s = strrchr(p, '/');
-#ifdef _WIN32
-    const char *b = strrchr(p, '\\');
-    if (b && (!s || b > s)) s = b;
-#endif
-    return s ? s + 1 : p;
-}
-
 int launcher_open(int *argc, char ***argv)
 {
     int n = *argc;
     char **a = *argv;
     if (n < 2 || a[1][0] == '-') return -1;
-    if (!has_ext(a[1], ".adf") && !has_ext(a[1], ".hdf") && !has_ext(a[1], ".slave") && !is_whd_icon(a[1])) return -1;
+    if (!has_ext(a[1], ".adf") && !has_ext(a[1], ".hdf") && !has_ext(a[1], ".slave") && !is_whd_icon(a[1]) &&
+        !has_ext(a[1], ".lha") && !has_ext(a[1], ".lzh")) return -1;
     for (int k = 1; k < n; k++) if (!is_file(a[k])) return -1;   /* not only files: as before */
     char *argv0 = a[0];
     it = host_italian();
@@ -1023,9 +1214,10 @@ int launcher_open(int *argc, char ***argv)
     ndisks = 0;
     for (int k = 1; k < n; k++) {
         if (!realpath(a[k], full)) snprintf(full, sizeof full, "%s", a[k]);
-        if (has_ext(full, ".slave") || is_whd_icon(full)) {     /* a game: that one */
-            if (build_game(&p, full, argv0, argc, argv, err, sizeof err)) { alert(err); return 1; }
-            return 0;
+        if (has_ext(full, ".slave") || is_whd_icon(full) || has_ext(full, ".lha") || has_ext(full, ".lzh")) {
+            if (!start_game(&p, full, argv0, argc, argv, err, sizeof err)) return 0;   /* a game: that one */
+            if (*err) alert(err);
+            return 1;
         }
         if (!has_ext(full, ".adf") && !has_ext(full, ".hdf")) continue;
         int t = dos_image_probe(full, NULL, 0);

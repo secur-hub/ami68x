@@ -25,13 +25,15 @@ choose the Workbench disk (your wb31.hdf, or the Workbench.adf floppy), if
 you like the Work: folder, the Kickstart ROMs folder, the icons and how the
 games look, then "Start the Workbench". From then on the Workbench starts
 at once; to come back to the settings hold Shift while you start it (or
-./ami68x --settings). "Start a game..." starts a WHDLoad game (its .slave or
-its icon). Files and folders can also be dropped onto the window. The
-choices are in ~/.ami68x/ami68x.prefs.
+./ami68x --settings). "Start a game..." starts a WHDLoad game (its .slave,
+its icon or its .lha). Files and folders can also be dropped onto the
+window. The choices are in ~/.ami68x/ami68x.prefs.
 
   ./ami68x disk.adf       a disk with the Workbench starts; another disk
                           goes into the Workbench of the settings
   ./ami68x Game.slave     the WHDLoad game
+  ./ami68x Game.lha       the WHDLoad game as downloaded: unpacked once
+                          into ~/.ami68x/WHDLoad/Game, then started
 
 The real Workbench 3.1, from the Workbench floppy (ADF) that you own:
 

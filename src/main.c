@@ -203,10 +203,12 @@ static void usage(void)
         "  once saved, a start with no arguments opens the Workbench at once\n"
         "  (Shift held: the window again)\n"
         "\n"
-        "       ami68x <disk.adf|disk.hdf|game.slave>...\n"
+        "       ami68x <disk.adf|disk.hdf|game.slave|game.lha>...\n"
         "  as a double click on these files opens them: a disk with C/LoadWB\n"
         "  starts as the Workbench, other disks go into the Workbench of the\n"
-        "  settings, a Slave (or a WHDLoad game's icon) starts the game\n"
+        "  settings, a Slave (or a WHDLoad game's icon) starts the game; a\n"
+        "  game's LhA archive is unpacked once into ~/.ami68x/WHDLoad/<name>\n"
+        "  (again only when the archive changes) and started from there\n"
         "\n"
         "       ami68x -X <archive.lha> <dir>\n"
         "  extracts an LhA archive (also one inside a self-extracting .run) into a\n"
@@ -296,7 +298,7 @@ static void empty_dir(const char *p)
 /* ami68x -X archive dir: every member of an LhA archive into dir. An
    Aminet .run (an executable that extracts itself) holds the archive after
    its code: the first header found that reads as one is taken. */
-static int extract_lha(const char *arcpath, const char *dir)
+int host_extract_lha(const char *arcpath, const char *dir, int quiet)
 {
     FILE *f = fopen(arcpath, "rb");
     if (!f) { fprintf(stderr, "ami68x: %s: cannot open\n", arcpath); return 20; }
@@ -338,7 +340,7 @@ static int extract_lha(const char *arcpath, const char *dir)
     }
     free(b);
     if (!narc) { fprintf(stderr, "ami68x: %s: not an LhA archive\n", arcpath); return 20; }
-    printf("%s: %d files%s\n", arcpath, total, bad ? ", some not extracted" : "");
+    if (!quiet) printf("%s: %d files%s\n", arcpath, total, bad ? ", some not extracted" : "");
     return bad ? 10 : 0;
 }
 
@@ -365,7 +367,7 @@ int main(int argc, char **argv)
         if (r == 1) return 0;
         if (r < 0) launcher_hold_console();
     }
-    if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
+    if (argc == 4 && !strcmp(argv[1], "-X")) return host_extract_lha(argv[2], argv[3], 0);
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "--whdload")) { install_fault_handlers(); return whd_run(argc - 2, argv + 2); }
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {

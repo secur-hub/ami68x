@@ -12,18 +12,23 @@ delle ROM Kickstart, le icone e come si vedono i giochi, poi "Avvia il
 Workbench". Dalla volta dopo il doppio clic apre subito il Workbench; per
 tornare alle impostazioni tieni premuto Maiusc mentre lo avvii (o
 ami68x.exe --impostazioni). "Avvia un gioco..." fa partire un gioco
-WHDLoad (il suo .slave o la sua icona). File e cartelle si possono anche
-trascinare sulla finestra. Le scelte stanno in
+WHDLoad (il suo .slave, la sua icona o il suo archivio .lha). File e
+cartelle si possono anche trascinare sulla finestra. Le scelte stanno in
 %USERPROFILE%\.ami68x\ami68x.prefs.
 
 Doppio clic sui file Amiga: nelle impostazioni, "Associa ad ami68x" fa
-aprire ad ami68x i file .adf, .hdf e .slave con un doppio clic, e aggiunge
+aprire ad ami68x i file .adf, .hdf, .slave e .lha con un doppio clic (gli
+.lha solo se WinRAR o 7-Zip non li hanno già presi), e aggiunge
 "Apri con ami68x" al tasto destro e ami68x a "Invia a" (per i programmi
 Amiga, che non hanno estensione). Non serve l'amministratore; "Togli
 l'associazione" toglie tutto. Se Windows apre ancora gli .adf con un altro
 programma: tasto destro, Apri con, Scegli un'altra app, ami68x, Usa sempre.
 I file si possono anche trascinare sull'icona di ami68x.exe.
   - uno Slave (o l'icona di un gioco WHDLoad) fa partire il gioco;
+  - l'archivio .lha di un gioco WHDLoad (come si scarica) viene estratto
+    una volta sola in %USERPROFILE%\.ami68x\WHDLoad\<nome> e il gioco
+    parte; di nuovo estratto solo se l'archivio cambia, i salvataggi
+    restano; un archivio senza gioco: chiede se estrarlo accanto;
   - un disco con il Workbench (con C/LoadWB) parte come Workbench;
   - un altro disco entra nel tuo Workbench, in DF1: (o DF0:) o DH1:;
   - un dischetto non AmigaDOS (un gioco che parte da solo dal boot) viene
