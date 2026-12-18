@@ -2,6 +2,24 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.22
+
+### Italiano
+
+Correzioni:
+- **Avvia il Workbench** con un disco che non ha il Workbench: la finestra delle impostazioni ora lo dice (manca `C/LoadWB`, o non è un disco AmigaDOS) invece di non fare niente.
+- Partito con un doppio clic, senza console, ami68x scrive i suoi messaggi in `.ami68x\ami68x.log` (nella cartella dell'utente): se il Workbench o un gioco si fermano con un errore, una finestra ne mostra le ultime righe. Prima l'errore si perdeva e sembrava che non succedesse niente.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- **Start the Workbench** with a disk that has no Workbench: the settings window now says so (no `C/LoadWB`, or not an AmigaDOS disk) instead of doing nothing.
+- Started with a double click, with no console, ami68x writes its messages into `.ami68x\ami68x.log` (in the user's folder): when the Workbench or a game stops with an error, a window shows the last lines. Before, the error was lost and it looked as if nothing happened.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.21
 
 ### Italiano
@@ -12,8 +30,6 @@ Novità:
 Correzioni:
 - **The Settlers**: i colori sbagliati (la pietra in bianco e nero, il cielo scuro, il prato). Il gioco cambia i puntatori dei bitplane e il numero di piani con il copper alla fine di una riga, dopo il fetch dei dati: ora valgono dalla riga dopo, come sul chip.
 - Paula: un periodo 0 è il più lungo (65536), come sul chip, e non il più corto.
-- **Avvia il Workbench** con un disco che non ha il Workbench: la finestra delle impostazioni ora lo dice (manca `C/LoadWB`, o non è un disco AmigaDOS) invece di non fare niente.
-- Partito con un doppio clic, senza console, ami68x scrive i suoi messaggi in `.ami68x\ami68x.log` (nella cartella dell'utente): se il Workbench o un gioco si fermano con un errore, una finestra ne mostra le ultime righe. Prima l'errore si perdeva e sembrava che non succedesse niente.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -25,8 +41,6 @@ New:
 Fixes:
 - **The Settlers**: the wrong colours (the stone in black and white, the dark sky, the grass). The game changes the bitplane pointers and the number of planes with the copper at the end of a line, after the data fetch: they now count from the next line, as on the chip.
 - Paula: a period of 0 is the longest (65536), as on the chip, not the shortest.
-- **Start the Workbench** with a disk that has no Workbench: the settings window now says so (no `C/LoadWB`, or not an AmigaDOS disk) instead of doing nothing.
-- Started with a double click, with no console, ami68x writes its messages into `.ami68x\ami68x.log` (in the user's folder): when the Workbench or a game stops with an error, a window shows the last lines. Before, the error was lost and it looked as if nothing happened.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 
