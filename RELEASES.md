@@ -9,6 +9,7 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 Correzioni:
 - **Avvia il Workbench** con un disco che non ha il Workbench: la finestra delle impostazioni ora lo dice (manca `C/LoadWB`, o non è un disco AmigaDOS) invece di non fare niente.
 - Partito con un doppio clic, senza console, ami68x scrive i suoi messaggi in `.ami68x\ami68x.log` (nella cartella dell'utente): se il Workbench o un gioco si fermano con un errore, una finestra ne mostra le ultime righe. Prima l'errore si perdeva e sembrava che non succedesse niente.
+- Giochi WHDLoad: i pulsanti **Filtro** e **Formato** della barra ora cambiano solo il gioco in corso e non scrivono più la scelta per tutti i giochi. La scelta di base (filtro *super* e formato *pieno*, se non la cambi) sta solo nella finestra delle impostazioni e vale per tutti i giochi, avviati da lì, dal Workbench o dalla riga di comando. Prima un clic di prova sulla barra cambiava tutti i giochi dopo. Se nelle impostazioni vedi un altro formato, rimetti *pieno* e premi **Salva**.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -17,6 +18,7 @@ Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e A
 Fixes:
 - **Start the Workbench** with a disk that has no Workbench: the settings window now says so (no `C/LoadWB`, or not an AmigaDOS disk) instead of doing nothing.
 - Started with a double click, with no console, ami68x writes its messages into `.ami68x\ami68x.log` (in the user's folder): when the Workbench or a game stops with an error, a window shows the last lines. Before, the error was lost and it looked as if nothing happened.
+- WHDLoad games: the toolbar's **Filter** and **Fit** buttons now change only the game being played and no longer write the choice for every game. The default (the *super* filter and the *stretch* fit, unless you change it) is only in the settings window, and holds for every game, started from there, from the Workbench or from the command line. Before, one click on the bar to try changed every game after. If the settings show another fit, set *stretch* again and press **Save**.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 

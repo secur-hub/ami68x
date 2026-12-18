@@ -47,8 +47,10 @@ alone) ami68x opens the **ami68x settings** window, where you choose:
   zip) or GlowIcons (`StandardGlowIcons.lha` in `DH0:Icone`, with NewIcons
   as the fallback);
 * how the **WHDLoad games** look: filter, format and full screen, in the same
-  `whdload.prefs` the toolbar buttons write (`FullScreen=Yes` starts the
-  games in full screen, as the option `FullScreen` does).
+  file `whdload.prefs` (`FullScreen=Yes` starts the games in full screen,
+  as the option `FullScreen` does). It is the default of every game,
+  started from here, from the Workbench or from the command line: with no
+  file, the *super* filter and the *stretch* fit.
 
 **Choose...** opens the system's dialog (Explorer on Windows, the Finder on
 macOS, zenity or kdialog on Linux); files and folders can also be dropped
@@ -164,8 +166,10 @@ edges), *CRT* (a television's lines and softness), *sharp* (clean pixels), *smoo
 Scale2x) and *soft* (blurred); **Fit** chooses how much of the screen it
 takes: *stretch* (the default: the game's picture over the whole screen,
 without border or bars), *frame* (the whole picture, with the border)
-and *zoom* (only the game's picture, with its proportions). These two choices hold for every game
-(`~/.ami68x/whdload.prefs`); make them in the window, then `F12` for full
+and *zoom* (only the game's picture, with its proportions). The two
+buttons change only the game being played; the default of every game
+(*super* and *stretch*, unless you change it) is in the settings window
+(`~/.ami68x/whdload.prefs`). Choose in the window, then `F12` for full
 screen ([WHDLOAD.en.md](WHDLOAD.en.md), §28).
 The state (memory, CPU,
 chips, CIAs, copper, audio) goes to a file next to the Slave

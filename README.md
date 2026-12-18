@@ -47,8 +47,10 @@ solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
   nello zip) o GlowIcons (`StandardGlowIcons.lha` in `DH0:Icone`, con le
   NewIcons come riserva);
 * come si vedono i **giochi WHDLoad**: filtro, formato e schermo intero, nello
-  stesso `whdload.prefs` dei pulsanti della barra (`FullScreen=Yes` fa
-  partire i giochi a schermo intero, come l'opzione `FullScreen`).
+  file `whdload.prefs` (`FullScreen=Yes` fa partire i giochi a schermo
+  intero, come l'opzione `FullScreen`). È la scelta di base di tutti i
+  giochi, avviati da qui, dal Workbench o dalla riga di comando: senza
+  file, filtro *super* e formato *pieno*.
 
 **Scegli...** apre la finestra di scelta del sistema (Esplora risorse su
 Windows, il Finder su macOS, zenity o kdialog su Linux); file e cartelle si
@@ -165,9 +167,11 @@ scalini dei pixel ammorbiditi ma non arrotondati, i bordi netti), *CRT*
 Scale2x) e *morbido* (sfumato); **Formato** sceglie quanto ne occupa lo
 schermo: *pieno* (il predefinito: l'immagine del gioco su tutto lo
 schermo, senza bordo né bande), *originale* (tutto il quadro, con il
-bordo) e *zoom* (solo l'immagine del gioco, con le sue proporzioni). Queste due scelte valgono per tutti i giochi
-(`~/.ami68x/whdload.prefs`); si fanno nella finestra, poi `F12` per lo
-schermo intero ([WHDLOAD.md](WHDLOAD.md), §28). Lo stato
+bordo) e *zoom* (solo l'immagine del gioco, con le sue proporzioni). I due
+pulsanti cambiano solo il gioco che stai giocando; la scelta di base di
+tutti i giochi (*super* e *pieno*, se non la cambi) sta nella finestra
+delle impostazioni (`~/.ami68x/whdload.prefs`). Si sceglie nella
+finestra, poi `F12` per lo schermo intero ([WHDLOAD.md](WHDLOAD.md), §28). Lo stato
 (memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo Slave
 (`OscarAGA.state`), uno per gioco, e resta fra una partita e l'altra; un
 gioco lanciato da un'immagine disco lo riporta sull'immagine alla fine. I

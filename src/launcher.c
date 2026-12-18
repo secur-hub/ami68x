@@ -8,7 +8,8 @@
  *
  * The settings are in ~/.ami68x/ami68x.prefs (Windows: %USERPROFILE%\.ami68x),
  * lines of Workbench=, Work=, Kickstarts=, Icons= and AutoStart=; the games'
- * picture in whdload.prefs, the file their toolbar buttons write. */
+ * picture in whdload.prefs, the default of every game (the toolbar's
+ * buttons change only the game being played). */
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>

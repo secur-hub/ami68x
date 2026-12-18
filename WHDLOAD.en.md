@@ -287,7 +287,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
 | after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; `Turbo=Auto` only when the game is late; a button on the bar, the choice remembered for each game (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
 | after M8 ✅ | `SteadyColors`: the picture does not pulse with the pointer's colour (Monkey Island); a button on the bar, the choice remembered for each game (§27) | `tests/whd/steady.s`: the picture and the sprite at frame 50 |
-| after M8 ✅ | filters (sharp, CRT, smooth, soft) and fit (frame, zoomed on the game's picture, stretched); two buttons on the bar, the choice remembered for every game (§28) | `steady.s` with the options and `whdload.prefs`; Cannon Fodder CD32 and Oscar at 1920 x 1080 by hand |
+| after M8 ✅ | filters (sharp, CRT, smooth, soft) and fit (frame, zoomed on the game's picture, stretched); two buttons on the bar for the game being played, the default in the settings (§28) | `steady.s` with the options and `whdload.prefs`; Cannon Fodder CD32 and Oscar at 1920 x 1080 by hand |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -1566,13 +1566,15 @@ The mouse follows the part shown: positions in the window go back to
 pixels of the frame through the crop and the scale, and the movements of
 the mouse the game has taken are counted the same way (North & South).
 
-**The choice holds for every game**: the two buttons write it to
+**The two buttons hold for the game being played.** The default of every
+game (from ami68x, from the Workbench, from the command line) is in
 `~/.ami68x/whdload.prefs` (on Windows
-`%USERPROFILE%\.ami68x\whdload.prefs`), lines `Filter=` and `Fit=`; the
-options count more than the file. The ami68x settings window (a double
-click on ami68x, see the README) writes the same file, and with
-`FullScreen=Yes` the games start in full screen, as with the option
-`FullScreen`; the bar's buttons leave it as it is. In full screen the bar is not there:
+`%USERPROFILE%\.ami68x\whdload.prefs`), lines `Filter=` and `Fit=`,
+written by the ami68x settings window (a double click on ami68x, see the
+README); with no file, *super* and *stretch*. The options count more than
+the file, and with `FullScreen=Yes` the games start in full screen, as
+with the option `FullScreen`. (Before, the buttons wrote the file: one
+click to try changed every game after.) In full screen the bar is not there:
 choose in the window, then `F12`.
 
 **The bar** goes on more rows when the buttons do not fit, and a message
@@ -1586,4 +1588,4 @@ wrong value (the usage, exit 20) and with `FullScreen=Yes` in the file; frame 50
 Cannon Fodder CD32 in a 1920 x 1080 window with the four filters and the
 three fits, Oscar AGA zoomed, the bar on two rows in a 600-pixel window
 and a click on the fit (Xvfb); on Windows (Wine) the file in
-`%USERPROFILE%\.ami68x` read, and written by a click on the filter.
+`%USERPROFILE%\.ami68x` read, and not written by a click on the filter.

@@ -723,9 +723,9 @@ void whd_game_prefs_save(void)
 
 /* The picture's filter and format, the same for every game: in
  * ~/.ami68x/whdload.prefs (Windows: %USERPROFILE%\.ami68x), lines of
- * Filter= and Fit=, what their buttons chose last time, and FullScreen=Yes
- * (from the settings window) for the full screen at once. The options
- * Filter= and Fit= count over it */
+ * Filter= and Fit=, and FullScreen=Yes for the full screen at once: the
+ * settings window writes it (the toolbar's buttons change only the game
+ * being played). The options Filter= and Fit= count over it */
 static const char *const filter_names[5] = { "Soft", "Sharp", "CRT", "Smooth", "Super" };
 static const char *const fit_names[3] = { "Frame", "Zoom", "Stretch" };
 
@@ -778,7 +778,7 @@ int whd_video_prefs_write(int filter, int fit, int fs)
     return fclose(f) ? -1 : 0;
 }
 
-static int fs_pref;                               /* the file's FullScreen=, kept when a button saves */
+static int fs_pref;                               /* the file's FullScreen= */
 
 static void video_prefs_load(void)
 {
@@ -792,10 +792,6 @@ static void video_prefs_load(void)
                           fit_names[w->fit % 3], w->fullscreen ? " FullScreen" : "");
 }
 
-void whd_video_prefs_save(void)
-{
-    whd_video_prefs_write(g_whd.filter % 5, g_whd.fit % 3, fs_pref);
-}
 
 static void join(char *out, size_t n, const char *dir, const char *rel)
 {

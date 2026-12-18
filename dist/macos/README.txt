@@ -118,9 +118,10 @@ emulated for them.
   rounded) and soft (blurred). The Fit button: stretch (the default: over
   the whole screen, without black bars), frame (the whole picture, with
   the border) and zoom (only the game's picture, with its proportions).
-  Both choices hold for
-  every game (in the file
-  ~/.ami68x/whdload.prefs);
+  The two buttons
+  change only the game being played; the default of every game (super
+  and stretch, unless you change it) is in the ami68x settings (in the
+  file ~/.ami68x/whdload.prefs);
   choose in the window, then F12 for full screen.
   F12 or Alt+Return: full screen and back (the bar goes away).
   F11: frees the mouse the game has taken, to reach the buttons; a

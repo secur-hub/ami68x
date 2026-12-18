@@ -800,8 +800,8 @@ static void toggle_steady(void)
 }
 
 /* the filter button: super (the default), CRT, sharp, smooth, soft, super again;
- * the format button: stretched (the default), the whole frame, zoomed. From the next frame, and
- * remembered for every game in ~/.ami68x/whdload.prefs */
+ * the format button: stretched (the default), the whole frame, zoomed. From the next frame, for
+ * this game only: the default for every game is the settings window's (~/.ami68x/whdload.prefs) */
 static void toggle_filter(void)
 {
     static const char *const say_it[5] = {
@@ -819,7 +819,6 @@ static void toggle_filter(void)
     static const int next[5] = { DISP_SUPER, DISP_SMOOTH, DISP_SHARP, DISP_SOFT, DISP_CRT };
     g_whd.filter = next[g_whd.filter % 5];
     toolbar();
-    whd_video_prefs_save();
     whd_display_msg((g_whd.it ? say_it : say_en)[g_whd.filter]);
 }
 
@@ -835,7 +834,6 @@ static void toggle_fit(void)
         "stretch: the game's picture over the whole window or screen" };
     g_whd.fit = (g_whd.fit + 1) % 3;
     toolbar();
-    whd_video_prefs_save();
     whd_display_msg((g_whd.it ? say_it : say_en)[g_whd.fit]);
 }
 

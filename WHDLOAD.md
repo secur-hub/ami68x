@@ -286,7 +286,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | la barra della finestra: salva e carica lo stato, schermo intero (§25) | `tests/whd/state.s`: uno stato salvato e caricato in un'altra partita |
 | dopo M8 ✅ | `Turbo`: il 68000 da 2 a 8 volte più veloce, i chip al loro tempo; `Turbo=Auto` solo quando il gioco è in ritardo; un pulsante sulla barra, la scelta ricordata per ogni gioco (§26) | `tests/whd/turbo.s`: i giri di un ciclo in 10 fotogrammi |
 | dopo M8 ✅ | `SteadyColors`: lo sfondo non lampeggia con il colore del puntatore (Monkey Island); un pulsante sulla barra, la scelta ricordata per ogni gioco (§27) | `tests/whd/steady.s`: lo sfondo e lo sprite al fotogramma 50 |
-| dopo M8 ✅ | filtri (nitido, CRT, liscio, morbido) e formato (originale, zoom sull'immagine del gioco, pieno); due pulsanti sulla barra, la scelta ricordata per tutti i giochi (§28) | `steady.s` con le opzioni e `whdload.prefs`; Cannon Fodder CD32 e Oscar a 1920 x 1080 a mano |
+| dopo M8 ✅ | filtri (nitido, CRT, liscio, morbido) e formato (originale, zoom sull'immagine del gioco, pieno); due pulsanti sulla barra per il gioco in corso, la scelta di base nelle impostazioni (§28) | `steady.s` con le opzioni e `whdload.prefs`; Cannon Fodder CD32 e Oscar a 1920 x 1080 a mano |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -1592,13 +1592,15 @@ Il mouse segue la parte mostrata: le posizioni nella finestra tornano
 pixel del quadro attraverso il ritaglio e la scala, e i movimenti del
 mouse preso dal gioco si contano nello stesso modo (North & South).
 
-**La scelta vale per tutti i giochi**: i due pulsanti la scrivono in
+**I due pulsanti valgono per il gioco in corso.** La scelta di base di
+tutti i giochi (da ami68x, dal Workbench, dalla riga di comando) sta in
 `~/.ami68x/whdload.prefs` (su Windows
-`%USERPROFILE%\.ami68x\whdload.prefs`), righe `Filter=` e `Fit=`; le
-opzioni valgono più del file. La finestra delle impostazioni di ami68x (un
-doppio clic su ami68x, vedi il README) scrive lo stesso file, e con
-`FullScreen=Yes` i giochi partono a schermo intero, come con l'opzione
-`FullScreen`; i pulsanti della barra lo lasciano com'è. In schermo intero la barra non c'è: si
+`%USERPROFILE%\.ami68x\whdload.prefs`), righe `Filter=` e `Fit=`, scritto
+dalla finestra delle impostazioni di ami68x (un doppio clic su ami68x,
+vedi il README); senza file, *super* e *pieno*. Le opzioni valgono più
+del file, e con `FullScreen=Yes` i giochi partono a schermo intero, come
+con l'opzione `FullScreen`. (Prima i pulsanti scrivevano il file: un clic
+per prova cambiava tutti i giochi dopo.) In schermo intero la barra non c'è: si
 sceglie nella finestra, poi `F12`.
 
 **La barra** va su più righe quando i pulsanti non ci stanno, e un
@@ -1612,4 +1614,4 @@ sbagliato (l'uso, uscita 20) e con `FullScreen=Yes` nel file; il fotogramma 50 �
 Cannon Fodder CD32 in una finestra di 1920 x 1080 con i quattro filtri e i
 tre formati, Oscar AGA con lo zoom, la barra su due righe in una finestra
 di 600 pixel e un clic sul formato (Xvfb); su Windows (Wine) il file in
-`%USERPROFILE%\.ami68x` letto e scritto da un clic sul filtro.
+`%USERPROFILE%\.ami68x` letto, e un clic sul filtro che non lo scrive.
