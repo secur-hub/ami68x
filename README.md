@@ -66,6 +66,12 @@ ami68x parte (Windows e macOS), oppure `ami68x --impostazioni` (anche
 `%USERPROFILE%\.ami68x\ami68x.prefs`), righe `Workbench=`, `Work=`,
 `Kickstarts=`, `Icons=` e `AutoStart=`.
 
+Un disco che non ha il Workbench (manca `C/LoadWB`, o non è un disco
+AmigaDOS) la finestra lo dice subito, invece di avviarlo. Partito con un
+doppio clic, senza console, ami68x scrive i suoi messaggi in
+`~/.ami68x/ami68x.log`; se il Workbench o un gioco si fermano con un errore
+(codice 10 o più), una finestra ne mostra le ultime righe.
+
 ### Doppio clic su .adf, .hdf, .slave e .lha
 
 Su Windows il pulsante **Associa ad ami68x** (riga *.adf .hdf .slave .lha*

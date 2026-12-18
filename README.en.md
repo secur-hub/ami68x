@@ -64,7 +64,13 @@ window. To come back to the settings: hold **Shift** while ami68x starts
 (Windows and macOS), or `ami68x --settings` (also `--impostazioni`). The
 choices are in `~/.ami68x/ami68x.prefs` (on Windows
 `%USERPROFILE%\.ami68x\ami68x.prefs`), lines `Workbench=`, `Work=`,
-`Kickstarts=` and `AutoStart=`.
+`Kickstarts=`, `Icons=` and `AutoStart=`.
+
+A disk with no Workbench (no `C/LoadWB`, or not an AmigaDOS disk) the
+window says so at once, instead of starting it. Started with a double
+click, with no console, ami68x writes its messages into
+`~/.ami68x/ami68x.log`; when the Workbench or a game stops with an error
+(a code of 10 or more), a window shows the last lines.
 
 ### Double click on .adf, .hdf, .slave and .lha
 

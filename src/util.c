@@ -10,6 +10,7 @@
 int g_trace_calls;
 int g_verbose;
 int g_strict;
+void (*g_on_exit_code)(int code);
 
 void fatal(const char *fmt, ...)
 {
@@ -20,6 +21,7 @@ void fatal(const char *fmt, ...)
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fprintf(stderr, "\n");
+    if (g_on_exit_code) g_on_exit_code(20);
     exit(20);
 }
 

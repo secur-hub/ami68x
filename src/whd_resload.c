@@ -20,6 +20,7 @@
 #include "cpu.h"
 #include "chip.h"
 #include "util.h"
+#include "launcher.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +85,7 @@ void whd_finish(int code)
     if (st && *st == '1') whd_stats_print();
     fflush(stdout);
     fflush(stderr);
+    launcher_exit_code(code);
     exit(code);
 }
 

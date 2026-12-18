@@ -54,6 +54,7 @@ static char exedir[PATH_MAX];                     /* where ami68x is: libs/, New
 static int it;                                    /* Italian */
 #define T(i, e) (it ? (i) : (e))
 
+static const char *base_name(const char *p);
 static const char *const icon_keys[3] = { "Disk", "NewIcons", "GlowIcons" };
 
 #ifdef _WIN32
@@ -186,6 +187,17 @@ static int build_wb_from(const lprefs_t *p, const char *wb, char *argv0, int *ar
 {
     if (!*wb) { snprintf(err, errn, "%s", T("Scegli prima il disco del Workbench (HDF o ADF)", "Choose the Workbench's disk first (HDF or ADF)")); return -1; }
     if (!is_file(wb)) { snprintf(err, errn, T("Non trovo %s", "%s not found"), wb); return -1; }
+    int sys = dos_image_probe(wb, NULL, 0);
+    if (sys < 0) {
+        snprintf(err, errn, T("%s non \xE8 un disco AmigaDOS: scegli l'HDF con AmigaOS installato o il dischetto del Workbench",
+                              "%s is not an AmigaDOS disk: choose the HDF with AmigaOS installed or the Workbench floppy"), base_name(wb));
+        return -1;
+    }
+    if (sys == 0) {
+        snprintf(err, errn, T("%s non ha il Workbench (manca C/LoadWB): scegli l'HDF con AmigaOS installato o il dischetto del Workbench",
+                              "%s has no Workbench (no C/LoadWB): choose the HDF with AmigaOS installed or the Workbench floppy"), base_name(wb));
+        return -1;
+    }
     int adf = has_ext(wb, ".adf");
     char lib[PATH_MAX + 32];
     snprintf(lib, sizeof lib, "%s/libs/workbench.library", exedir);
@@ -281,6 +293,81 @@ static void alert(const char *m)
     fprintf(stderr, "ami68x: %s\n", u);
 #endif
 }
+
+/* ---- no console to read what ami68x writes (a double click): it goes into
+ * .ami68x/ami68x.log, and a run that fails shows its last lines ---- */
+#ifdef _WIN32
+static int noconsole;                             /* the console was let go */
+#endif
+static char logpath[PATH_MAX];
+static int exit_code;
+
+void launcher_exit_code(int code) { exit_code = code; }
+
+static void report(void)
+{
+    if (exit_code < 10 || !*logpath) return;
+    fflush(stdout);
+    fflush(stderr);
+    enum { KEEP = 12 };
+    char last[KEEP][200], l[1024];
+    int n = 0;
+    FILE *f = fopen(logpath, "r");
+    if (f) {
+        while (fgets(l, sizeof l, f)) {
+            if (strstr(l, "unimplemented:") || l[0] == '\n' || l[0] == '\r') continue;   /* the usual notes */
+            l[strcspn(l, "\r\n")] = 0;
+            snprintf(last[n % KEEP], sizeof last[0], "%.199s", l);
+            n++;
+        }
+        fclose(f);
+    }
+    char body[KEEP * 202] = "";
+    for (int k = n > KEEP ? n - KEEP : 0; k < n; k++) {
+        size_t b = strlen(body);
+        snprintf(body + b, sizeof body - b, "%s\n", last[k % KEEP]);
+    }
+    char shown[PATH_MAX];                         /* the log's path as the host writes it */
+    snprintf(shown, sizeof shown, "%s", logpath);
+#ifdef _WIN32
+    for (char *q = shown; *q; q++) if (*q == '/') *q = '\\';
+#endif
+    char m[sizeof body + PATH_MAX + 200];
+    snprintf(m, sizeof m, T("ami68x si \xE8 fermato (codice %d).\n\n%s\nTutto quello che ha scritto \xE8 in\n%s",
+                            "ami68x stopped (code %d).\n\n%s\nAll it wrote is in\n%s"),
+             exit_code, n ? body : T("(nessun messaggio)\n", "(no message)\n"), shown);
+    alert(m);
+}
+
+void launcher_report(int code)
+{
+    exit_code = code;
+    report();
+    exit_code = 0;                                /* once */
+}
+
+/* the run starts: with no console, what it writes into the log */
+static void capture(void)
+{
+#ifdef _WIN32
+    if (!noconsole) return;
+#else
+    struct stat a, b;                             /* the Finder: stderr is /dev/null */
+    if (fstat(2, &a) || stat("/dev/null", &b) || !S_ISCHR(a.st_mode) || a.st_rdev != b.st_rdev) return;
+#endif
+    char d[PATH_MAX];
+    if (!prefs_path(d, sizeof d, 1)) return;
+    char *s = strrchr(d, '/');
+    if (!s) return;
+    snprintf(s + 1, sizeof d - (size_t)(s + 1 - d), "ami68x.log");
+    if (!freopen(d, "w", stderr)) return;
+    setvbuf(stderr, NULL, _IONBF, 0);
+    snprintf(logpath, sizeof logpath, "%s", d);
+    g_on_exit_code = launcher_exit_code;
+    atexit(report);
+}
+
+static int run(int r) { if (r == 0) capture(); return r; }
 
 /* an icon (.info) whose tool types name a Slave: a WHDLoad game's */
 static int is_whd_icon(const char *path)
@@ -1176,16 +1263,16 @@ int launcher(int *argc, char ***argv, int force)
 #ifdef _WIN32
     /* a double click gives ami68x a console window of its own: not needed here */
     DWORD pids[2];
-    if (GetConsoleProcessList(pids, 2) == 1) FreeConsole();
+    if (GetConsoleProcessList(pids, 2) == 1) { FreeConsole(); noconsole = 1; }
 #endif
     lprefs_t p;
     int had = prefs_load(&p);
     char err[PATH_MAX + 128] = "";
     if (!force && had && p.autostart && *p.wb && !shift_held()) {
-        if (!build_wb(&p, argv0, argc, argv, err, sizeof err)) return 0;
+        if (!build_wb(&p, argv0, argc, argv, err, sizeof err)) return run(0);
     }
 #ifdef HAVE_SDL
-    return window(&p, err, argv0, argc, argv);
+    return run(window(&p, err, argv0, argc, argv));
 #else
     (void)build_game; (void)prefs_save; (void)is_dir;   /* used by the window */
     if (*err) fprintf(stderr, "ami68x: %s\n", err);
@@ -1206,7 +1293,7 @@ int launcher_open(int *argc, char ***argv)
     exe_dir();
 #ifdef _WIN32
     DWORD pids[2];                                /* started by Explorer: its console is not needed */
-    if (GetConsoleProcessList(pids, 2) == 1) FreeConsole();
+    if (GetConsoleProcessList(pids, 2) == 1) { FreeConsole(); noconsole = 1; }
 #endif
     lprefs_t p;
     prefs_load(&p);
@@ -1215,7 +1302,7 @@ int launcher_open(int *argc, char ***argv)
     for (int k = 1; k < n; k++) {
         if (!realpath(a[k], full)) snprintf(full, sizeof full, "%s", a[k]);
         if (has_ext(full, ".slave") || is_whd_icon(full) || has_ext(full, ".lha") || has_ext(full, ".lzh")) {
-            if (!start_game(&p, full, argv0, argc, argv, err, sizeof err)) return 0;   /* a game: that one */
+            if (!start_game(&p, full, argv0, argc, argv, err, sizeof err)) return run(0);   /* a game: that one */
             if (*err) alert(err);
             return 1;
         }
@@ -1239,14 +1326,14 @@ int launcher_open(int *argc, char ***argv)
         if (!*boot && !ndisks) return 1;
     }
     /* a disk that boots is the Workbench; the others go into the one of the settings */
-    if (!build_wb_from(&p, *boot ? boot : p.wb, argv0, argc, argv, err, sizeof err)) return 0;
+    if (!build_wb_from(&p, *boot ? boot : p.wb, argv0, argc, argv, err, sizeof err)) return run(0);
     if (*boot) { alert(err); return 1; }
 #ifdef HAVE_SDL
     /* no Workbench chosen yet: the settings window, the disks waiting for it */
     if (!*p.wb) snprintf(err, sizeof err, T("Per aprire %s scegli prima il disco del Workbench", "To open %s, choose the Workbench's disk first"),
                          base_name(disk[0]));
     int r = window(&p, err, argv0, argc, argv);
-    return r < 0 ? 1 : r;
+    return r < 0 ? 1 : run(r);
 #else
     alert(err);
     return 1;

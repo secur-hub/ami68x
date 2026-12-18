@@ -22,6 +22,15 @@ int launcher_open(int *argc, char ***argv);
  * stays until a key is pressed, so that what it wrote can be read */
 void launcher_hold_console(void);
 
+/* started with no console (a double click, the Finder): from launcher() or
+ * launcher_open() on, what ami68x writes goes into .ami68x/ami68x.log, and
+ * a run that ends with a code of 10 or more (an AmigaDOS error, a WHDLoad
+ * game that could not start) shows the last lines in a window of the host.
+ * launcher_exit_code() says the code the run ends with (before exit());
+ * launcher_report() shows them at once (before _exit(), a crash) */
+void launcher_exit_code(int code);
+void launcher_report(int code);
+
 /* every member of an LhA archive (also one inside a self-extracting .run)
  * into the host directory dir (main.c, ami68x -X): 0 = all, 10 = some not,
  * 20 = not an archive; quiet: no summary line */

@@ -10,7 +10,8 @@ __attribute__((format(printf, 1, 2))) void tracef(const char *fmt, ...);
 
 extern int g_trace_calls;   /* -t: print every library call */
 extern int g_verbose;       /* -v: diagnostics */
-extern int g_strict;        /* -s: stop at unimplemented library functions */
+extern int g_strict;
+extern void (*g_on_exit_code)(int code);   /* told the code before exit() (launcher.c) */        /* -s: stop at unimplemented library functions */
 
 long host_gmtoff(long long t);   /* local time minus UTC at time t, in seconds */
 /* 1 = ami68x's own messages in Italian, 0 = in English (AMI68X_LANG=it/en,

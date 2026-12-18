@@ -40,6 +40,7 @@ __attribute__((noreturn)) void os_shutdown(int code)
         translate_stats();
         jit_stats();
     }
+    launcher_exit_code(code);
     exit(code < 0 ? 255 : code > 255 ? 255 : code);
 }
 
@@ -88,6 +89,7 @@ static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
         if (c->cur) cpu_dump(c);
     }
     audio_shutdown();          /* close a WAV capture properly */
+    launcher_report(20);       /* started with no console: the message in a window */
     _exit(20);
 }
 
@@ -369,7 +371,12 @@ int main(int argc, char **argv)
     }
     if (argc == 4 && !strcmp(argv[1], "-X")) return host_extract_lha(argv[2], argv[3], 0);
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
-    if (argc >= 3 && !strcmp(argv[1], "--whdload")) { install_fault_handlers(); return whd_run(argc - 2, argv + 2); }
+    if (argc >= 3 && !strcmp(argv[1], "--whdload")) {
+        install_fault_handlers();
+        int r = whd_run(argc - 2, argv + 2);
+        launcher_exit_code(r);
+        return r;
+    }
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
         const char *o = argv[i];
         if (!strcmp(o, "--")) { i++; break; }
@@ -403,7 +410,7 @@ int main(int argc, char **argv)
         if (!getcwd(progdir, sizeof progdir)) snprintf(progdir, sizeof progdir, "/");
         snprintf(progpath, sizeof progpath, "%.4000s/WHDLoad", progdir);
     } else if (!realpath(prog, progpath)) {
-        if (!nmount || !strchr(prog, ':')) { fprintf(stderr, "ami68x: %s: not found\n", prog); return 20; }
+        if (!nmount || !strchr(prog, ':')) { fprintf(stderr, "ami68x: %s: not found\n", prog); launcher_exit_code(20); return 20; }
         on_device = 1;
         snprintf(progpath, sizeof progpath, "%s", prog);
         if (!getcwd(progdir, sizeof progdir)) snprintf(progdir, sizeof progdir, "/");
@@ -464,7 +471,7 @@ int main(int argc, char **argv)
         const char *eq = strchr(mounts[k], '=');
         if (!eq || eq == mounts[k] || (size_t)(eq - mounts[k]) >= sizeof dev) usage();
         snprintf(dev, sizeof dev, "%.*s", (int)(eq - mounts[k]), mounts[k]);
-        if (dos_mount(dev, eq + 1)) return 20;
+        if (dos_mount(dev, eq + 1)) { launcher_exit_code(20); return 20; }
     }
     for (int k = 0; k < nextra; k++)
         if (defer_assign[k]) dos_defer_assign(extra_assigns[k], extra_assigns[k] + strlen(extra_assigns[k]) + 1, 0);
@@ -524,6 +531,7 @@ int main(int argc, char **argv)
     if (!seglist) {
         fprintf(stderr, "ami68x: %s: %s (error %d)\n", prog,
                 err == 121 ? "not an AmigaOS executable" : err == 103 ? "out of memory" : "cannot load", err);
+        launcher_exit_code(20);
         return 20;
     }
 
