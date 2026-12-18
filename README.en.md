@@ -64,7 +64,38 @@ window. To come back to the settings: hold **Shift** while ami68x starts
 (Windows and macOS), or `ami68x --settings` (also `--impostazioni`). The
 choices are in `~/.ami68x/ami68x.prefs` (on Windows
 `%USERPROFILE%\.ami68x\ami68x.prefs`), lines `Workbench=`, `Work=`,
-`Kickstarts=`, `Icons=` and `AutoStart=`.
+`Kickstarts=` and `AutoStart=`.
+
+### Double click on .adf, .hdf and .slave
+
+On Windows the **Open them with ami68x** button (the *.adf, .hdf and .slave
+files* row of the settings) makes a double click open these files with
+ami68x, with their name and ami68x's icon. It also adds **Open with
+ami68x** to the right-click menu of every file (on Windows 11 under *Show
+more options*) and ami68x to **Send to**, for the Amiga programs, which have
+no extension. All of it is in `HKEY_CURRENT_USER`: no administrator is
+needed, and **Remove the association** takes it away. If another program
+(WinUAE, for example) was already chosen for `.adf` files, Windows may keep
+using it: right click, *Open with*, *Choose another app*, ami68x, *Always*.
+The same files can also be dropped onto the icon of `ami68x.exe` (and on
+every system: `ami68x disk.adf`, `ami68x Game.slave`).
+
+What happens:
+
+* a **Slave** (`.slave`, or the `.info` icon of a WHDLoad game) starts the
+  game, as `--whdload` does;
+* a **disk with the Workbench** (an `.adf` or `.hdf` with `C/LoadWB`) starts
+  as the Workbench;
+* **another disk** (data, programs) goes into the Workbench of the settings,
+  in `DF1:` (or `DF0:` when the Workbench is an HDF) or in `DH1:`; several
+  files together all go in; with no Workbench chosen the settings window
+  opens, and the disk waits there;
+* a **floppy that is not AmigaDOS** (a game or a demo that boots by itself)
+  is refused with a message: ami68x does not emulate a whole Amiga, the
+  games run installed with WHDLoad;
+* an **Amiga program** (from *Send to*, or dropped onto the icon) starts as
+  from the CLI; its black window stays open until a key is pressed, so what
+  it wrote can be read.
 
 ## WHDLoad games and demos
 

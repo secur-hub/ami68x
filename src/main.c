@@ -203,6 +203,11 @@ static void usage(void)
         "  once saved, a start with no arguments opens the Workbench at once\n"
         "  (Shift held: the window again)\n"
         "\n"
+        "       ami68x <disk.adf|disk.hdf|game.slave>...\n"
+        "  as a double click on these files opens them: a disk with C/LoadWB\n"
+        "  starts as the Workbench, other disks go into the Workbench of the\n"
+        "  settings, a Slave (or a WHDLoad game's icon) starts the game\n"
+        "\n"
         "       ami68x -X <archive.lha> <dir>\n"
         "  extracts an LhA archive (also one inside a self-extracting .run) into a\n"
         "  host directory, with ami68x's own LhA reader, and exits\n"
@@ -354,6 +359,11 @@ int main(int argc, char **argv)
         int r = launcher(&argc, &argv, settings);
         if (r == 1) return 0;
         if (r < 0) usage();
+    } else if (argc >= 2 && argv[1][0] != '-') {
+        /* files opened with ami68x: disks, a game; else a program */
+        int r = launcher_open(&argc, &argv);
+        if (r == 1) return 0;
+        if (r < 0) launcher_hold_console();
     }
     if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);

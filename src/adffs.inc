@@ -1547,6 +1547,24 @@ static int afs_image_volname(const char *file, char *vn, size_t max)
     return 1;
 }
 
+/* what a disk image holds, for a double click on it (launcher.c): -1 not an
+ * AmigaDOS disk (a game that boots by itself, or not an image), 0 a disk of
+ * files, 1 a system disk (it has C/LoadWB); its volume's name in vn */
+int dos_image_probe(const char *file, char *vn, size_t max)
+{
+    if (vn && max) *vn = 0;
+    if (!afs_is_image(file)) return -1;
+    char err[200], v[32];
+    afs_t *fs = afs_open(file, "disk", err, sizeof err);
+    if (!fs) return -1;
+    afs_volname(fs, v);
+    if (vn) snprintf(vn, max, "%s", v);
+    int e = 0;
+    int sys = afs_walk(fs, 0, "C/LoadWB", NULL, &e) != 0 && !e;
+    afs_close(fs);
+    return sys;
+}
+
 /* mount an image: the device, and its volume right away so that its name works */
 static int afs_mount(const char *name, const char *file)
 {

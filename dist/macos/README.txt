@@ -29,6 +29,10 @@ at once; to come back to the settings hold Shift while you start it (or
 its icon). Files and folders can also be dropped onto the window. The
 choices are in ~/.ami68x/ami68x.prefs.
 
+  ./ami68x disk.adf       a disk with the Workbench starts; another disk
+                          goes into the Workbench of the settings
+  ./ami68x Game.slave     the WHDLoad game
+
 The real Workbench 3.1, from the Workbench floppy (ADF) that you own:
 
   ./ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB

@@ -66,6 +66,37 @@ ami68x parte (Windows e macOS), oppure `ami68x --impostazioni` (anche
 `%USERPROFILE%\.ami68x\ami68x.prefs`), righe `Workbench=`, `Work=`,
 `Kickstarts=`, `Icons=` e `AutoStart=`.
 
+### Doppio clic su .adf, .hdf e .slave
+
+Su Windows il pulsante **Associa ad ami68x** (riga *File .adf, .hdf e
+.slave* delle impostazioni) fa aprire questi file ad ami68x con un doppio
+clic, con il loro nome e l'icona di ami68x. Aggiunge anche **Apri con
+ami68x** al menu del tasto destro di ogni file (su Windows 11 sotto *Mostra
+altre opzioni*) e ami68x a **Invia a**, per i programmi Amiga, che non hanno
+estensione. Tutto sta in `HKEY_CURRENT_USER`: non serve l'amministratore, e
+**Togli l'associazione** lo toglie. Se un altro programma (WinUAE, per
+esempio) era già stato scelto per gli `.adf`, Windows può continuare a usare
+quello: tasto destro, *Apri con*, *Scegli un'altra app*, ami68x, *Usa
+sempre*. Gli stessi file si possono anche trascinare sull'icona di
+`ami68x.exe` (e su ogni sistema: `ami68x disco.adf`, `ami68x Gioco.slave`).
+
+Cosa succede:
+
+* uno **Slave** (`.slave`, o l'icona `.info` di un gioco WHDLoad) fa partire
+  il gioco, come `--whdload`;
+* un **disco con il Workbench** (un `.adf` o `.hdf` con `C/LoadWB`) parte
+  come Workbench;
+* un **altro disco** (dati, programmi) entra nel Workbench delle
+  impostazioni, in `DF1:` (o `DF0:` se il Workbench è un HDF) o in `DH1:`;
+  più file insieme entrano tutti; senza un Workbench scelto si apre la
+  finestra delle impostazioni, e il disco aspetta lì;
+* un **dischetto che non è AmigaDOS** (un gioco o una demo che parte da sola
+  dal boot) viene rifiutato con un messaggio: ami68x non emula un Amiga
+  intero, i giochi girano installati con WHDLoad;
+* un **programma Amiga** (da *Invia a* o trascinato sull'icona) parte come
+  dal CLI; la sua finestra nera resta aperta finché non premi un tasto, così
+  si legge quello che ha scritto.
+
 ## Giochi e demo WHDLoad
 
 | Oscar AGA (A1200), con la barra della finestra | The Addams Family |

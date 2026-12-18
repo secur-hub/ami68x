@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.20
+
+### Italiano
+
+Novità:
+- Doppio clic sui file Amiga. Nelle impostazioni di ami68x, su Windows, **Associa ad ami68x** fa aprire ad ami68x i file **.adf**, **.hdf** e **.slave** con un doppio clic (con il loro nome e l'icona di ami68x), aggiunge **Apri con ami68x** al menu del tasto destro e ami68x a **Invia a**, per i programmi Amiga senza estensione. Non serve l'amministratore; **Togli l'associazione** toglie tutto. Gli stessi file si possono trascinare sull'icona di ami68x.exe. Uno Slave (o l'icona di un gioco WHDLoad) fa partire il gioco; un disco con il Workbench parte come Workbench; un altro disco entra nel Workbench scelto nelle impostazioni, in DF1: o DH1:; un dischetto non AmigaDOS (un gioco che parte da solo dal boot) viene rifiutato con un messaggio che spiega perché; un programma Amiga parte come dal CLI e la finestra nera resta aperta finché non premi un tasto
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- Double click on Amiga files. In the ami68x settings, on Windows, **Open them with ami68x** makes a double click open **.adf**, **.hdf** and **.slave** files with ami68x (with their name and ami68x's icon), adds **Open with ami68x** to the right-click menu and ami68x to **Send to**, for the Amiga programs without an extension. No administrator is needed; **Remove the association** takes it all away. The same files can be dropped onto the icon of ami68x.exe. A Slave (or the icon of a WHDLoad game) starts the game; a disk with the Workbench starts as the Workbench; another disk goes into the Workbench chosen in the settings, in DF1: or DH1:; a floppy that is not AmigaDOS (a game that boots by itself) is refused with a message that says why; an Amiga program starts as from the CLI and the black window stays open until a key is pressed
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.19
 
 ### Italiano

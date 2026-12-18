@@ -436,7 +436,17 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = 0 ] && [ "$got" = ok ] && echo "$out" | grep -q "the picture: $want\$"; then echo "ok   whd video $name"
             else echo "FAIL whd video $name (exit $rc): $got"; echo "$out" | grep "the picture" ; status=1; fi
         done
-        rm -rf "$W/home"
+        # opened as Explorer does it (a double click on the file): ami68x file.slave is the game;
+        # a floppy that is not AmigaDOS (a game that boots by itself) is refused with a message
+        rm -rf "$W/home"; mkdir -p "$W/home"
+        out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDKEYS=12:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" steady.slave 2>&1); rc=$?
+        if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=Super"; then echo "ok   whd steady.slave opened as a file (no --whdload)"
+        else echo "FAIL whd steady.slave opened as a file (exit $rc)"; echo "$out" | tail -5; status=1; fi
+        head -c 901120 /dev/zero > "$W/boot.adf"
+        out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" boot.adf 2>&1); rc=$?
+        if [ $rc = 0 ] && echo "$out" | grep -q "boot.adf: not an AmigaDOS disk"; then echo "ok   a floppy that is not AmigaDOS, opened as a file: refused"
+        else echo "FAIL a floppy that is not AmigaDOS, opened as a file (exit $rc)"; echo "$out" | tail -5; status=1; fi
+        rm -rf "$W/home" "$W/boot.adf"
     fi
     # the 31 kHz modes: BEAMCON0 VARBEAMEN, HTOTAL/VTOTAL, the blanking, ECS super hires
     cp tests/whd/vga.s "$W"/

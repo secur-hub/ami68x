@@ -19,6 +19,7 @@
 #include "launcher.h"
 #include "util.h"
 #include "whd.h"
+#include "os.h"
 #ifdef HAVE_SDL
 #include <SDL2/SDL.h>
 #ifdef _WIN32
@@ -29,6 +30,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <conio.h>
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -144,8 +146,13 @@ static int prefs_save(const lprefs_t *p)
 }
 
 /* the command line to run, kept here: main() goes on with it */
-static char *nargv[24];
+static char *nargv[48];
 static char nbuf[6][PATH_MAX + 32];
+/* further disks to put in drives, from a double click or files dropped on
+ * ami68x's icon: DF1:, DH1:... after the Workbench's own */
+enum { MAXDISKS = 8 };
+static char disk[MAXDISKS][PATH_MAX], diskarg[MAXDISKS][PATH_MAX + 8];
+static int ndisks;
 
 /* the Work: folder as the current directory, the Kickstarts for the games;
  * 0 = done, else a message in err */
@@ -171,11 +178,11 @@ static int place(const lprefs_t *p, char *err, size_t errn)
 
 /* the Workbench: ami68x -M DH0=disk.hdf DH0:, or for the floppy
  * ami68x -L workbench.library -A LIBS=<ami68x>/libs -M DF0=disk.adf DF0:C/LoadWB */
-static int build_wb(const lprefs_t *p, char *argv0, int *argc, char ***argv, char *err, size_t errn)
+static int build_wb_from(const lprefs_t *p, const char *wb, char *argv0, int *argc, char ***argv, char *err, size_t errn)
 {
-    if (!*p->wb) { snprintf(err, errn, "%s", T("Scegli prima il disco del Workbench (HDF o ADF)", "Choose the Workbench's disk first (HDF or ADF)")); return -1; }
-    if (!is_file(p->wb)) { snprintf(err, errn, T("Non trovo %s", "%s not found"), p->wb); return -1; }
-    int adf = has_ext(p->wb, ".adf");
+    if (!*wb) { snprintf(err, errn, "%s", T("Scegli prima il disco del Workbench (HDF o ADF)", "Choose the Workbench's disk first (HDF or ADF)")); return -1; }
+    if (!is_file(wb)) { snprintf(err, errn, T("Non trovo %s", "%s not found"), wb); return -1; }
+    int adf = has_ext(wb, ".adf");
     char lib[PATH_MAX + 32];
     snprintf(lib, sizeof lib, "%s/libs/workbench.library", exedir);
     if (adf && !is_file(lib)) {
@@ -191,8 +198,15 @@ static int build_wb(const lprefs_t *p, char *argv0, int *argc, char ***argv, cha
         nargv[n++] = "-L"; nargv[n++] = "workbench.library";
         nargv[n++] = "-A"; nargv[n++] = nbuf[0];
     }
-    snprintf(nbuf[1], sizeof nbuf[1], "%s=%s", adf ? "DF0" : "DH0", p->wb);
+    snprintf(nbuf[1], sizeof nbuf[1], "%s=%s", adf ? "DF0" : "DH0", wb);
     nargv[n++] = "-M"; nargv[n++] = nbuf[1];
+    int df = adf, dh = !adf;                      /* the next free drive of each kind */
+    for (int k = 0; k < ndisks; k++) {
+        if (!strcmp(disk[k], wb)) continue;
+        int h = has_ext(disk[k], ".hdf");
+        snprintf(diskarg[k], sizeof diskarg[k], "%s%d=%.4000s", h ? "DH" : "DF", (h ? dh++ : df++) & 15, disk[k]);
+        nargv[n++] = "-M"; nargv[n++] = diskarg[k];
+    }
     snprintf(nbuf[2], sizeof nbuf[2], "%s/NewIcons46.lha", exedir);
     if (p->icons == 2) { nargv[n++] = "-I"; nargv[n++] = "StandardGlowIcons.lha"; }   /* DH0:Icone */
     if (p->icons && is_file(nbuf[2])) { nargv[n++] = "-I"; nargv[n++] = nbuf[2]; }
@@ -201,6 +215,11 @@ static int build_wb(const lprefs_t *p, char *argv0, int *argc, char ***argv, cha
     *argc = n;
     *argv = nargv;
     return 0;
+}
+
+static int build_wb(const lprefs_t *p, char *argv0, int *argc, char ***argv, char *err, size_t errn)
+{
+    return build_wb_from(p, p->wb, argv0, argc, argv, err, errn);
 }
 
 /* a WHDLoad game: ami68x --whdload <file.slave or its icon> */
@@ -232,16 +251,169 @@ static int shift_held(void)
 #endif
 }
 
+#ifndef _WIN32
+static void latin1_to_utf8(const char *in, char *out, size_t max)
+{
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p && o + 3 < max; p++) {
+        if (*p < 0x80) out[o++] = (char)*p;
+        else { out[o++] = (char)(0xC0 | (*p >> 6)); out[o++] = (char)(0x80 | (*p & 0x3F)); }
+    }
+    out[o] = 0;
+}
+#endif
+
+/* a message in a window of the host's own (Latin-1 text) */
+static void alert(const char *m)
+{
+#ifdef _WIN32
+    MessageBoxA(NULL, m, "ami68x", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+#else
+    char u[4096];
+    latin1_to_utf8(m, u, sizeof u);
+#ifdef HAVE_SDL
+    if (SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "ami68x", u, NULL) == 0) return;
+#endif
+    fprintf(stderr, "ami68x: %s\n", u);
+#endif
+}
+
+#ifdef _WIN32
+/* ---- the files Windows opens with ami68x: in HKEY_CURRENT_USER, so no
+ * administrator is needed, and only for this user ---- */
+static const struct { const char *ext, *progid, *it, *en; } assoc[3] = {
+    { ".adf", "ami68x.adf", "Dischetto Amiga (ADF)", "Amiga floppy disk (ADF)" },
+    { ".hdf", "ami68x.hdf", "Hard disk Amiga (HDF)", "Amiga hard disk (HDF)" },
+    { ".slave", "ami68x.slave", "Gioco WHDLoad (Slave)", "WHDLoad game (Slave)" } };
+
+static void exe_path(char *out, DWORD n)
+{
+    DWORD l = GetModuleFileNameA(NULL, out, n);
+    if (!l || l >= n) out[0] = 0;
+}
+
+static int reg_set(const char *key, const char *name, const char *val)
+{
+    HKEY k;
+    if (RegCreateKeyExA(HKEY_CURRENT_USER, key, 0, NULL, 0, KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS) return -1;
+    LONG r = RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1);
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS ? 0 : -1;
+}
+
+static int reg_get(const char *key, const char *name, char *out, DWORD n)
+{
+    out[0] = 0;
+    return RegGetValueA(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, NULL, out, &n) == ERROR_SUCCESS ? 0 : -1;
+}
+
+/* the shortcut in Send To, for any file (Amiga programs have no extension) */
+static int sendto_path(char *out)
+{
+    char d[MAX_PATH];
+    if (SHGetFolderPathA(NULL, CSIDL_SENDTO, NULL, 0, d) != S_OK) return -1;
+    snprintf(out, MAX_PATH, "%s\\ami68x.lnk", d);
+    return 0;
+}
+
+static int sendto_make(const char *exe, const char *lnk)
+{
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IShellLinkA *sl = NULL;
+    IPersistFile *pf = NULL;
+    int ok = 0;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl))) {
+        sl->lpVtbl->SetPath(sl, exe);
+        sl->lpVtbl->SetIconLocation(sl, exe, 0);
+        sl->lpVtbl->SetDescription(sl, "ami68x");
+        if (SUCCEEDED(sl->lpVtbl->QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
+            wchar_t w[MAX_PATH];
+            if (MultiByteToWideChar(CP_ACP, 0, lnk, -1, w, MAX_PATH)) ok = SUCCEEDED(pf->lpVtbl->Save(pf, w, TRUE));
+            pf->lpVtbl->Release(pf);
+        }
+        sl->lpVtbl->Release(sl);
+    }
+    return ok ? 0 : -1;
+}
+
+/* 1 = .adf, .hdf and .slave open with this ami68x */
+static int assoc_is_set(void)
+{
+    char exe[MAX_PATH], cmd[MAX_PATH + 16], want[MAX_PATH + 16];
+    exe_path(exe, sizeof exe);
+    snprintf(want, sizeof want, "\"%s\" \"%%1\"", exe);
+    return !reg_get("Software\\Classes\\ami68x.adf\\shell\\open\\command", NULL, cmd, sizeof cmd) && !strcasecmp(cmd, want);
+}
+
+/* on: the three types with their name and icon, ami68x in Open with,
+ * "Open with ami68x" in the menu of every file, ami68x in Send To;
+ * off: all of it taken away. 0 = done */
+static int assoc_set(int on)
+{
+    char exe[MAX_PATH], cmd[MAX_PATH + 16], icon[MAX_PATH + 8], key[512], lnk[MAX_PATH], v[256];
+    exe_path(exe, sizeof exe);
+    if (!*exe) return -1;
+    const char *base = strrchr(exe, '\\') ? strrchr(exe, '\\') + 1 : exe;
+    snprintf(cmd, sizeof cmd, "\"%s\" \"%%1\"", exe);
+    snprintf(icon, sizeof icon, "\"%s\",0", exe);
+    int bad = 0;
+    for (int k = 0; k < 3; k++) {
+        snprintf(key, sizeof key, "Software\\Classes\\%s", assoc[k].progid);
+        if (on) {
+            bad |= reg_set(key, NULL, it ? assoc[k].it : assoc[k].en);
+            snprintf(key, sizeof key, "Software\\Classes\\%s\\DefaultIcon", assoc[k].progid);
+            bad |= reg_set(key, NULL, icon);
+            snprintf(key, sizeof key, "Software\\Classes\\%s\\shell\\open\\command", assoc[k].progid);
+            bad |= reg_set(key, NULL, cmd);
+            snprintf(key, sizeof key, "Software\\Classes\\%s", assoc[k].ext);
+            bad |= reg_set(key, NULL, assoc[k].progid);
+            snprintf(key, sizeof key, "Software\\Classes\\%s\\OpenWithProgids", assoc[k].ext);
+            bad |= reg_set(key, assoc[k].progid, "");
+        } else {
+            RegDeleteTreeA(HKEY_CURRENT_USER, key);
+            snprintf(key, sizeof key, "Software\\Classes\\%s", assoc[k].ext);
+            if (!reg_get(key, NULL, v, sizeof v) && !strcasecmp(v, assoc[k].progid)) RegDeleteKeyValueA(HKEY_CURRENT_USER, key, NULL);
+            snprintf(key, sizeof key, "Software\\Classes\\%s\\OpenWithProgids", assoc[k].ext);
+            RegDeleteKeyValueA(HKEY_CURRENT_USER, key, assoc[k].progid);
+        }
+    }
+    snprintf(key, sizeof key, "Software\\Classes\\Applications\\%s", base);
+    if (on) {
+        bad |= reg_set(key, "FriendlyAppName", "ami68x");
+        snprintf(key, sizeof key, "Software\\Classes\\Applications\\%s\\shell\\open\\command", base);
+        bad |= reg_set(key, NULL, cmd);
+        snprintf(key, sizeof key, "Software\\Classes\\Applications\\%s\\SupportedTypes", base);
+        for (int k = 0; k < 3; k++) bad |= reg_set(key, assoc[k].ext, "");
+    } else RegDeleteTreeA(HKEY_CURRENT_USER, key);
+    if (on) {
+        bad |= reg_set("Software\\Classes\\*\\shell\\ami68x", NULL, T("Apri con ami68x", "Open with ami68x"));
+        bad |= reg_set("Software\\Classes\\*\\shell\\ami68x", "Icon", icon);
+        bad |= reg_set("Software\\Classes\\*\\shell\\ami68x\\command", NULL, cmd);
+    } else RegDeleteTreeA(HKEY_CURRENT_USER, "Software\\Classes\\*\\shell\\ami68x");
+    if (!sendto_path(lnk)) {
+        if (on) bad |= sendto_make(exe, lnk);
+        else DeleteFileA(lnk);
+    }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    return bad ? -1 : 0;
+}
+#endif
+
 #ifdef HAVE_SDL
 /* ---- the window ---- */
 
 void *disp_logo_surface(void);                    /* display_sdl.c */
 extern const uint8_t font8x8[95][8];
 
-enum { WW = 1000, WH = 664, S = 2, CH = 8 * S };   /* the window; letters 16 pixels */
+#ifdef _WIN32
+#define ASSOC_ROW 1                               /* the row of the file types */
+#else
+#define ASSOC_ROW 0
+#endif
+enum { WW = 1000, WH = 650 + 40 * ASSOC_ROW, S = 2, CH = 8 * S };   /* the window; letters 16 pixels */
 
 enum { H_NONE = -1, H_WB, H_WORK, H_KICK, H_CLR_WB, H_CLR_WORK, H_CLR_KICK, H_PICK_WB, H_PICK_WORK, H_PICK_KICK,
-       H_ICONS, H_FILTER, H_FIT, H_FS, H_AUTO, H_START, H_GAME, H_SAVE, H_QUIT, H_COUNT };
+       H_ICONS, H_FILTER, H_FIT, H_FS, H_AUTO, H_START, H_GAME, H_SAVE, H_QUIT, H_ASSOC, H_COUNT };
 
 static SDL_Window *win;
 static SDL_Renderer *ren;
@@ -249,6 +421,9 @@ static SDL_Texture *font, *logo;
 static SDL_Rect hot[H_COUNT];
 static int hover = H_NONE, down = H_NONE;
 static Uint32 quiet_until;                        /* the click that closed a dialog is not ours */
+#ifdef _WIN32
+static int assoc_on;                              /* .adf, .hdf, .slave open with this ami68x */
+#endif
 static char msg[PATH_MAX + 512];
 static int msg_err;
 static Uint32 msg_until;
@@ -399,6 +574,9 @@ static const char *help(int id)
     case H_GAME: return T("Salva e avvia un gioco WHDLoad: il suo .slave o la sua icona", "Save and start a WHDLoad game: its .slave or its icon");
     case H_SAVE: return T("Salva le impostazioni", "Save the settings");
     case H_QUIT: return T("Chiudi senza avviare niente (Esc)", "Close without starting anything (Esc)");
+    case H_ASSOC:
+        return T("Doppio clic su .adf, .hdf e .slave apre ami68x; e \"Apri con ami68x\" e \"Invia a\" per gli altri file",
+                 "A double click on .adf, .hdf and .slave opens ami68x; and \"Open with ami68x\" and \"Send to\" for other files");
     }
     return "";
 }
@@ -445,16 +623,26 @@ static void draw(const lprefs_t *p)
     int lx = 24, cx = 460, cw = 300, y = 300;
     text(T("Icone del Workbench", "Workbench icons"), lx, y + 7, S, C_TEXT);
     cycle(H_ICONS, cx, y, cw, (it ? icons_it : icons_en)[p->icons % 3]);
-    y += 42;
+    y += 40;
     text(T("Filtro dei giochi", "Games' filter"), lx, y + 7, S, C_TEXT);
     cycle(H_FILTER, cx, y, cw, (it ? filter_it : filter_en)[p->filter % 5]);
-    y += 42;
+    y += 40;
     text(T("Formato dei giochi", "Games' format"), lx, y + 7, S, C_TEXT);
     cycle(H_FIT, cx, y, cw, (it ? fit_it : fit_en)[p->fit % 3]);
-    y += 42;
+    y += 40;
     text(T("Giochi a schermo intero", "Games in full screen"), lx, y + 7, S, C_TEXT);
     cycle(H_FS, cx, y, cw, p->fs ? T("s\xEC", "yes") : "no");
-    y += 54;
+    y += 40;
+#ifdef _WIN32
+    text(T("File .adf, .hdf e .slave", ".adf .hdf .slave files"), lx, y + 7, S, C_TEXT);
+    {
+        const char *l = assoc_on ? T("Togli l'associazione", "Remove the association") : T("Associa ad ami68x", "Open them with ami68x");
+        int bw = text_w(l, S) + 24 > cw ? text_w(l, S) + 24 : cw;
+        button(H_ASSOC, cx, y, bw, 30, l, 0);
+    }
+    y += 40;
+#endif
+    y += 12;
 
     hot[H_AUTO] = (SDL_Rect){ lx, y, WW - 48, 44 };
     fill(lx, y + 2, 22, 22, C_PANEL);
@@ -504,16 +692,6 @@ static void draw(const lprefs_t *p)
 /* ---- choosing a file or a folder, with the host's own dialog ---- */
 
 #ifndef _WIN32
-static void latin1_to_utf8(const char *in, char *out, size_t max)
-{
-    size_t o = 0;
-    for (const unsigned char *p = (const unsigned char *)in; *p && o + 3 < max; p++) {
-        if (*p < 0x80) out[o++] = (char)*p;
-        else { out[o++] = (char)(0xC0 | (*p >> 6)); out[o++] = (char)(0x80 | (*p & 0x3F)); }
-    }
-    out[o] = 0;
-}
-
 /* the first line a command prints: 1 = there is one */
 static int run_line(const char *cmd, char *out, size_t n)
 {
@@ -721,6 +899,15 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
             else say(0, T("Impostazioni salvate", "Settings saved"), NULL);
             break;
         case H_QUIT: return 1;
+#ifdef _WIN32
+        case H_ASSOC:
+            if (assoc_set(!assoc_on)) say(1, "%s", T("Non riesco a scrivere nel registro di Windows", "Cannot write to the Windows registry"));
+            else if (!assoc_on) say(0, "%s", T("Fatto: il doppio clic su .adf .hdf .slave apre ami68x (se no: tasto destro, Apri con, ami68x)",
+                                               "Done: a double click on .adf .hdf .slave opens ami68x (if not: right click, Open with, ami68x)"));
+            else say(0, "%s", T("Associazione tolta", "Association removed"));
+            assoc_on = assoc_is_set();
+            break;
+#endif
         case H_START:
             if (build_wb(p, argv0, argc, argv, err, sizeof err)) { say(1, "%s", err); break; }
             if (prefs_save(p)) fprintf(stderr, "ami68x: cannot save the settings\n");
@@ -752,6 +939,9 @@ static int window(lprefs_t *p, const char *first_msg, char *argv0, int *argc, ch
     if (icon) logo = SDL_CreateTextureFromSurface(ren, icon);
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
     if (first_msg && *first_msg) say(1, "%s", first_msg);
+#ifdef _WIN32
+    assoc_on = assoc_is_set();
+#endif
     int r = window_loop(p, argv0, argc, argv);
     if (logo) SDL_DestroyTexture(logo);
     if (font) SDL_DestroyTexture(font);
@@ -787,5 +977,103 @@ int launcher(int *argc, char ***argv, int force)
     (void)build_game; (void)prefs_save; (void)is_dir;   /* used by the window */
     if (*err) fprintf(stderr, "ami68x: %s\n", err);
     return -1;
+#endif
+}
+
+/* an icon (.info) whose tool types name a Slave: a WHDLoad game's */
+static int is_whd_icon(const char *path)
+{
+    if (!has_ext(path, ".info")) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    static char b[1 << 16];
+    size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    for (size_t i = 0; i + 6 <= n; i++) if (!strncasecmp(b + i, "SLAVE=", 6)) return 1;
+    return 0;
+}
+
+static const char *base_name(const char *p)
+{
+    const char *s = strrchr(p, '/');
+#ifdef _WIN32
+    const char *b = strrchr(p, '\\');
+    if (b && (!s || b > s)) s = b;
+#endif
+    return s ? s + 1 : p;
+}
+
+int launcher_open(int *argc, char ***argv)
+{
+    int n = *argc;
+    char **a = *argv;
+    if (n < 2 || a[1][0] == '-') return -1;
+    if (!has_ext(a[1], ".adf") && !has_ext(a[1], ".hdf") && !has_ext(a[1], ".slave") && !is_whd_icon(a[1])) return -1;
+    for (int k = 1; k < n; k++) if (!is_file(a[k])) return -1;   /* not only files: as before */
+    char *argv0 = a[0];
+    it = host_italian();
+    exe_dir();
+#ifdef _WIN32
+    DWORD pids[2];                                /* started by Explorer: its console is not needed */
+    if (GetConsoleProcessList(pids, 2) == 1) FreeConsole();
+#endif
+    lprefs_t p;
+    prefs_load(&p);
+    char err[PATH_MAX + 256] = "", boot[PATH_MAX] = "", bad[1024] = "", full[PATH_MAX];
+    ndisks = 0;
+    for (int k = 1; k < n; k++) {
+        if (!realpath(a[k], full)) snprintf(full, sizeof full, "%s", a[k]);
+        if (has_ext(full, ".slave") || is_whd_icon(full)) {     /* a game: that one */
+            if (build_game(&p, full, argv0, argc, argv, err, sizeof err)) { alert(err); return 1; }
+            return 0;
+        }
+        if (!has_ext(full, ".adf") && !has_ext(full, ".hdf")) continue;
+        int t = dos_image_probe(full, NULL, 0);
+        if (t < 0) {
+            size_t l = strlen(bad);
+            snprintf(bad + l, sizeof bad - l, "%s%s", l ? ", " : "", base_name(full));
+        } else if (t == 1 && !*boot) snprintf(boot, sizeof boot, "%s", full);   /* it boots: the Workbench */
+        else if (ndisks < MAXDISKS) snprintf(disk[ndisks++], PATH_MAX, "%s", full);
+    }
+    if (*bad) {
+        char m[2048];
+        snprintf(m, sizeof m, T("%s: non \xE8 un disco AmigaDOS. \xC8 probabilmente un gioco o una demo che parte da sola dal "
+                                "dischetto: ami68x non emula un Amiga intero, e i giochi girano installati con WHDLoad "
+                                "(il loro .slave).",
+                                "%s: not an AmigaDOS disk. It is probably a game or a demo that boots by itself from the "
+                                "floppy: ami68x does not emulate a whole Amiga, and the games run installed with WHDLoad "
+                                "(their .slave)."), bad);
+        alert(m);
+        if (!*boot && !ndisks) return 1;
+    }
+    /* a disk that boots is the Workbench; the others go into the one of the settings */
+    if (!build_wb_from(&p, *boot ? boot : p.wb, argv0, argc, argv, err, sizeof err)) return 0;
+    if (*boot) { alert(err); return 1; }
+#ifdef HAVE_SDL
+    /* no Workbench chosen yet: the settings window, the disks waiting for it */
+    if (!*p.wb) snprintf(err, sizeof err, T("Per aprire %s scegli prima il disco del Workbench", "To open %s, choose the Workbench's disk first"),
+                         base_name(disk[0]));
+    int r = window(&p, err, argv0, argc, argv);
+    return r < 0 ? 1 : r;
+#else
+    alert(err);
+    return 1;
+#endif
+}
+
+#ifdef _WIN32
+static void hold(void)
+{
+    fflush(stdout);
+    fprintf(stderr, "%s", T("\n[ami68x] Premi un tasto per chiudere questa finestra\n", "\n[ami68x] Press a key to close this window\n"));
+    _getch();
+}
+#endif
+
+void launcher_hold_console(void)
+{
+#ifdef _WIN32
+    DWORD pids[2];
+    if (GetConsoleProcessList(pids, 2) == 1) { it = host_italian(); atexit(hold); }
 #endif
 }
