@@ -9,12 +9,20 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 Novità:
 - Doppio clic sugli archivi **.lha** dei giochi WHDLoad, come si scaricano da Internet: ami68x li estrae una volta sola in `.ami68x\WHDLoad\<nome>` (nella cartella dell'utente) e il gioco parte, dalla sua icona (così valgono i suoi tooltype) o dal suo Slave. Le volte dopo parte subito; l'archivio viene estratto di nuovo solo se cambia, e i salvataggi del gioco restano. Un archivio senza gioco: ami68x chiede se estrarlo in una cartella accanto e poi la apre. **Associa ad ami68x** ora comprende anche .lha e .lzh, ma prende il doppio clic solo se nessun altro programma li apre già (con WinRAR o 7-Zip resta a loro, e ami68x è in **Apri con**). Gli archivi si possono anche trascinare sull'icona o sulla finestra delle impostazioni, o scegliere con **Avvia un gioco...**
 
+Correzioni:
+- **The Settlers**: i colori sbagliati (la pietra in bianco e nero, il cielo scuro, il prato). Il gioco cambia i puntatori dei bitplane e il numero di piani con il copper alla fine di una riga, dopo il fetch dei dati: ora valgono dalla riga dopo, come sul chip.
+- Paula: un periodo 0 è il più lungo (65536), come sul chip, e non il più corto.
+
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
 ### English
 
 New:
 - Double click on the **.lha** archives of WHDLoad games, as downloaded from the Internet: ami68x unpacks them once into `.ami68x\WHDLoad\<name>` (in the user's folder) and the game starts, from its icon (so that its tool types count) or from its Slave. The next times it starts at once; the archive is unpacked again only when it changes, and the game's saves stay. An archive with no game: ami68x asks whether to unpack it into a folder beside it, then opens it. **Open them with ami68x** now covers .lha and .lzh too, but takes the double click only when no other program opens them already (with WinRAR or 7-Zip it stays theirs, and ami68x is in **Open with**). The archives can also be dropped onto the icon or onto the settings window, or chosen with **Start a game...**
+
+Fixes:
+- **The Settlers**: the wrong colours (the stone in black and white, the dark sky, the grass). The game changes the bitplane pointers and the number of planes with the copper at the end of a line, after the data fetch: they now count from the next line, as on the chip.
+- Paula: a period of 0 is the longest (65536), as on the chip, not the shortest.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 

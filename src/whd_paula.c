@@ -201,6 +201,16 @@ static void modulate(int n, int mod)
     if (mod == 3) c->modsel ^= 1;
 }
 
+/* channel n's period in colour clocks: 0 is the longest (the counter goes
+ * round, 65536), as on the chip, which some players write to keep a
+ * channel still; with DMA at least 124, as Paula's slots allow */
+static uint32_t period(int n, int dma)
+{
+    uint32_t per = REG(0x0A6 + n * 16);
+    if (!per) return 65536;
+    return dma && per < 124 ? 124 : per;
+}
+
 /* colour clocks go by on channel n */
 static void chan_run(int n, uint32_t cc)
 {
@@ -219,9 +229,7 @@ static void chan_run(int n, uint32_t cc)
         c->byte = 2;
     }
     if (c->byte == 2) { c->sample = 0; if (c->man_pending) next_word(n); if (c->byte == 2) return; }
-    uint32_t per = REG(0x0A6 + n * 16);
-    if (c->on && per < 124) per = 124;
-    if (per < 1) per = 1;
+    uint32_t per = period(n, c->on);
     c->acc += cc;
     while (c->acc >= per) {
         c->acc -= per;
@@ -230,9 +238,7 @@ static void chan_run(int n, uint32_t cc)
             next_word(n);
             if (mod && c->byte == 0) {               /* a word for the next channel */
                 modulate(n, mod);
-                per = REG(0x0A6 + n * 16);
-                if (c->on && per < 124) per = 124;
-                if (per < 1) per = 1;
+                per = period(n, c->on);
             }
         }
         if (c->byte == 2) break;

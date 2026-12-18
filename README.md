@@ -119,6 +119,10 @@ Cosa succede:
 |---|---|
 | ![North & South](docs/whd-northsouth.png) | ![Another World](docs/whd-anotherworld.png) |
 
+| The Settlers: l'introduzione (Kickstart 1.3 dell'utente) | The Settlers: la partita |
+|---|---|
+| ![The Settlers, l'introduzione](docs/whd-settlers-intro.png) | ![The Settlers, la partita](docs/whd-settlers.png) |
+
 I giochi e le demo installati con WHDLoad (la cartella con lo Slave, i dati
 e l'icona, come le installazioni di whdload.de) partono in ami68x senza
 WHDLoad: le funzioni resload, la CPU sui cicli di un 68000 vero, i chip

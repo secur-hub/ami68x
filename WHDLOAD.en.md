@@ -656,7 +656,10 @@ the chip), `WAIT` and `SKIP` on the beam position with their masks (the
 vertical position compared on 8 bits, bit 7 always compared),
 `COPJMP1`/`COPJMP2` from the list or from the CPU. It starts again from
 `COP1LC` at every frame. A colour changed in the middle of a line counts
-from that position.
+from that position. The bitplane pointers, `BPLCONx`, the modulos and
+`DDFSTRT`/`DDFSTOP` written after the line's fetch is over count from the
+next line, as on the chip (The Settlers changes them so at the end of a
+line: before, the planes came out shifted and the colours wrong).
 
 **Bitplanes.** Between the first and last line of the window (`DIWSTRT`,
 `DIWSTOP`), from `DDFSTRT` to `DDFSTOP`, lowres or hires, 1 to 6 planes,

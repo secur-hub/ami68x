@@ -10,6 +10,7 @@
 ;   1  extra half-brite (6 planes)
 ;   2  dual playfield, playfield 2 in front (PF2PRI)
 ;   3  hold-and-modify (HAM6)
+; A MOVE after the line's fetch is for the next line (Custom1=0 checks it).
 ; The playfield: 320 x 256 from DIWSTRT $2C81. The patterns, in plane order:
 ;   ALL ones; TOP: ones on the first 100 lines; LEFT: ones on the left half;
 ;   RIGHT: ones on the right half; ZERO.
@@ -173,6 +174,11 @@ coplist	dc.w	$e0,PLANES>>16,$e2,0
 	dc.w	$138,0,$13a,NULLSPR
 	dc.w	$13c,0,$13e,NULLSPR
 	dc.w	$180,$00f		; COLOR00 blue
+	; at the end of line $50, after the fetch (DDFSTOP $D0): plane 1's
+	; pointer for line $51, as it is anyway; seen on line $50 itself, the
+	; planes would be a line ahead from there on (The Settlers)
+	dc.w	$50d9,$fffe		; WAIT line $50, colour clock $D8
+	dc.w	$e0,(PLANES+37*40)>>16,$e2,(PLANES+37*40)&$ffff
 	dc.w	$c001,$fffe		; WAIT line $C0
 	dc.w	$180,$f0f		; magenta
 	dc.w	$d071,$fffe		; WAIT line $D0, colour clock $70

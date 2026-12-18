@@ -662,7 +662,11 @@ $40-$7E solo con `CDANG` in `COPCON`: altrimenti il copper si ferma, come
 sul chip), `WAIT` e `SKIP` sulla posizione del pennello con le maschere (la
 posizione verticale confrontata su 8 bit, con il bit 7 sempre confrontato),
 `COPJMP1`/`COPJMP2` dalla lista o dalla CPU. A ogni fotogramma riparte da
-`COP1LC`. Un colore cambiato a metà riga vale da quella posizione.
+`COP1LC`. Un colore cambiato a metà riga vale da quella posizione. I
+puntatori dei bitplane, `BPLCONx`, i moduli e `DDFSTRT`/`DDFSTOP` scritti
+dopo la fine del fetch della riga valgono dalla riga dopo, come sul chip
+(The Settlers li cambia così alla fine di una riga: prima i piani
+risultavano spostati e i colori sbagliati).
 
 **I bitplane.** Fra la prima e l'ultima riga della finestra (`DIWSTRT`,
 `DIWSTOP`), da `DDFSTRT` a `DDFSTOP`, lowres o hires, da 1 a 6 piani, poi i

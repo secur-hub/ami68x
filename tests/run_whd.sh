@@ -139,7 +139,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o display.slave display.s >/dev/null); then
         echo "FAIL whd display.s: vasm"; status=1
     else
-        for t in "0|44,52=FFFF00 434,52=FF0000 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
+        for t in "0|44,52=FFFF00 434,52=FF0000 434,230=FF0000 434,232=0000FF 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
                  "1|44,52=770000 434,52=FF0000" \
                  "2|44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF" \
                  "3|44,52=FF0000 434,52=FF0011"; do
@@ -266,7 +266,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd aga.s without ReqAGA, ECS (exit $rc, want 143)"; echo "$out"; status=1; fi
         else echo "FAIL whd aga.s -DNOREQ: vasm"; status=1; fi
     fi
-    for t in "0|44,52=FFFF00 434,52=FF0000 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
+    for t in "0|44,52=FFFF00 434,52=FF0000 434,230=FF0000 434,232=0000FF 44,332=00FF00 434,272=0000FF 434,332=FF00FF 10,100=0000FF 170,106=FFFFFF 170,130=FFFF00 10,360=FF00FF 600,360=00FFFF 600,358=FF00FF 690,52=0000FF" \
              "1|44,52=7F0000 434,52=FF0000" \
              "2|44,52=888888 434,52=FF0000 44,332=888888 434,272=0000FF" \
              "3|44,52=FF0000 434,52=FF0011"; do

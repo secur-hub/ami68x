@@ -161,6 +161,11 @@ static struct { int h; uint16_t reg, val; } ev[MAXEV];
 static int nev;
 static uint32_t ev_src[MAXEV];                 /* the address of each one's copper MOVE (SteadyColors) */
 static uint32_t cur_src;                       /* the copper MOVE being applied now, 0 the CPU */
+/* the bitplane registers the copper writes after the line's fetch is over:
+ * for the next line (the line's own fetch and modulos do not see them) */
+#define MAXLATE 64
+static struct { uint16_t reg, val; uint32_t src; } late[MAXLATE];
+static int nlate;
 
 static uint16_t dmacon(void) { return chip_dmacon() & 0x07FF; }
 
@@ -180,10 +185,31 @@ static void cop_jump(int n)
     cop_wait = 0;
 }
 
+/* the colour clock at which the line's bitplane fetch is over: the block
+ * DDFSTOP falls in and one more (as render_line fetches) */
+static int fetch_end(void)
+{
+    int ddfstrt = REG(0x092) & 0xFC, ddfstop = REG(0x094) & 0xFC;
+    if (ddfstop < ddfstrt) ddfstop = ddfstrt;
+    uint16_t con0 = REG(0x100);
+    int res = (con0 & 0x40) ? 2 : (con0 >> 15) & 1;
+    int fm = g_whd.aga ? REG(0x1FC) & 3 : 0, fw = fm == 0 ? 1 : fm == 3 ? 4 : 2;
+    int blk = 8 * fw >> res; if (blk < 8) blk = 8;
+    return ddfstrt + ((ddfstop - ddfstrt + blk - 1) / blk + 1) * blk;
+}
+
+static int bitplane_reg(uint16_t reg)
+{
+    return (reg >= 0x0E0 && reg < 0x100) || reg == 0x100 || reg == 0x102 || reg == 0x104 ||
+           reg == 0x108 || reg == 0x10A || reg == 0x092 || reg == 0x094;
+}
+
 static void cop_line(int line)
 {
     int h = 0;
     nev = 0;
+    nlate = 0;
+    int fend = fetch_end();
     int hend = (int)g_whd_line_cc - 1;
     while (cop_run && h < hend) {
         if (!(dmacon() & DMACON_EN) || !(dmacon() & COPEN)) break;
@@ -206,6 +232,8 @@ static void cop_line(int line)
             if (reg == 0x08A) { cop_jump(2); h += 4; continue; }
             if (nev < MAXEV && ((reg >= 0x180 && reg < 0x1C0) || (reg == 0x106 && g_whd.aga))) {   /* colours (and AGA's bank): at their place */
                 ev[nev].h = h; ev[nev].reg = reg; ev[nev].val = cop_ir2; ev_src[nev] = cop_pc - 4; nev++;
+            } else if (h >= fend && nlate < MAXLATE && bitplane_reg(reg)) {   /* after the fetch: for the next line */
+                late[nlate].reg = reg; late[nlate].val = cop_ir2; late[nlate].src = cop_pc - 4; nlate++;
             } else { cur_src = cop_pc - 4; chip_write16(reg, cop_ir2); cur_src = 0; }
             h += 4;
         } else if (!(cop_ir2 & 1)) {                   /* WAIT */
@@ -654,6 +682,8 @@ void whd_display_line(int line)
     spr_dma(line);
     if (line >= vy0 && (line - vy0) * rpl < FH) render_line(line);
     else for (int i = 0; i < nev; i++) ev_apply(i);   /* off the picture: the colours all the same */
+    for (int i = 0; i < nlate; i++) { cur_src = late[i].src; chip_write16(late[i].reg, late[i].val); cur_src = 0; }
+    nlate = 0;
 }
 
 static double emu_rate(void) { return (double)whd_cpu_hz() / ((double)g_whd_line_cc * 2 * g_whd_lines); }
