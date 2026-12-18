@@ -261,6 +261,10 @@ int  whd_prot_active(void);                                  /* resload_Protect 
 void whd_state_request(int op);                              /* 1 save, 2 load: before the next block */
 void whd_state_run(struct cpu *c);                           /* whd_cpu.c, before each block */
 void whd_video_prefs_save(void);                            /* ~/.ami68x/whdload.prefs: the filter and format buttons' choice */
+/* the file's Filter=, Fit= (whd.filter/fit numbers) and FullScreen=, the defaults
+ * where it has none; and written (0 = done): for the settings window */
+void whd_video_prefs_read(int *filter, int *fit, int *fs);
+int  whd_video_prefs_write(int filter, int fit, int fs);
 void whd_game_prefs_save(void);                             /* the game's .ami68x file: the CPU button's choice */
 void whd_display_turbo(void);                               /* the CPU's speed changed: the toolbar's button */
 int  whd_turbo_now(void);                                   /* the speed in effect: 1 an A500's (whd_chips.c) */

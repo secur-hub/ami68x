@@ -19,6 +19,17 @@ Primo avvio, dal Terminale, nella cartella estratta dallo zip:
 
 (Senza Rosetta il Terminale risponde "Bad CPU type in executable".)
 
+Il modo più semplice: ./ami68x senza argomenti, o un doppio clic su ami68x
+nel Finder (si apre anche il Terminale). Si apre la finestra "Impostazioni
+di ami68x": scegli il disco del Workbench (il tuo wb31.hdf, o il dischetto
+Workbench.adf), se vuoi la cartella Work:, quella delle ROM Kickstart, le
+icone e come si vedono i giochi, poi "Avvia il Workbench". Dalla volta dopo
+parte subito il Workbench; per tornare alle impostazioni tieni premuto
+Maiusc mentre lo avvii (o ./ami68x --impostazioni). "Avvia un gioco..." fa
+partire un gioco WHDLoad (il suo .slave o la sua icona). File e cartelle si
+possono anche trascinare sulla finestra. Le scelte stanno in
+~/.ami68x/ami68x.prefs.
+
 Il Workbench 3.1 vero, dal dischetto Workbench (ADF) che possiedi:
 
   ./ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB

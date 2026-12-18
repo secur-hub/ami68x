@@ -1591,7 +1591,10 @@ mouse preso dal gioco si contano nello stesso modo (North & South).
 **La scelta vale per tutti i giochi**: i due pulsanti la scrivono in
 `~/.ami68x/whdload.prefs` (su Windows
 `%USERPROFILE%\.ami68x\whdload.prefs`), righe `Filter=` e `Fit=`; le
-opzioni valgono più del file. In schermo intero la barra non c'è: si
+opzioni valgono più del file. La finestra delle impostazioni di ami68x (un
+doppio clic su ami68x, vedi il README) scrive lo stesso file, e con
+`FullScreen=Yes` i giochi partono a schermo intero, come con l'opzione
+`FullScreen`; i pulsanti della barra lo lasciano com'è. In schermo intero la barra non c'è: si
 sceglie nella finestra, poi `F12`.
 
 **La barra** va su più righe quando i pulsanti non ci stanno, e un
@@ -1600,8 +1603,8 @@ in fondo all'immagine.
 
 Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (super,
 pieno), con un `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), con
-`Filter=Smooth` sopra il file, con `Filter=sharp Fit=frame`, e con un valore
-sbagliato (l'uso, uscita 20); il fotogramma 50 è sempre lo stesso. A mano:
+`Filter=Smooth` sopra il file, con `Filter=sharp Fit=frame`, con un valore
+sbagliato (l'uso, uscita 20) e con `FullScreen=Yes` nel file; il fotogramma 50 è sempre lo stesso. A mano:
 Cannon Fodder CD32 in una finestra di 1920 x 1080 con i quattro filtri e i
 tre formati, Oscar AGA con lo zoom, la barra su due righe in una finestra
 di 600 pixel e un clic sul formato (Xvfb); su Windows (Wine) il file in

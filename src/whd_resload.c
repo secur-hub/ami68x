@@ -721,7 +721,8 @@ void whd_game_prefs_save(void)
 
 /* The picture's filter and format, the same for every game: in
  * ~/.ami68x/whdload.prefs (Windows: %USERPROFILE%\.ami68x), lines of
- * Filter= and Fit=, what their buttons chose last time. The options
+ * Filter= and Fit=, what their buttons chose last time, and FullScreen=Yes
+ * (from the settings window) for the full screen at once. The options
  * Filter= and Fit= count over it */
 static const char *const filter_names[5] = { "Soft", "Sharp", "CRT", "Smooth", "Super" };
 static const char *const fit_names[3] = { "Frame", "Zoom", "Stretch" };
@@ -745,29 +746,53 @@ static int video_prefs_path(char *out, size_t n, int make)
     return 1;
 }
 
-static void video_prefs_load(void)
+/* the file's values, the defaults where it says nothing: for the games and
+ * for the settings window (launcher.c), which writes them too */
+void whd_video_prefs_read(int *filter, int *fit, int *fs)
 {
-    whd_t *w = &g_whd;
     char path[4096], line[256];
+    *filter = 4;                                  /* super */
+    *fit = 2;                                     /* stretch */
+    *fs = 0;
     FILE *f = video_prefs_path(path, sizeof path, 0) ? fopen(path, "r") : NULL;
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         int k;
-        if (!strncasecmp(line, "Filter=", 7) && !w->filter_opt && (k = name_index(line + 7, filter_names, 5)) >= 0) w->filter = k;
-        if (!strncasecmp(line, "Fit=", 4) && !w->fit_opt && (k = name_index(line + 4, fit_names, 3)) >= 0) w->fit = k;
+        if (!strncasecmp(line, "Filter=", 7) && (k = name_index(line + 7, filter_names, 5)) >= 0) *filter = k;
+        if (!strncasecmp(line, "Fit=", 4) && (k = name_index(line + 4, fit_names, 3)) >= 0) *fit = k;
+        if (!strncasecmp(line, "FullScreen=", 11)) *fs = !strcasecmp(line + 11, "Yes") || atoi(line + 11) == 1;
     }
     if (f) fclose(f);
-    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s\n", filter_names[w->filter % 5], fit_names[w->fit % 3]);
+}
+
+int whd_video_prefs_write(int filter, int fit, int fs)
+{
+    char path[4096];
+    if (!video_prefs_path(path, sizeof path, 1)) return -1;
+    FILE *f = fopen(path, "w");
+    if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return -1; }
+    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[filter % 5], fit_names[fit % 3]);
+    if (fs) fprintf(f, "FullScreen=Yes\n");
+    return fclose(f) ? -1 : 0;
+}
+
+static int fs_pref;                               /* the file's FullScreen=, kept when a button saves */
+
+static void video_prefs_load(void)
+{
+    whd_t *w = &g_whd;
+    int filter, fit;
+    whd_video_prefs_read(&filter, &fit, &fs_pref);
+    if (!w->filter_opt) w->filter = filter;
+    if (!w->fit_opt) w->fit = fit;
+    if (fs_pref) w->fullscreen = 1;               /* FullScreen=Yes: as the option FullScreen */
+    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s%s\n", filter_names[w->filter % 5],
+                          fit_names[w->fit % 3], w->fullscreen ? " FullScreen" : "");
 }
 
 void whd_video_prefs_save(void)
 {
-    char path[4096];
-    if (!video_prefs_path(path, sizeof path, 1)) return;
-    FILE *f = fopen(path, "w");
-    if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return; }
-    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[g_whd.filter % 5], fit_names[g_whd.fit % 3]);
-    fclose(f);
+    whd_video_prefs_write(g_whd.filter % 5, g_whd.fit % 3, fs_pref);
 }
 
 static void join(char *out, size_t n, const char *dir, const char *rel)

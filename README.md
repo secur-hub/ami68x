@@ -28,6 +28,44 @@ Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
       CPU x86-64                    filesystem / terminale Linux
 ```
 
+## Con un doppio clic: la finestra delle impostazioni
+
+![La finestra Impostazioni di ami68x](docs/impostazioni.png)
+
+Senza argomenti (un doppio clic sull'icona di `ami68x.exe`, o `ami68x` da
+solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
+
+* il **disco del Workbench**: un HDF con AmigaOS installato (come quello di
+  `tools/crea-hdf-wb31.py`: parte con `-M DH0=… DH0:`) o il dischetto
+  Workbench 3.1 come ADF (parte con `libs/workbench.library` accanto ad
+  ami68x);
+* la **cartella Work:**: i suoi `.adf` e `.hdf` diventano dischi inseriti;
+  vuota, è la cartella di ami68x;
+* la **cartella delle ROM Kickstart** che possiedi, per i giochi WHDLoad che
+  ne chiedono una (si aggiunge ad `AMI68X_KICKSTARTS`);
+* le **icone del Workbench**: quelle del disco, NewIcons (`NewIcons46.lha`,
+  nello zip) o GlowIcons (`StandardGlowIcons.lha` in `DH0:Icone`, con le
+  NewIcons come riserva);
+* come si vedono i **giochi WHDLoad**: filtro, formato e schermo intero, nello
+  stesso `whdload.prefs` dei pulsanti della barra (`FullScreen=Yes` fa
+  partire i giochi a schermo intero, come l'opzione `FullScreen`).
+
+**Scegli...** apre la finestra di scelta del sistema (Esplora risorse su
+Windows, il Finder su macOS, zenity o kdialog su Linux); file e cartelle si
+possono anche trascinare sulla finestra, sul campo giusto (un `.hdf` o `.adf`
+va da solo nel Workbench, una cartella in Work:). Il clic destro su un valore
+torna indietro. **Avvia il Workbench** (o Invio) salva e lo avvia; **Avvia un
+gioco...** salva e fa partire un gioco WHDLoad, scelto o trascinato (il suo
+`.slave` o la sua icona); **Esci** (o Esc) chiude senza avviare niente.
+
+Con la casella *Al prossimo avvio apri subito il Workbench* (attiva di
+base), dal doppio clic seguente il Workbench parte direttamente, senza
+finestra. Per tornare alle impostazioni: tieni premuto **Maiusc** mentre
+ami68x parte (Windows e macOS), oppure `ami68x --impostazioni` (anche
+`--settings`). Le scelte stanno in `~/.ami68x/ami68x.prefs` (su Windows
+`%USERPROFILE%\.ami68x\ami68x.prefs`), righe `Workbench=`, `Work=`,
+`Kickstarts=`, `Icons=` e `AutoStart=`.
+
 ## Giochi e demo WHDLoad
 
 | Oscar AGA (A1200), con la barra della finestra | The Addams Family |
@@ -1163,6 +1201,8 @@ vengono convertiti in UTF-8 e ANSI per il terminale.
 
 ```sh
 make                  # con SDL2 (libsdl2-dev) le finestre funzionano
+./ami68x              # la finestra delle impostazioni, o subito il Workbench
+./ami68x --impostazioni   # la finestra delle impostazioni, sempre
 ./ami68x programma_amiga [argomenti...]
 
   -t           traccia ogni chiamata di libreria (stile strace)
@@ -1198,7 +1238,9 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
 ### Su Windows
 
 `ami68x.exe` è lo stesso programma compilato per Windows a 64 bit (Intel/AMD):
-un solo file, con SDL2 dentro, da lanciare dal Prompt dei comandi o da
+un solo file, con SDL2 dentro: un doppio clic apre la [finestra delle
+impostazioni](#con-un-doppio-clic-la-finestra-delle-impostazioni) (o subito il
+Workbench), e con gli argomenti si lancia dal Prompt dei comandi o da
 PowerShell. Il JIT genera codice per la convenzione di chiamata di Windows, i
 task Amiga girano su fiber, la memoria Amiga è riservata con `VirtualAlloc`.
 

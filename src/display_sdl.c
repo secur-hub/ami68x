@@ -249,12 +249,19 @@ int disp_keepalive(void)
 
 #include "app_icon.inc"
 
-/* the ami68x logo on every window (title bar, taskbar, dock) */
-static void set_icon(SDL_Window *win)
+/* the ami68x logo on every window (title bar, taskbar, dock); the settings
+ * window (launcher.c) shows it too */
+void *disp_logo_surface(void)
 {
     static SDL_Surface *icon;
     if (!icon) icon = SDL_CreateRGBSurfaceFrom((void *)app_icon, 48, 48, 32, 48 * 4,
                                                0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u);
+    return icon;
+}
+
+static void set_icon(SDL_Window *win)
+{
+    SDL_Surface *icon = disp_logo_surface();
     if (icon) SDL_SetWindowIcon(win, icon);
 }
 

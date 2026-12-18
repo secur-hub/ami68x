@@ -7,7 +7,7 @@ SRC = src/main.c src/cpu.c src/cputime.c src/translate.c src/jit_x64.c src/mem.c
       src/os.c src/os_exec.c src/os_task.c src/os_icon.c src/os_dos.c src/os_misc.c src/hunk.c src/lvo_tables.c \
       src/gfx.c src/intuition.c src/font8x8.c src/audio.c src/iffparse.c src/dtformats.c src/lha.c \
       src/whd_slave.c src/whd_resload.c src/whd_files.c src/whd_patch.c src/whd_cpu.c src/whd_chips.c src/whd_display.c src/whd_paula.c src/whd_input.c src/whd_vfs.c src/whd_kick.c src/decrunch.c src/chip_custom.c \
-      src/chip_host.c src/lowlevel.c src/whd_state.c
+      src/chip_host.c src/lowlevel.c src/whd_state.c src/launcher.c
 
 BUILD = build
 EXE   = ami68x
@@ -26,7 +26,7 @@ CFLAGS += -DHAVE_PNG -I$(PNG_WIN)/include
 PNG_LIBS_WIN = -L$(PNG_WIN)/lib -lpng16 -lz
 endif
 LDLIBS  = -static -L$(SDL2_WIN)/lib -lSDL2 $(PNG_LIBS_WIN) -lm -lpthread -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 \
-          -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -ldinput8
+          -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -lcomdlg32 -ldinput8
 else
 ifeq ($(shell uname -s),Darwin)
 # macOS: ucontext needs _XOPEN_SOURCE (and _DARWIN_C_SOURCE for the rest);

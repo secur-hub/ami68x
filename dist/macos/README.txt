@@ -19,6 +19,16 @@ First start, from Terminal, in the folder extracted from the zip:
 
 (Without Rosetta, Terminal answers "Bad CPU type in executable".)
 
+The easiest way: ./ami68x with no arguments, or a double click on ami68x
+in the Finder (a Terminal opens too). The "ami68x settings" window opens:
+choose the Workbench disk (your wb31.hdf, or the Workbench.adf floppy), if
+you like the Work: folder, the Kickstart ROMs folder, the icons and how the
+games look, then "Start the Workbench". From then on the Workbench starts
+at once; to come back to the settings hold Shift while you start it (or
+./ami68x --settings). "Start a game..." starts a WHDLoad game (its .slave or
+its icon). Files and folders can also be dropped onto the window. The
+choices are in ~/.ami68x/ami68x.prefs.
+
 The real Workbench 3.1, from the Workbench floppy (ADF) that you own:
 
   ./ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB

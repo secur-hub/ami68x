@@ -414,11 +414,13 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd steady.s $name (exit $rc): $got"; echo "$out"; status=1; fi
         done
         rm -f "$W/steady.ami68x"
-        # Filter= and Fit=: the default, ~/.ami68x/whdload.prefs, an option over it, a wrong value;
+        # Filter= and Fit=: the default, ~/.ami68x/whdload.prefs, an option over it, a wrong value,
+        # FullScreen=Yes as the settings window writes it;
         # only the window changes: the frame is the same
         for k in "the default||Filter=Super Fit=Stretch|" "whdload.prefs||Filter=Soft Fit=Zoom|Filter=Soft" \
                  "an option over whdload.prefs|Filter=Smooth|Filter=Smooth Fit=Zoom|Filter=Soft" \
-                 "the options|Filter=sharp Fit=frame|Filter=Sharp Fit=Frame|" "a wrong value|Filter=Blur|usage|"; do
+                 "the options|Filter=sharp Fit=frame|Filter=Sharp Fit=Frame|" "a wrong value|Filter=Blur|usage|" \
+                 "FullScreen=Yes in whdload.prefs (the settings window)||Filter=Super Fit=Zoom FullScreen|FullScreen=Yes"; do
             IFS='|'; set -- $k; unset IFS
             name=$1; opts=$2; want=$3; prefs=$4
             rm -rf "$W/home"; mkdir -p "$W/home/.ami68x"

@@ -28,6 +28,44 @@ It does not emulate a whole Amiga the way UAE does: it works like Rosetta on the
       CPU x86-64                    filesystem / terminale Linux
 ```
 
+## With a double click: the settings window
+
+![The ami68x settings window](docs/settings.png)
+
+With no arguments (a double click on the icon of `ami68x.exe`, or `ami68x`
+alone) ami68x opens the **ami68x settings** window, where you choose:
+
+* the **Workbench disk**: an HDF with AmigaOS installed (like the one made by
+  `tools/crea-hdf-wb31.py`: it starts with `-M DH0=… DH0:`) or the Workbench
+  3.1 floppy as an ADF (it starts with `libs/workbench.library` next to
+  ami68x);
+* the **Work: folder**: its `.adf` and `.hdf` files become disks in drives;
+  empty, it is ami68x's folder;
+* the **Kickstart ROMs folder** with the ROMs you own, for the WHDLoad games
+  that ask for one (it is added to `AMI68X_KICKSTARTS`);
+* the **Workbench icons**: the disk's own, NewIcons (`NewIcons46.lha`, in the
+  zip) or GlowIcons (`StandardGlowIcons.lha` in `DH0:Icone`, with NewIcons
+  as the fallback);
+* how the **WHDLoad games** look: filter, format and full screen, in the same
+  `whdload.prefs` the toolbar buttons write (`FullScreen=Yes` starts the
+  games in full screen, as the option `FullScreen` does).
+
+**Choose...** opens the system's dialog (Explorer on Windows, the Finder on
+macOS, zenity or kdialog on Linux); files and folders can also be dropped
+onto the window, onto the right field (an `.hdf` or `.adf` goes to the
+Workbench by itself, a folder to Work:). A right click on a value goes back.
+**Start the Workbench** (or Enter) saves and starts it; **Start a game...**
+saves and starts a WHDLoad game, chosen or dropped (its `.slave` or its
+icon); **Quit** (or Esc) closes without starting anything.
+
+With the box *Start the Workbench at once next time* (ticked by default),
+from the next double click on the Workbench starts directly, without the
+window. To come back to the settings: hold **Shift** while ami68x starts
+(Windows and macOS), or `ami68x --settings` (also `--impostazioni`). The
+choices are in `~/.ami68x/ami68x.prefs` (on Windows
+`%USERPROFILE%\.ami68x\ami68x.prefs`), lines `Workbench=`, `Work=`,
+`Kickstarts=`, `Icons=` and `AutoStart=`.
+
 ## WHDLoad games and demos
 
 | Oscar AGA (A1200), with the window's bar | The Addams Family |
@@ -1163,6 +1201,8 @@ are converted to UTF-8 and ANSI for the terminal.
 
 ```sh
 make                  # with SDL2 (libsdl2-dev) the windows work
+./ami68x              # the settings window, or the Workbench at once
+./ami68x --settings   # the settings window, always
 ./ami68x amiga_program [arguments...]
 
   -t           trace every library call (strace style)
@@ -1198,7 +1238,9 @@ make                  # with SDL2 (libsdl2-dev) the windows work
 ### On Windows
 
 `ami68x.exe` is the same program built for 64-bit Windows (Intel/AMD):
-a single file, with SDL2 inside, to be launched from the Command Prompt or from
+a single file, with SDL2 inside: a double click opens the [settings
+window](#with-a-double-click-the-settings-window) (or the Workbench at once),
+and with arguments it is launched from the Command Prompt or from
 PowerShell. The JIT generates code for the Windows calling convention, Amiga
 tasks run on fibers, and Amiga memory is reserved with `VirtualAlloc`.
 

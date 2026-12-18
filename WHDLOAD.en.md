@@ -1566,7 +1566,10 @@ the mouse the game has taken are counted the same way (North & South).
 **The choice holds for every game**: the two buttons write it to
 `~/.ami68x/whdload.prefs` (on Windows
 `%USERPROFILE%\.ami68x\whdload.prefs`), lines `Filter=` and `Fit=`; the
-options count more than the file. In full screen the bar is not there:
+options count more than the file. The ami68x settings window (a double
+click on ami68x, see the README) writes the same file, and with
+`FullScreen=Yes` the games start in full screen, as with the option
+`FullScreen`; the bar's buttons leave it as it is. In full screen the bar is not there:
 choose in the window, then `F12`.
 
 **The bar** goes on more rows when the buttons do not fit, and a message
@@ -1575,8 +1578,8 @@ the picture.
 
 Test: `tests/run_whd.sh` runs `steady.slave` without options (super,
 stretch), with a `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), with
-`Filter=Smooth` over the file, with `Filter=sharp Fit=frame`, and with a
-wrong value (the usage, exit 20); frame 50 is always the same. By hand:
+`Filter=Smooth` over the file, with `Filter=sharp Fit=frame`, with a
+wrong value (the usage, exit 20) and with `FullScreen=Yes` in the file; frame 50 is always the same. By hand:
 Cannon Fodder CD32 in a 1920 x 1080 window with the four filters and the
 three fits, Oscar AGA zoomed, the bar on two rows in a 600-pixel window
 and a click on the fit (Xvfb); on Windows (Wine) the file in

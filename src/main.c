@@ -7,6 +7,7 @@
 #include "os.h"
 #include "lha.h"
 #include "whd.h"
+#include "launcher.h"
 #include "chip.h"
 #include <signal.h>
 #include <strings.h>
@@ -195,6 +196,13 @@ static void usage(void)
         "  -b            menus in the bar on the window's title bar, as on the Amiga\n"
         "                (default: pop-up menus at the pointer)\n"
         "\n"
+        "       ami68x [--settings]\n"
+        "  with no arguments (a double click on its icon), or with --settings\n"
+        "  (--impostazioni): the settings window, where the Workbench's disk,\n"
+        "  the Work: folder, the Kickstarts and the games' picture are chosen;\n"
+        "  once saved, a start with no arguments opens the Workbench at once\n"
+        "  (Shift held: the window again)\n"
+        "\n"
         "       ami68x -X <archive.lha> <dir>\n"
         "  extracts an LhA archive (also one inside a self-extracting .run) into a\n"
         "  host directory, with ami68x's own LhA reader, and exits\n"
@@ -340,6 +348,13 @@ int main(int argc, char **argv)
     const char *themes[8];                        /* -I: added once the disks are mounted */
     int nthemes = 0;
     int i;
+    /* a double click on ami68x: the settings window, or the Workbench at once */
+    int settings = argc == 2 && (!strcmp(argv[1], "--settings") || !strcmp(argv[1], "--impostazioni"));
+    if (argc == 1 || settings) {
+        int r = launcher(&argc, &argv, settings);
+        if (r == 1) return 0;
+        if (r < 0) usage();
+    }
     if (argc == 4 && !strcmp(argv[1], "-X")) return extract_lha(argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "--whdload")) { install_fault_handlers(); return whd_run(argc - 2, argv + 2); }

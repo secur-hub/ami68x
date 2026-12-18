@@ -5,7 +5,19 @@ ami68x esegue i programmi Amiga 68k traducendoli in codice Intel e
 reimplementando AmigaOS: ogni finestra Amiga diventa una finestra di Windows.
 ami68x.exe è un file unico: non serve installare niente (SDL2 è dentro).
 
-Si usa dal Prompt dei comandi o da PowerShell, nella cartella di ami68x.exe:
+Il modo più semplice: doppio clic su ami68x.exe. La prima volta si apre
+la finestra "Impostazioni di ami68x": scegli il disco del Workbench (il tuo
+wb31.hdf, o il dischetto Workbench.adf), se vuoi la cartella Work:, quella
+delle ROM Kickstart, le icone e come si vedono i giochi, poi "Avvia il
+Workbench". Dalla volta dopo il doppio clic apre subito il Workbench; per
+tornare alle impostazioni tieni premuto Maiusc mentre lo avvii (o
+ami68x.exe --impostazioni). "Avvia un gioco..." fa partire un gioco
+WHDLoad (il suo .slave o la sua icona). File e cartelle si possono anche
+trascinare sulla finestra. Le scelte stanno in
+%USERPROFILE%\.ami68x\ami68x.prefs.
+
+Con gli argomenti si usa dal Prompt dei comandi o da PowerShell, nella
+cartella di ami68x.exe:
 
   ami68x.exe programma_amiga [argomenti...]
 
