@@ -727,7 +727,10 @@ CPU non rallenta mentre il blitter lavora (`BLTPRI`, "blitter nasty").
 un byte ogni `AUDxPER` colour clock (almeno 124), al volume `AUDxVOL`;
 posizione e lunghezza riprese alla fine di ogni blocco, con l'interrupt del
 canale (livello 4) quando vengono prese, così il programma può già
-preparare il blocco dopo. Con il DMA spento, le parole scritte in `AUDxDAT`
+preparare il blocco dopo. Quando un canale parte (il suo bit in `DMACON`),
+posizione e lunghezza sono prese subito, alla scrittura: molti giochi (gli
+effetti di Flashback) scrivono subito dopo quelle del blocco da ripetere,
+spesso una parola muta, e il campione deve suonare lo stesso. Con il DMA spento, le parole scritte in `AUDxDAT`
 suonano una volta ciascuna, con l'interrupt quando la Paula vuole la
 successiva. I canali 0 e 3 a sinistra, 1 e 2 a destra (un quarto di
 ciascun lato va all'altro, per le cuffie). I campioni si fanno sul tempo
@@ -736,7 +739,9 @@ tenuto al passo con l'host a ogni fotogramma, quindi arrivano alla velocità
 giusta. La modulazione di `ADKCON` e il filtro passa-basso (il LED) sono
 arrivati dopo M8 (§18). `AMI68X_AUDIO=none` non suona;
 `AMI68X_WHDWAV=file.wav` scrive tutto il suono in un WAV, sul tempo
-emulato (test).
+emulato (test). La scheda audio dell'host: il driver che SDL sceglie
+(WASAPI su Windows), altrimenti gli altri a turno (DirectSound, winmm);
+senza console, `whdload.log` dice quale suona, o perché nessuno.
 
 **Le porte.** Porta 0: il mouse dell'host sulla finestra (`JOY0DAT` conta
 un pixel lowres o una riga per volta; tasto sinistro sul bit 6 della porta

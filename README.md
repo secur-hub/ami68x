@@ -424,6 +424,9 @@ gira anch'esso sotto ami68x) ed eseguiti da ami68x:
     `AHI_GetAudioAttrsA`, `AHI_BestAudioIDA`, il requester del modo audio.
     Gli hook girano nel task del programma quando questo chiama il sistema
     (su un Amiga vero girano in interrupt).
+  * La scheda audio: il driver che SDL sceglie (WASAPI su Windows),
+    altrimenti gli altri a turno (DirectSound, winmm); senza console il log
+    (`ami68x.log`, `whdload.log`) dice quale suona, o perché nessuno.
   * Senza scheda audio il mixer va a tempo reale su un suo thread;
     `AMI68X_AUDIO_WAV=file.wav` salva l'uscita (così la verificano i test),
     `AMI68X_AUDIO=none` la scarta.

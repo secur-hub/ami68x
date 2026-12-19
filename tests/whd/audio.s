@@ -8,6 +8,9 @@
 ;   3  USE0V1 and USE0P1: volume 64, period 200, volume 16, period 400
 ;   4  no modulation, channel 0 plays the square wave, the power LED on
 ;      (CIA-A PA1 low): the low-pass filter
+;   5  a sound effect as games play it: channel 1 started on 256 words of
+;      the square wave, and at once (no wait) the block to repeat written,
+;      one silent word: the 256 words play once, then silence
 ; Channel 0 is never heard when it modulates. Built with vasm
 ; (vasmm68k_mot -Fhunkexe -nosym). It ends with TDREASON_OK.
 
@@ -20,6 +23,7 @@ WHDLTAG_CUSTOM1_GET	= $88000007
 BASEMEM	= $10000
 SND	= $4000			; 8 bytes of square wave
 MOD	= $4100			; channel 0's words
+SIL	= $4400			; a silent word (Custom1=5)
 
 	section	slave,code
 
@@ -79,7 +83,20 @@ start	move.l	a0,a5			; A5 = resload
 	move.w	#4,($b4,a6)		; AUD1LEN
 	move.w	#200,($b6,a6)		; AUD1PER
 	move.w	#64,($b8,a6)		; AUD1VOL
-	cmp.l	#4,d7
+	cmp.l	#5,d7
+	bne.s	.n5
+	lea	SND,a0			; the effect: 256 words of square wave
+	moveq	#63,d0
+.f5	move.l	#$7f7f7f7f,(a0)+
+	move.l	#$80808080,(a0)+
+	dbf	d0,.f5
+	clr.l	SIL
+	move.w	#256,($b4,a6)		; AUD1LEN
+	move.w	#$8202,($96,a6)		; DMAEN AUD1EN
+	move.l	#SIL,($b0,a6)		; at once: the block to repeat
+	move.w	#1,($b4,a6)
+	bra	.play
+.n5	cmp.l	#4,d7
 	bne.s	.mod
 	move.l	#SND,($a0,a6)		; the filter: channel 0 the same, the LED on
 	move.w	#4,($a4,a6)

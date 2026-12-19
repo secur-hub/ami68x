@@ -12,6 +12,7 @@
  * AHI sound and player hooks when exec polls (Wait, WaitIO, CheckIO...). */
 #include "os.h"
 #include "cpu.h"
+#include "launcher.h"
 #include <pthread.h>
 #include <math.h>
 #include <time.h>
@@ -193,6 +194,57 @@ static void wav_header(FILE *f, uint32_t frames)
     fwrite(h, 1, 44, f);
 }
 
+#ifdef HAVE_SDL
+/* the host's sound device: the driver SDL picks first (WASAPI on Windows),
+ * else each of the others in turn (a card WASAPI cannot open may play
+ * with DirectSound or winmm); what failed, and the device that played,
+ * go to stderr: into the log with no console (launcher.c) */
+uint32_t host_audio_open(const void *want_, void *have_, int changes)
+{
+    const SDL_AudioSpec *want = want_;
+    SDL_AudioSpec *have = have_;
+    int quiet = !g_verbose && !launcher_logging();
+    const char *forced = getenv("SDL_AUDIODRIVER");
+    int n = forced && *forced ? 0 : SDL_GetNumAudioDrivers();
+    char first[32] = "";
+    for (int i = -1; i < n; i++) {
+        const char *name = i < 0 ? NULL : SDL_GetAudioDriver(i);
+        if (name) {
+            if (!strcmp(name, "dummy") || !strcmp(name, "disk") || !strcmp(name, first)) continue;
+            SDL_QuitSubSystem(SDL_INIT_AUDIO);
+            SDL_SetHint(SDL_HINT_AUDIODRIVER, name);
+        }
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+            if (!quiet && !name) fprintf(stderr, "ami68x: audio: %s\n", SDL_GetError());
+            continue;
+        }
+        if (!name) snprintf(first, sizeof first, "%s", SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "");
+        SDL_AudioDeviceID d = SDL_OpenAudioDevice(NULL, 0, want, have, changes);
+        const char *drv = SDL_GetCurrentAudioDriver();
+        if (d) {
+            if (!quiet || i >= 0) {
+                const char *dev = NULL;
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+                char *dn = NULL;
+                SDL_AudioSpec ds;
+                if (SDL_GetDefaultAudioInfo(&dn, &ds, 0) == 0) dev = dn;
+#endif
+                fprintf(stderr, "ami68x: audio: %s, %d Hz%s%s\n", drv ? drv : "?", have->freq, dev ? ", " : "", dev ? dev : "");
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+                SDL_free(dn);
+#endif
+            }
+            return d;
+        }
+        if (!quiet) fprintf(stderr, "ami68x: audio: %s: %s\n", drv ? drv : "?", SDL_GetError());
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    if (n) SDL_SetHint(SDL_HINT_AUDIODRIVER, NULL);
+    fprintf(stderr, "ami68x: audio: no sound device could be opened: no sound\n");
+    return 0;
+}
+#endif
+
 static void audio_start(void)
 {
     if (started) return;
@@ -206,14 +258,13 @@ static void audio_start(void)
         else warn("AMI68X_AUDIO_WAV: cannot create %s", wav);
     }
 #ifdef HAVE_SDL
-    if (!wavf && !(mode && !strcmp(mode, "none")) && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+    if (!wavf && !(mode && !strcmp(mode, "none"))) {
         SDL_AudioSpec want = { 0 }, have;
         want.freq = 44100; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 1024; want.callback = sdl_cb;
-        sdl_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        sdl_dev = host_audio_open(&want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
         if (sdl_dev) {
             out_rate = have.freq;
             SDL_PauseAudioDevice(sdl_dev, 0);
-            if (g_verbose) warn("audio: %s at %d Hz", SDL_GetCurrentAudioDriver(), out_rate);
             return;
         }
     }

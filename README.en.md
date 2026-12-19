@@ -424,6 +424,9 @@ runs under ami68x) and executed by ami68x:
     `AHI_GetAudioAttrsA`, `AHI_BestAudioIDA`, the audio mode requester.
     The hooks run in the program's task when it calls the system
     (on a real Amiga they run in an interrupt).
+  * The sound card: the driver SDL picks (WASAPI on Windows), else the
+    others in turn (DirectSound, winmm); with no console the log
+    (`ami68x.log`, `whdload.log`) says which one plays, or why none does.
   * Without a sound card the mixer runs in real time on its own thread;
     `AMI68X_AUDIO_WAV=file.wav` saves the output (that is how the tests check it),
     `AMI68X_AUDIO=none` discards it.

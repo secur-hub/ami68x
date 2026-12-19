@@ -720,7 +720,10 @@ every cycle. The CPU does not slow down while the blitter works (`BLTPRI`,
 one byte every `AUDxPER` colour clocks (at least 124), at volume
 `AUDxVOL`; location and length taken again at the end of each block, with
 the channel's interrupt (level 4) when they are taken, so the program can
-already set the next block. With DMA off, words written to `AUDxDAT` play
+already set the next block. When a channel starts (its bit in `DMACON`),
+location and length are taken at once, at the write: many games
+(Flashback's sound effects) write those of the block to repeat right
+after, often a silent word, and the sample must play all the same. With DMA off, words written to `AUDxDAT` play
 once each, with the interrupt when Paula wants the next. Channels 0 and 3
 left, 1 and 2 right (a quarter of each side goes to the other, for
 headphones). Samples are made on the emulated time, at the host's rate, and
@@ -728,7 +731,9 @@ an SDL thread plays them; time is kept in step with the host every frame,
 so they come at the right speed. `ADKCON` modulation and the low-pass
 filter (the LED) came after M8 (§18). `AMI68X_AUDIO=none` plays nothing;
 `AMI68X_WHDWAV=file.wav` writes all the sound to a WAV, on the emulated
-time (tests).
+time (tests). The host's sound card: the driver SDL picks (WASAPI on
+Windows), else the others in turn (DirectSound, winmm); with no console,
+`whdload.log` says which one plays, or why none does.
 
 **Ports.** Port 0: the host mouse over the window (`JOY0DAT` counts one
 lowres pixel or one line at a time; left button on bit 6 of CIA-A port A,

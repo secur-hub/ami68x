@@ -200,6 +200,8 @@ void     audio_init(void);
 void     iffparse_init(void);
 void     lowlevel_init(void);
 void     audio_shutdown(void);
+/* the host's sound device (SDL): want and have are SDL_AudioSpecs; 0 = none */
+uint32_t host_audio_open(const void *want, void *have, int changes);
 int      audio_owns(uint32_t dev);
 uint32_t audio_open(const char *name, uint32_t unit, uint32_t io);
 void     audio_close(uint32_t io);

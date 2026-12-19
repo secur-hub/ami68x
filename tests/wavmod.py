@@ -1,5 +1,5 @@
 """Checks the WAV of tests/whd/audio.s (AMI68X_WHDWAV) -> "ok", or what differs.
-python3 tests/wavmod.py file.wav per|vol|both|filter
+python3 tests/wavmod.py file.wav per|vol|both|filter|oneshot
 
 per:    the right side holds square waves of 2216.8 and 1108.4 Hz (within
         2%), each a fifth of the periods at least;
@@ -9,7 +9,9 @@ both:   both frequencies and both volumes;
         is a third of the right one (channel 1 alone, 1/4 across);
 filter: the left side, a 2216.8 Hz square wave of peak 18288 through the
         LED's low-pass filter: most samples between the two levels, the
-        frequency kept, the peak a little over (a Butterworth rings)."""
+        frequency kept, the peak a little over (a Butterworth rings);
+oneshot: the right side, the 2216.8 Hz square wave for 256 words (512
+        bytes at period 200: 28.9 ms) once, then silence."""
 import struct
 import sys
 
@@ -51,6 +53,19 @@ def main():
         top = max(sound)
         if not P64 < top < P64 * 1.1:
             bad.append('peak %d, expected a little over %d' % (top, P64))
+    elif mode == 'oneshot':
+        on = [i for i in range(n) if right[i]]
+        if not on:
+            print('silence')
+            return 1
+        ms = (on[-1] - on[0] + 1) * 1000 / rate
+        want = 512 * 200 * 1000 / 3546895
+        if abs(ms - want) > want / 10:
+            bad.append('%.1f ms of sound, expected %.1f' % (ms, want))
+        if share(freqs(right[on[0]:on[-1] + 1], rate), F1) < 0.8:
+            bad.append('the frequency is not %.1f Hz' % F1)
+        if n - on[-1] < rate // 50:
+            bad.append('no silence after it: the block repeats')
     else:
         if not any(right):
             print('silence')

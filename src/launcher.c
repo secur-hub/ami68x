@@ -314,6 +314,7 @@ static char logpath[PATH_MAX];
 static int exit_code;
 
 void launcher_exit_code(int code) { exit_code = code; }
+int launcher_logging(void) { return *logpath != 0; }
 
 static void report(void)
 {

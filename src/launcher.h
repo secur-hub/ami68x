@@ -33,6 +33,8 @@ void launcher_exit_code(int code);
  * started): the same, into .ami68x/whdload.log */
 void launcher_capture_game(void);
 void launcher_report(int code);
+/* what ami68x writes goes into a log (no console): 1 */
+int launcher_logging(void);
 
 /* every member of an LhA archive (also one inside a self-extracting .run)
  * into the host directory dir (main.c, ami68x -X): 0 = all, 10 = some not,

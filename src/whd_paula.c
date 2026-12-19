@@ -24,6 +24,7 @@
 #include "whd.h"
 #include "chip.h"
 #include "mem.h"
+#include "os.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -211,20 +212,29 @@ static uint32_t period(int n, int dma)
     return dma && per < 124 ? 124 : per;
 }
 
+/* DMA started on channel n: the first block, its location and length
+ * taken at once (Paula takes them within the line; a player then writes
+ * those of the block to repeat, often a silent word) */
+static void chan_start(int n)
+{
+    chan_t *c = &ch[n];
+    int mod = modulates(n);
+    c->on = 1;
+    c->modsel = 0;
+    reload(n);
+    next_word(n);
+    c->acc = 0;
+    if (mod) modulate(n, mod);
+}
+
 /* colour clocks go by on channel n */
 static void chan_run(int n, uint32_t cc)
 {
     chan_t *c = &ch[n];
     int on = dma_on(n);
     int mod = modulates(n);
-    if (on && !c->on) {                            /* DMA started: the first block */
-        c->on = 1;
-        c->modsel = 0;
-        reload(n);
-        next_word(n);
-        c->acc = 0;
-        if (mod) modulate(n, mod);
-    } else if (!on && c->on) {
+    if (on && !c->on) chan_start(n);                /* DMA started: the first block */
+    else if (!on && c->on) {
         c->on = 0;
         c->byte = 2;
     }
@@ -293,6 +303,13 @@ static void on_dat(int n, uint16_t v)
 
 void whd_paula_write(uint32_t reg, uint16_t v)
 {
+    /* DMACON: the sound so far, then the channels it starts take their
+     * block now, not when the time next goes on (after the CPU may have
+     * written the next block's location: the sample would never play) */
+    if (reg == 0x096 && R && (v & 0x020F)) {
+        whd_paula_run(whd_cycles());
+        for (int n = 0; n < 4; n++) if (dma_on(n) && !ch[n].on) chan_start(n);
+    }
     if (reg >= 0x0A0 && reg < 0x0E0 && (reg & 15) == 0x0A) on_dat((int)(reg - 0x0A0) / 16, v);
 }
 
@@ -309,10 +326,10 @@ void whd_paula_setup(void)
         else fprintf(stderr, "ami68x: cannot create %s\n", w);
     }
 #ifdef HAVE_SDL
-    if (!(mode && !strcmp(mode, "none")) && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
+    if (!(mode && !strcmp(mode, "none"))) {
         SDL_AudioSpec want = { 0 }, have;
         want.freq = 44100; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 1024; want.callback = host_cb;
-        dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);   /* SDL converts to the host's rate */
+        dev = host_audio_open(&want, &have, 0);   /* SDL converts to the host's rate */
         if (dev) {
             host_on = 1;
             if (have.samples) host_n = have.samples;

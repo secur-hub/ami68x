@@ -14,7 +14,7 @@
 #     tests/whd/blitpaula.s for M7 (the blitter's time, audio DMA, ports),
 #     a game's icon (M8: its tool types; from the Workbench and the Shell,
 #     with tests/whdicon.py and tests/whd/shellcmd.s),
-#     tests/whd/audio.s for Paula's ADKCON and filter (tests/wavmod.py),
+#     tests/whd/audio.s for Paula's ADKCON, filter and a one-shot sound effect (tests/wavmod.py),
 #     tests/whd/protect.s for resload_Protect* (the host's pages as the MMU),
 #     tests/whd/patch13.s for the patch list of a Slave made for WHDLoad 13,
 #     tests/whd/aga.s for the AGA chips (and display.s again with AGA),
@@ -206,7 +206,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o audio.slave audio.s >/dev/null); then
         echo "FAIL whd audio.s: vasm"; status=1
     else
-        for t in 1:per 2:vol 3:both 4:filter; do
+        for t in 1:per 2:vol 3:both 4:filter 5:oneshot; do
             n=${t%%:*}; m=${t#*:}
             rm -f "$W/a.wav"
             out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDWAV=a.wav AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload audio.slave Custom1=$n 2>&1); rc=$?
