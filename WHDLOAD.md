@@ -1478,6 +1478,16 @@ cicli della CPU (pochi: gli Slave di solito lo correggono). Monkey Island
 invece segue il VBL: più veloce è solo più fluido. Per questo si parte
 come un A500 e la scelta si fa gioco per gioco, una volta sola.
 
+**Nemmeno i giochi AGA** partono più veloci da soli: sono fatti per un
+A1200, ma Oscar AGA con `Turbo=2` (circa un A1200, 68020 a 14 MHz) fa
+la sua introduzione a ritmo doppio, e va bene come un A500; Zool AGA
+invece come un A500 perde immagini e vuole `Turbo`. **I giochi noti**
+partono alla velocità provata: un elenco in `src/whd_resload.c`
+(`known_games`), riconosciuti dal nome del file dello Slave (senza
+estensione) o da `ws_Name`, in minuscolo e senza spazi, `_` e `-`. Per
+ora `zoolaga` (Zool AGA): `Turbo`. Le opzioni e il file `.ami68x` del
+gioco valgono più dell'elenco.
+
 Test: `tests/whd/turbo.s` conta i fotogrammi con il VBL e i giri di un
 ciclo in 10 fotogrammi (44378 su un A500: 32 cicli a giro, più il VBL) e
 controlla che con `Custom1=N` siano N volte tanti, entro il 5 %. Con

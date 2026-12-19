@@ -1454,6 +1454,15 @@ Slaves usually fix that). Monkey Island instead follows the VBL: faster
 is only smoother. That is why it starts as an A500 and the choice is made
 game by game, once.
 
+**Not even AGA games** start faster by themselves: they were made for an
+A1200, but Oscar AGA with `Turbo=2` (about an A1200, a 68020 at 14 MHz)
+plays its introduction at twice the pace, and runs well as an A500; Zool
+AGA instead drops pictures as an A500 and wants `Turbo`. **Known games**
+start at the speed tried: a list in `src/whd_resload.c` (`known_games`),
+known by the Slave's file name (no extension) or `ws_Name`, in lower case
+and without spaces, `_` and `-`. For now `zoolaga` (Zool AGA): `Turbo`.
+The options and the game's `.ami68x` file count over the list.
+
 Test: `tests/whd/turbo.s` counts the frames with the VBL and the turns of
 a loop in 10 frames (44378 on an A500: 32 cycles a turn, plus the VBL)
 and checks that with `Custom1=N` they are N times as many, within 5 %.

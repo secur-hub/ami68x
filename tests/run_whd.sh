@@ -393,6 +393,17 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             else echo "FAIL whd turbo.s $name (exit $rc, expected $want)"; echo "$out"; status=1; fi
         done
         rm -f "$W/turbo.ami68x"
+        # a known game (known_games in whd_resload.c): ZoolAGA.Slave starts with Turbo; NoTurbo and its .ami68x file over it
+        cp "$W/turbo.slave" "$W/ZoolAGA.Slave"
+        for k in "known game ZoolAGA: Turbo|Custom1=4|0|" "known game, NoTurbo|NoTurbo|0|" "known game, ZoolAGA.ami68x Turbo=1||0|Turbo=1"; do
+            IFS='|'; set -- $k; unset IFS
+            name=$1; opts=$2; want=$3; prefs=$4
+            if [ -n "$prefs" ]; then echo "$prefs" > "$W/ZoolAGA.ami68x"; else rm -f "$W/ZoolAGA.ami68x"; fi
+            out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload ZoolAGA.Slave $opts 2>&1); rc=$?
+            if [ $rc = "$want" ]; then echo "ok   whd turbo.s $name (exit $rc)"
+            else echo "FAIL whd turbo.s $name (exit $rc, expected $want)"; echo "$out"; status=1; fi
+        done
+        rm -f "$W/ZoolAGA.ami68x" "$W/ZoolAGA.Slave"
     fi
     # SteadyColors: COLOR17 cycled for the pointer and used by the picture (Monkey Island);
     # the option, the game's .ami68x file, NoSteadyColors over it (frame 50 saved)

@@ -24,6 +24,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <strings.h>
 #include <time.h>
 #include <unistd.h>
@@ -686,6 +687,45 @@ static void game_prefs_path(char *out, size_t n)
     snprintf(out, n, "%.3800s/%.200s.ami68x", g_whd.slavedir, base);
 }
 
+/* Games known to want another CPU than an A500's, tried by hand: the
+ * speed they start with when no option and no .ami68x file of the game say
+ * otherwise. A game is known by its Slave's file name (no extension) or its
+ * ws_Name, in any case, spaces and underscores left out. Many games run
+ * faster with a faster CPU (Oscar AGA: its introduction at twice the pace
+ * with Turbo=2), so there is no rule by the chips: each one goes here
+ * after a try. */
+static const struct { const char *name; int turbo; } known_games[] = {
+    { "zoolaga", 4 },                       /* Zool AGA: at an A500's speed it drops frames */
+};
+
+/* s squeezed: lower case, no spaces, underscores or dashes */
+static void squeeze(char *out, size_t n, const char *s)
+{
+    size_t k = 0;
+    for (; s && *s && k + 1 < n; s++)
+        if (*s != ' ' && *s != '_' && *s != '-') out[k++] = (char)tolower((unsigned char)*s);
+    out[k] = 0;
+}
+
+static void known_game_turbo(void)
+{
+    whd_t *w = &g_whd;
+    if (w->turbo_opt) return;
+    char file[256], name[256];
+    snprintf(file, sizeof file, "%.255s", w->slavefile);
+    char *dot = strrchr(file, '.');
+    if (dot && dot != file) *dot = 0;
+    squeeze(file, sizeof file, file);
+    squeeze(name, sizeof name, w->s.name);
+    for (size_t i = 0; i < sizeof known_games / sizeof known_games[0]; i++)
+        if (!strcmp(file, known_games[i].name) || !strcmp(name, known_games[i].name)) {
+            w->turbo = known_games[i].turbo;
+            if (w->turbo > 1) w->turbo_fast = w->turbo;
+            if (w->trace) fprintf(stderr, "[whd] a known game: Turbo=%d\n", w->turbo);
+            return;
+        }
+}
+
 static void game_prefs_load(void)
 {
     whd_t *w = &g_whd;
@@ -895,7 +935,7 @@ int whd_run(int argc, char **argv)
         break;
     }
     w->quitkey = -1;
-    w->turbo = 1;                           /* an A500's 68000, unless Turbo or the game's .ami68x file says otherwise */
+    w->turbo = 1;                           /* an A500's 68000, unless Turbo, the game's .ami68x file or known_games say otherwise */
     w->filter = 4;                          /* super, and the game's picture over the whole window or screen, */
     w->fit = 2;                             /* unless Filter=, Fit= or whdload.prefs say otherwise */
 #ifdef _WIN32
@@ -1023,6 +1063,7 @@ int whd_run(int argc, char **argv)
     snprintf(w->slavedir, sizeof w->slavedir, "%s", full);
     *strrchr(w->slavedir, '/') = 0;
     if (!*w->slavedir) snprintf(w->slavedir, sizeof w->slavedir, "/");
+    known_game_turbo();
     game_prefs_load();
     video_prefs_load();
     if (data) join(w->data, sizeof w->data, w->slavedir, data);

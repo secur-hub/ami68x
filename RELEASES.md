@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.26
+
+### Italiano
+
+Novità:
+- WHDLoad: **Zool AGA parte da solo con la CPU 4 volte più veloce** (Turbo), senza toccare il pulsante CPU. ami68x ha ora un elenco di giochi provati che vogliono un'altra velocità; gli altri, anche quelli AGA come Oscar, partono come un A500, perché molti giochi vanno troppo veloci con una CPU più veloce. Il pulsante CPU, il tooltype `Turbo`/`NoTurbo` e la scelta salvata del gioco valgono più dell'elenco.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- WHDLoad: **Zool AGA starts by itself with the CPU 4 times as fast** (Turbo), without touching the CPU button. ami68x now has a list of tried games that want another speed; the others, AGA ones like Oscar too, start as an A500, because many games run too fast with a faster CPU. The CPU button, the `Turbo`/`NoTurbo` tool type and the game's saved choice count over the list.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.25
 
 ### Italiano
