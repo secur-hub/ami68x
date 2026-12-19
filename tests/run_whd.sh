@@ -530,7 +530,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
     if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o cd32pad.slave cd32pad.s >/dev/null); then
         echo "FAIL whd cd32pad.s: vasm"; status=1
     else
-        for k in "pad|82E0|1|0" "joystick|10|0|0" "joystick, not a pad|10|1|143"; do
+        for k in "pad|82E0|1|0" "joystick|10|0|0" "joystick, not those buttons|10|1|143"; do
             IFS='|'; set -- $k; unset IFS
             out=$(cd "$W" && AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDJOY=2:$2 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload cd32pad.slave Custom1=$3 2>&1); rc=$?
             if [ $rc = "$4" ]; then echo "ok   whd cd32pad.s $1 (exit $rc)"

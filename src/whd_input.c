@@ -10,8 +10,11 @@
  * the second button (those keys then do not reach the keyboard). The
  * directions in JOY1DAT as the hardware encodes them, fire on CIA-A PRA
  * bit 7, the second button on POTGOR's DATRY (bit 14).
- * A game controller on the host (or a joystick with 4 buttons or more) is a
- * CD32 pad: A red, B blue, X yellow, Y green, the shoulders reverse and
+ * Port 1 always answers as a CD32 pad (a pad is a two-button joystick
+ * until a program shifts its buttons out, and some games, Super Street
+ * Fighter II Turbo, read only that way): the fire button is red, the
+ * second one blue. A game controller on the host (or a joystick with 4
+ * buttons or more) has the pad's other buttons too: A red, B blue, X yellow, Y green, the shoulders reverse and
  * forward, Start play. Its seven buttons come out the way the pad sends
  * them: with POTGO driving pin 5 low (OUTRX set, DATRX clear) the pad
  * latches them, each rising edge of the fire line driven by CIA-A (DDRA
@@ -148,7 +151,7 @@ static uint16_t input_rd(uint32_t reg)
  * mode, latching its buttons */
 void whd_input_potgo(uint16_t v)
 {
-    int on = (bits & DJ_PAD) && (v & 0x2000) && !(v & 0x1000);
+    int on = (v & 0x2000) && !(v & 0x1000);
     if (on && !pad_on) {
         pad_k = 0;
         pad_bits = (bits & DJ_FIRE2 ? 1 : 0) | (bits & DJ_FIRE ? 2 : 0) | (bits & DJ_YELLOW ? 4 : 0)
@@ -157,6 +160,8 @@ void whd_input_potgo(uint16_t v)
     }
     pad_on = on;
 }
+
+int whd_input_pad_shift(void) { return pad_on; }
 
 /* CIA-A port A written: port 1's fire line, when driven, clocks the pad */
 void whd_input_ciaa(uint8_t pra, uint8_t ddra)

@@ -1151,6 +1151,15 @@ programs (lowlevel.library, the CD32 Slaves' `ReadJoypad.s`) tell a pad
 from a joystick. `resload_ReadJoyPort` gives `RJP_TYPE_GAMECTRL` with all
 seven buttons; without a pad, `RJP_TYPE_JOYSTK` as before.
 
+A plain joystick (or the JoyKeys keys) answers as a pad too when the
+program reads its buttons that way: fire is red, the second button blue.
+A real pad, until it is read that way, is a two-button joystick, so
+joystick games see no difference; some games, like Super Street Fighter II
+Turbo at the character choice, read only the pad, and before fire did not
+confirm. The CIA reads the pin's level: a pressed button pulls its line to
+zero even while the CIA drives it high. `resload_ReadJoyPort` stays
+`RJP_TYPE_JOYSTK` for the joystick.
+
 Not done: the sync signals (`HSSTRT`, `VSSTRT` and the others) have no
 effect, there is no monitor; NTSC lines are all 227 colour clocks long (on
 the chip 227 and 228 alternate).

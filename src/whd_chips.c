@@ -172,7 +172,12 @@ static uint8_t cia_rd(uint32_t ga)
     switch ((ga >> 8) & 15) {
     case 0: {
         uint8_t in = n == 0 ? (uint8_t)(0xFC & ~g_whd.fire) : 0xFF;   /* fire buttons, no disk */
-        return (uint8_t)((x->pra & x->ddra) | (in & ~x->ddra));
+        uint8_t v = (uint8_t)((x->pra & x->ddra) | (in & ~x->ddra));
+        /* a pressed button grounds its pin even while the CIA drives it
+         * high: the CIA reads the pin (games that poll a CD32 pad with
+         * the fire line an output still see a joystick's fire) */
+        if (n == 0) v &= (uint8_t)~(g_whd.fire & (whd_input_pad_shift() ? 0x40 : 0xC0));
+        return v;
     }
     case 1: return (uint8_t)((x->prb & x->ddrb) | (0xFF & ~x->ddrb));
     case 2: return x->ddra;

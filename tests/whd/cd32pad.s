@@ -1,12 +1,12 @@
 ; A WHDLoad Slave of ami68x's own for the CD32 pad (tests/run_whd.sh). The
 ; test holds buttons on port 1 from frame 2 (AMI68X_WHDJOY): with Custom1=1
 ; a pad with blue, yellow, forward and play pressed, with Custom1=0 a plain
-; joystick with its fire button. It reads port 1 the way the CD32 Slaves do
+; joystick with its fire button, which answers as a pad with red pressed. It reads port 1 the way the CD32 Slaves do
 ; (ReadJoypad.s in the WHDLoad dev package, written again here): POTGO
 ; drives pin 5 low, CIA-A clocks the fire line, POTGOR's DATRY gives the
 ; bits; ten bits tell a pad (the last two low) from a joystick, then seven
 ; give the buttons. Then resload_ReadJoyPort(1): RJP_TYPE_GAMECTRL with the
-; same buttons, or RJP_TYPE_JOYSTK with red. Built with vasm
+; same buttons, or for the joystick RJP_TYPE_JOYSTK with red. Built with vasm
 ; (vasmm68k_mot -Fhunkexe -nosym). It ends with TDREASON_OK, or a failed
 ; check with TDREASON_FAILMSG.
 
@@ -68,21 +68,18 @@ start	move.l	a0,a5			; A5 = resload
 	bsr	shift
 	and.w	#3,d0
 	lea	(t_detect,pc),a0
-	tst.l	d7
-	beq.s	.nopad
 	cmp.w	#3,d0
 	bne	fail
-	bra.s	.buttons
-.nopad	tst.w	d0
-	bne	fail
-	bra.s	.rjp
 
 	; the seven buttons, blue first, then the high bit
-.buttons
 	moveq	#8-1,d1
 	bsr	shift
 	lea	(t_buttons,pc),a0
-	cmp.w	#%10101010,d0		; blue, yellow, forward, play
+	move.w	#%01000000,d1		; the joystick: its fire button is red
+	tst.l	d7
+	beq.s	.cmp
+	move.w	#%10101010,d1		; blue, yellow, forward, play
+.cmp	cmp.w	d1,d0
 	bne	fail
 
 	; resload_ReadJoyPort

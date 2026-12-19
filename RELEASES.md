@@ -11,6 +11,7 @@ Novità:
 
 Correzioni:
 - WHDLoad: **Superfrog (CD32, AGA, ECS) si vede giusto**: prima il terreno era pieno di puntini colorati, mancavano erba e fiori e in fondo allo schermo compariva il cielo. Il copper ora ha i tempi del chip vero: con 5 o più bitplane i piani gli tolgono dei cicli di memoria, e alcuni giochi contano su questo per le loro attese.
+- WHDLoad: **in Super Street Fighter II Turbo il fuoco del joystick conferma il personaggio**. Nella scelta il gioco legge i comandi solo come un joypad CD32: ora il joystick emulato (e i tasti JoyKeys) risponde anche così, con il fuoco come tasto rosso e il secondo tasto come blu. Gli altri giochi non vedono differenze.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -21,6 +22,7 @@ New:
 
 Fixes:
 - WHDLoad: **Superfrog (CD32, AGA, ECS) looks right**: before, the ground was full of coloured dots, grass and flowers were missing and the sky showed at the bottom of the screen. The copper now has the real chip's timing: with 5 or more bitplanes the planes take memory cycles from it, and some games count on that for their waits.
+- WHDLoad: **in Super Street Fighter II Turbo the joystick's fire confirms the fighter**. At the choice the game reads the controls only as a CD32 pad: now the emulated joystick (and the JoyKeys keys) answers that way too, fire as the red button and the second button as blue. Other games see no difference.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 

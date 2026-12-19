@@ -1167,6 +1167,15 @@ reverse, play, poi un bit alto e bit bassi, che è come i programmi
 joypad da un joystick. `resload_ReadJoyPort` dà `RJP_TYPE_GAMECTRL` con
 tutti e sette i tasti; senza joypad, `RJP_TYPE_JOYSTK` come prima.
 
+Anche un joystick semplice (o i tasti JoyKeys) risponde come un joypad
+quando il programma ne legge i tasti: il fuoco è il rosso, il secondo tasto
+il blu. Un joypad vero, finché non lo si legge così, è un joystick a due
+tasti, quindi i giochi per joystick non vedono differenze; alcuni giochi,
+come Super Street Fighter II Turbo, nella scelta del personaggio leggono
+solo il joypad, e prima il fuoco non confermava. Il CIA legge il livello
+del pin: un tasto premuto porta a zero la sua linea anche mentre il CIA la
+pilota alta. `resload_ReadJoyPort` resta `RJP_TYPE_JOYSTK` per il joystick.
+
 Non fatti: i segnali di sincronismo (`HSSTRT`, `VSSTRT` e gli altri) non
 hanno effetto, non c'è un monitor; le righe NTSC sono tutte di 227 colour
 clock (sul chip si alternano 227 e 228).

@@ -212,6 +212,7 @@ uint32_t whd_cpu_hz(void);
 int whd_files_flush(void);                                   /* the end: the write cache's error, if any (whd_files.c) */
 int whd_find_ci(const char *path, char *out, size_t n);       /* a host path, case ignored in each part (whd_files.c) */
 void whd_input_potgo(uint16_t v);                            /* the CD32 pad (whd_input.c): POTGO written */
+int whd_input_pad_shift(void);                                /* the CD32 pad shifting its buttons out on pin 9 */
 void whd_input_ciaa(uint8_t pra, uint8_t ddra);              /* CIA-A port A written */                                   /* the 68000's clock: PAL 7093790, NTSC 7159090 */
 extern uint32_t g_whd_line_cc, g_whd_lines;                  /* the beam: colour clocks a line, lines this frame */
 void whd_paula_setup(void);                                  /* M7: Paula's audio DMA */
