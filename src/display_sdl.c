@@ -702,6 +702,8 @@ static int super_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
 /* HD: at the picture's own pixels (lores ones when every pixel is two
  * wide), a line a row, four times bigger with the edges rebuilt
  * (hd_scale.c); the GPU then scales it linearly where it goes */
+static int hd_stale = 1;                 /* another filter drew since: all the rows again */
+
 static int hd_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
 {
     int rpl = d->rpl, L = sr.h / rpl;
@@ -723,11 +725,30 @@ static int hd_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
         if (lores) for (int x = 0; x < bw; x++) t[x] = row[2 * x];
         else memcpy(t, row, (size_t)bw * 4);
     }
-    hd_scale(a, bw, L, o, a + nb);
     if (d->tex2 && d->t2target) { SDL_DestroyTexture(d->tex2); d->tex2 = NULL; }
     if (!tex2_get(d, W, H, 0)) return 0;
+    /* only the rows that changed since the last picture (most of a frame
+     * stays still: The Settlers), when the last picture is still there */
+    static uint32_t *prev, *po, *pa;
+    static size_t prevn;
+    static SDL_Texture *ptex;
+    static int pbw, pL;
+    int y0 = 0, y1 = L;
+    if (!hd_stale && prev && prevn >= nb && pbw == bw && pL == L && po == o && pa == a && ptex == d->tex2) {
+        while (y0 < L && !memcmp(prev + (size_t)y0 * bw, a + (size_t)y0 * bw, (size_t)bw * 4)) y0++;
+        if (y0 == L) return 1;                     /* the same picture */
+        while (y1 > y0 && !memcmp(prev + (size_t)(y1 - 1) * bw, a + (size_t)(y1 - 1) * bw, (size_t)bw * 4)) y1--;
+        y0 = y0 - 4 < 0 ? 0 : y0 - 4;              /* a row's output reads four rows around it */
+        y1 = y1 + 4 > L ? L : y1 + 4;
+    }
+    if (prevn < nb) { free(prev); prev = malloc(nb * 4); prevn = prev ? nb : 0; }
+    if (prev) memcpy(prev, a, nb * 4);
+    hd_stale = 0;
+    pbw = bw; pL = L; po = o; pa = a; ptex = d->tex2;
+    hd_scale(a, bw, L, o, a + nb, y0, y1);
     SDL_SetTextureScaleMode(d->tex2, SDL_ScaleModeLinear);
-    SDL_UpdateTexture(d->tex2, NULL, o, W * 4);
+    SDL_Rect r = { 0, y0 * 4, W, (y1 - y0) * 4 };
+    SDL_UpdateTexture(d->tex2, &r, o + (size_t)y0 * 4 * W, W * 4);
     return 1;
 }
 
@@ -735,6 +756,7 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
     if (!d) return 1;
     if (d->ren) {                                /* disp_vsync: a texture, scaled into the window */
+        if (d->filter != DISP_HD) hd_stale = 1;
         if (!d->tex || d->tw != w || d->th != h) {
             if (d->tex) SDL_DestroyTexture(d->tex);
             d->tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);

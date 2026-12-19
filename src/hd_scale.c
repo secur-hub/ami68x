@@ -162,12 +162,12 @@ static pthread_mutex_t hmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t hgo = PTHREAD_COND_INITIALIZER, hdone = PTHREAD_COND_INITIALIZER;
 static int nthreads = -1, pending;
 static unsigned gen;
-static struct { const uint32_t *m, *p; int w, h; uint32_t *o; } job;
+static struct { const uint32_t *m, *p; int w, h, ya, yb; uint32_t *o; } job;
 
 static void band(int k, int *y0, int *y1)
 {
-    *y0 = job.h * k / nthreads;
-    *y1 = job.h * (k + 1) / nthreads;
+    *y0 = job.ya + (job.yb - job.ya) * k / nthreads;
+    *y1 = job.ya + (job.yb - job.ya) * (k + 1) / nthreads;
 }
 
 static void *worker(void *arg)
@@ -210,12 +210,12 @@ static void start_pool(void)
     }
 }
 
-static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o)
+static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o, int ya, int yb)
 {
     if (nthreads < 0) start_pool();
-    if (nthreads <= 1 || h < 32) { hd_rows(m, p, w, h, o, 0, h); return; }
+    if (nthreads <= 1 || yb - ya < 32) { hd_rows(m, p, w, h, o, ya, yb); return; }
     pthread_mutex_lock(&hmx);
-    job.m = m; job.p = p; job.w = w; job.h = h; job.o = o;
+    job.m = m; job.p = p; job.w = w; job.h = h; job.ya = ya; job.yb = yb; job.o = o;
     pending = nthreads - 1;
     gen++;
     pthread_cond_broadcast(&hgo);
@@ -228,18 +228,24 @@ static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_
     pthread_mutex_unlock(&hmx);
 }
 #else
-static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o) { hd_rows(m, p, w, h, o, 0, h); }
+static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o, int ya, int yb) { hd_rows(m, p, w, h, o, ya, yb); }
 #endif
 
-void hd_scale(const uint32_t *a, int w, int h, uint32_t *o, uint32_t *work)
+void hd_scale(const uint32_t *a, int w, int h, uint32_t *o, uint32_t *work, int y0, int y1)
 {
     if (!cov_done) cov_make();
     size_t n = (size_t)w * h;
     uint32_t *m = work, *p = work + n;                 /* m: the dithering melted; p: YUV */
-    memcpy(m, a, n * 4);
-    for (size_t i = 0; i < n; i++) p[i] = yuv(a[i]);
+    if (y0 < 0) y0 = 0;
+    if (y1 > h) y1 = h;
+    if (y0 >= y1) return;
+    /* the rows y0..y1 read the melted picture two rows around them */
+    int r0 = y0 - 2 < 0 ? 0 : y0 - 2, r1 = y1 + 2 > h ? h : y1 + 2;
+    size_t i0 = (size_t)r0 * w, i1 = (size_t)r1 * w;
+    memcpy(m + i0, a + i0, (i1 - i0) * 4);
+    for (size_t i = i0; i < i1; i++) p[i] = yuv(a[i]);
 #define A(x, y) a[(size_t)(y) * w + (x)]
-    for (int y = 2; y < h - 2; y++)
+    for (int y = r0 < 2 ? 2 : r0; y < h - 2 && y < r1; y++)
         for (int x = 2; x < w - 2; x++) {
             uint32_t C = A(x, y), Lf = A(x - 1, y), Rt = A(x + 1, y), U = A(x, y - 1), D = A(x, y + 1);
             uint32_t c = C;
@@ -255,5 +261,5 @@ void hd_scale(const uint32_t *a, int w, int h, uint32_t *o, uint32_t *work)
             if (c != C) m[(size_t)y * w + x] = mix2(C, c);
         }
 #undef A
-    all_rows(m, p, w, h, o);
+    all_rows(m, p, w, h, o, y0, y1);
 }

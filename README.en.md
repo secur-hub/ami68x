@@ -1021,11 +1021,12 @@ with frequencies computed from graphics.library's `MonitorSpec`s).
 **The Workbench's resolution.** On ami68x the Workbench is the PC's
 desktop, so the resolution chosen in ScreenMode says how big an Amiga pixel
 is on the monitor, as changing the resolution does on an Amiga: the
-desktop's width over the one chosen (on a 1920 desktop: 640 gives pixels 3
-times bigger, 800 or 1024 twice, as with no preference, 1280 or more 1:1),
-with at least 200 lines. IPrefs applies it at the start, before the
-Workbench opens; saved with windows already open, it applies from the next
-start (a message says so). The number of colours applies at once.
+biggest pixels with which the width chosen still fits the desktop (on a 1920
+desktop: 640 gives pixels 3 times bigger and bigger text, 800 twice, as with
+no preference, 1024 or more 1:1, smaller text), with at least 200 lines.
+IPrefs applies it at the start, before the Workbench opens; saved with
+windows already open, a message offers to restart ami68x at once. The
+number of colours applies at once.
 
 AmigaOS remains Cloanto's: the script contains nothing of theirs and the resulting
 HDF is for personal use.

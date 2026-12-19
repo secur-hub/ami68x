@@ -2,6 +2,26 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.31
+
+### Italiano
+
+Correzioni:
+- WHDLoad: **il filtro HD non rallenta più il suono in The Settlers** (e negli altri giochi con molte parti ferme). Il filtro rifà ora solo le righe dello schermo che cambiano da un quadro all'altro: in The Settlers usa circa metà del tempo di prima, meno del filtro super, con un'immagine identica.
+- WHDLoad: **un clic veloce del mouse non si perde più**. Se il pulsante veniva premuto e rilasciato fra due quadri il gioco non lo vedeva: ora resta premuto almeno un quadro. In The Settlers il pulsante destro (bandierine, edifici) risponde anche ai clic rapidi.
+- Workbench: **la risoluzione di ScreenMode cambia davvero la grandezza delle scritte**. Prima 800 e 1024 su un desktop di 1920 davano la stessa grandezza di sempre; ora 1024 o più dà pixel 1:1 (scritte più piccole, più spazio) e 640 pixel 3 volte più grandi. Salvata con le finestre aperte, un messaggio offre «Riavvia ora».
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- WHDLoad: **the HD filter no longer slows the sound down in The Settlers** (and other games with much of the screen still). The filter now redoes only the screen's rows that change from one frame to the next: in The Settlers it takes about half the time it did, less than the super filter, with the same picture.
+- WHDLoad: **a quick mouse click is no longer lost**. A button pressed and released between two frames went unseen by the game: now it stays down for at least a frame. In The Settlers the right button (flags, buildings) answers quick clicks too.
+- Workbench: **ScreenMode's resolution really changes the size of the text**. Before, 800 and 1024 on a 1920 desktop gave the usual size; now 1024 or more gives 1:1 pixels (smaller text, more room) and 640 pixels 3 times bigger. Saved with windows open, a message offers "Restart now".
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.30
 
 ### Italiano

@@ -728,18 +728,22 @@ static void wb_screen_size(int w, int h)
     disp_desktop_size(&dw, &dh);
     dw *= g_disp_scale; dh *= g_disp_scale;            /* the desktop in its own pixels */
     if (dw < 640 || dh < 400) return;
-    int s = (int)((double)dw / w + 0.4);
+    /* the biggest pixels with which the mode's width still fits the
+     * desktop: a mode wider than the desktop's half, pixels as the PC's */
+    int s = dw / w;
     while (s > 1 && dh / s < 200) s--;
     if (s < 1) s = 1;
     if (s == g_disp_scale) return;
     for (int i = 0; i < MAXWIN; i++)
-        if (wins[i]) {                                 /* windows open: from the next start */
+        if (wins[i]) {                                 /* windows open: a new start */
             if (!told) {
-                const char *ok = "OK";
+                int it = host_italian();
+                const char *b[2] = { it ? "Riavvia ora" : "Restart now", it ? "Pi\xF9 tardi" : "Later" };
                 told = 1;
-                disp_message_box("ScreenMode", host_italian()
-                    ? "La nuova risoluzione del Workbench vale dal prossimo avvio."
-                    : "The Workbench's new resolution applies from the next start.", &ok, 1);
+                if (disp_message_box("ScreenMode", it
+                        ? "La nuova risoluzione del Workbench vale dal prossimo avvio di ami68x."
+                        : "The Workbench's new resolution applies from ami68x's next start.", b, 2) == 0)
+                    os_restart();
             }
             return;
         }

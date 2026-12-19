@@ -1019,12 +1019,13 @@ con le frequenze calcolate dai `MonitorSpec` di graphics.library).
 
 **La risoluzione del Workbench.** In ami68x il Workbench è il desktop del
 PC, quindi la risoluzione scelta in ScreenMode dice quanto è grande un pixel
-dell'Amiga sul monitor, come cambiare risoluzione su un Amiga: la larghezza
-del desktop divisa per quella scelta (su un desktop di 1920: 640 dà pixel
-3 volte più grandi, 800 o 1024 2 volte, come senza preferenza, 1280 o più
-1:1), con almeno 200 righe. IPrefs la applica all'avvio, prima che si apra
-il Workbench; salvata con le finestre già aperte, vale dal prossimo avvio
-(un messaggio lo dice). Il numero di colori si applica subito.
+dell'Amiga sul monitor, come cambiare risoluzione su un Amiga: i pixel più
+grandi con cui la larghezza scelta sta ancora nel desktop (su un desktop di
+1920: 640 dà pixel 3 volte più grandi e scritte più grandi, 800 2 volte, come
+senza preferenza, 1024 o più 1:1, scritte più piccole), con almeno 200 righe.
+IPrefs la applica all'avvio, prima che si apra il Workbench; salvata con le
+finestre già aperte, un messaggio offre di riavviare ami68x subito. Il numero
+di colori si applica subito.
 
 AmigaOS resta di Cloanto: lo script non contiene nulla di suo e l'HDF che
 ne esce è per uso personale.

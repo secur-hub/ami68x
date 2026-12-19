@@ -4,6 +4,7 @@
  * system natively: library calls go to C implementations of exec, dos,
  * utility and the math libraries instead of an emulated Amiga. */
 #define _GNU_SOURCE
+#include "util.h"
 #include "os.h"
 #include "lha.h"
 #include "whd.h"
@@ -28,6 +29,23 @@ __attribute__((noreturn)) void os_exit(int code)
     exec_linger_for("Workbench", code);   /* after LoadWB: on until the Workbench quits */
     exec_linger_for("Shell Process", code);   /* after NewShell: on until that Shell ends */
     os_shutdown(code);
+}
+
+static int main_argc;
+static char **main_argv;
+static char main_cwd[1024];
+
+static void restart_now(void)
+{
+    host_spawn_self((const char *const *)main_argv + 1, main_argc - 1, main_cwd[0] ? main_cwd : NULL);
+}
+
+/* ami68x again, with the same arguments, once this one has closed its
+ * files (the Workbench's new resolution, from ScreenMode) */
+__attribute__((noreturn)) void os_restart(void)
+{
+    atexit(restart_now);
+    os_shutdown(0);
 }
 
 __attribute__((noreturn)) void os_shutdown(int code)
@@ -348,6 +366,8 @@ int host_extract_lha(const char *arcpath, const char *dir, int quiet)
 
 int main(int argc, char **argv)
 {
+    main_argc = argc; main_argv = argv;
+    if (!getcwd(main_cwd, sizeof main_cwd)) main_cwd[0] = 0;
 #ifdef _WIN32
     win_init();
 #endif

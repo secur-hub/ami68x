@@ -42,6 +42,7 @@ static int mx, my;                      /* mouse counters */
 static int fx, fy;                      /* host pixels not counted yet */
 static int lx = -1, ly = -1;            /* last host position */
 static int mb;                          /* mouse buttons: 1 left, 2 right, 4 middle */
+static int mb_new, mb_up, mb_late;          /* pressed since the last frame; released before it saw them */
 static int kj;                          /* JoyKeys: DJ_* bits from the keyboard */
 static int sj = -1;                     /* scripted joystick (tests), -1 none */
 static int bits;                        /* port 1 now: DJ_* */
@@ -74,7 +75,11 @@ int whd_input_event(const void *ev)
         return 1;
     case DE_BUTTON: {
         int b = e->button == 1 ? 1 : e->button == 3 ? 2 : 4;
-        if (e->down) mb |= b; else mb &= ~b;
+        /* a quick click, down and up between two frames: the program
+         * still sees the button for one frame (The Settlers' right click) */
+        if (e->down) { mb |= b; mb_new |= b; mb_up &= ~b; }
+        else if (mb_new & b) mb_up |= b;
+        else mb &= ~b;
         return 1;
     }
     case DE_KEY: {
@@ -104,6 +109,7 @@ void whd_input_frame(uint64_t frame)
         else { mx += script[spos].a; my += script[spos].b; mb = script[spos].c; }
         spos++;
     }
+    mb &= ~mb_late; mb_late = 0;
     bits = disp_joy() | kj | (sj > 0 ? sj : 0);
     g_whd.fire = (uint8_t)((mb & 1 ? 0x40 : 0) | (bits & DJ_FIRE ? 0x80 : 0));
     uint32_t j = 0;
@@ -122,6 +128,7 @@ void whd_input_frame(uint64_t frame)
     g_whd.joy[1] = j;
     g_whd.joy[0] = (mb & 1 ? RJ_RED : 0) | (mb & 2 ? RJ_BLUE : 0) | (mb & 4 ? RJ_YELLOW : 0);
     g_whd.mouse = (uint16_t)((my & 0xFF) << 8 | (mx & 0xFF));
+    mb_late = mb_up; mb_up = 0; mb_new = 0;
 }
 
 static uint16_t input_rd(uint32_t reg)
