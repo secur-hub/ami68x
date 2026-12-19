@@ -2,17 +2,17 @@ ami68x for 64-bit Windows (Intel/AMD).
 
 **ami68x-windows.zip** contains:
 - `ami68x.exe`: a single file, nothing to install (SDL2 and libpng are built in, it uses only system DLLs)
-- `ami68xw.exe`: for the double click, it starts ami68x.exe without the console window
+- `ami68x.com`: for the Command Prompt and PowerShell (type `ami68x` with no `.exe`)
 - `libs/workbench.library`: version 40.5 from Cloanto, offered as a free download at [amigaforever.com](https://www.amigaforever.com/classic/download/); the rights remain with Cloanto
 - `README.txt`: instructions (in Italian `LEGGIMI.txt`)
 
 From the Command Prompt or from PowerShell, in the folder of `ami68x.exe`:
 
 ```
-ami68x.exe amiga_program [arguments...]
-ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
-ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
-ami68x.exe --whdload Games\OscarAGA\OscarAGA.Slave
+ami68x amiga_program [arguments...]
+ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+ami68x -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+ami68x --whdload Games\OscarAGA\OscarAGA.Slave
 ```
 
 The Workbench floppy (ADF) is not included: you need your own.

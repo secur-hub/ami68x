@@ -2,17 +2,17 @@ ami68x per Windows a 64 bit (Intel/AMD).
 
 **ami68x-windows.zip** contiene:
 - `ami68x.exe`: un file unico, niente da installare (SDL2 e libpng sono dentro, usa solo DLL di sistema)
-- `ami68xw.exe`: per il doppio clic, avvia ami68x.exe senza la finestra della console
+- `ami68x.com`: per il Prompt dei comandi e PowerShell (scrivi `ami68x` senza `.exe`)
 - `libs/workbench.library`: la 40.5 di Cloanto, offerta in download gratuito su [amigaforever.com](https://www.amigaforever.com/classic/download/); i diritti restano di Cloanto
 - `LEGGIMI.txt`: istruzioni (in inglese `README.txt`)
 
 Dal Prompt dei comandi o da PowerShell, nella cartella di `ami68x.exe`:
 
 ```
-ami68x.exe programma_amiga [argomenti...]
-ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
-ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
-ami68x.exe --whdload Giochi\OscarAGA\OscarAGA.Slave
+ami68x programma_amiga [argomenti...]
+ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+ami68x -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+ami68x --whdload Giochi\OscarAGA\OscarAGA.Slave
 ```
 
 Il dischetto Workbench (ADF) non è incluso: serve il proprio.

@@ -4,11 +4,12 @@ ami68x for Windows (64-bit, Intel/AMD)
 ami68x runs Amiga 68k programs by translating them into Intel code and
 reimplementing AmigaOS: every Amiga window becomes a Windows window.
 ami68x.exe is a single file: there is nothing to install (SDL2 is built in).
-ami68xw.exe is for the double click: it starts ami68x.exe without the black
-console window (keep them in the same folder). ami68x.exe is for the
-Command Prompt and PowerShell.
+It opens no black console window. From the Command Prompt and PowerShell
+you type "ami68x" (in PowerShell ".\ami68x"), with no ".exe": that runs
+ami68x.com, which makes the prompt wait and shows what it writes there
+(keep the two in the same folder).
 
-The easiest way: double-click ami68xw.exe. The first time the "ami68x
+The easiest way: double-click ami68x.exe. The first time the "ami68x
 settings" window opens: choose the Workbench disk (your wb31.hdf, or the
 Workbench.adf floppy), if you like the Work: folder, the Kickstart ROMs
 folder, the icons and how the games look, then "Start the Workbench".
@@ -44,13 +45,13 @@ ami68x, Always. Files can also be dropped onto the icon of ami68x.exe.
     open until a key is pressed.
 
 With arguments, use it from the Command Prompt or from PowerShell, in the
-folder of ami68x.exe:
+folder of ami68x.exe (in PowerShell type .\ami68x instead of ami68x):
 
-  ami68x.exe amiga_program [arguments...]
+  ami68x amiga_program [arguments...]
 
 The real Workbench 3.1, from the Workbench floppy (ADF) that you own:
 
-  ami68x.exe -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
+  ami68x -L workbench.library -A LIBS=libs -M DF0=Workbench.adf DF0:C/LoadWB
 
   Double-click the icons to open drawers and launch programs (Shell,
   MultiView, Clock...); icons can be dragged with the mouse. Amiga
@@ -89,7 +90,7 @@ Amiga Forever), with freeware programs from Aminet and the Workbench in
 Italian: you need Python 3 (python.org), then
 
   py tools\crea-hdf-wb31.py --adf C:\folder\with\the\adfs --out wb31.hdf
-  ami68x.exe -M DH0=wb31.hdf DH0:
+  ami68x -M DH0=wb31.hdf DH0:
 
   The script runs the original Installer (pressing its buttons by
   itself; with --interattivo you press them), downloads Directory Opus 5,
@@ -106,21 +107,21 @@ Italian: you need Python 3 (python.org), then
   It also puts the NewIcons and GlowIcons icon sets in DH0:Icone, where
   -I finds them by itself:
 
-  ami68x.exe -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:
+  ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:
   The HDF contains AmigaOS, which belongs to Cloanto: it is for personal use.
 
 The AmigaOS 3.1 commands from the floppy:
 
-  ami68x.exe -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
-  ami68x.exe -M DF0=Workbench.adf DF0:C/Info
+  ami68x -M DF0=Workbench.adf DF0:C/Dir DF0: ALL
+  ami68x -M DF0=Workbench.adf DF0:C/Info
 
 Games and demos installed with WHDLoad (the directory with the Slave, the
 data and the icon, as the installs from whdload.de): they start without
 WHDLoad, which is not needed and not included; the Amiga's chips are
 emulated for them.
 
-  ami68x.exe --whdload Games\OscarAGA\OscarAGA.Slave
-  ami68x.exe --whdload Games\OscarAGA\OscarAGA.info
+  ami68x --whdload Games\OscarAGA\OscarAGA.Slave
+  ami68x --whdload Games\OscarAGA\OscarAGA.info
   (the icon's tool types are the options)
 
   Or a double click on the game's icon from the Workbench, on an HDF too.
@@ -189,7 +190,7 @@ NewIcons46.lha is NewIcons 4.6 by the NewIcons Team (Eric Sauvageau, Phil
 Vedovatti), exactly as downloaded from Aminet (util/wb/NewIcons46.lha):
 freeware, freely distributable as an intact archive: it is included as is.
 With
-  ami68x.exe -M DH0=wb31.hdf -I NewIcons46.lha DH0:
+  ami68x -M DH0=wb31.hdf -I NewIcons46.lha DH0:
 all the Workbench icons are replaced by those of the set. The GlowIcons
 set (StandardGlowIcons) is not included: it can be downloaded from Aminet
 (pix/gicon), or tools\crea-hdf-wb31.py puts it in the HDF.

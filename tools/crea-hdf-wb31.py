@@ -171,7 +171,7 @@ class Ami:
 
 
 def find_ami68x(given):
-    names = ["ami68x.exe", "ami68x"] if os.name == "nt" else ["ami68x"]
+    names = ["ami68x.com", "ami68x.exe", "ami68x"] if os.name == "nt" else ["ami68x"]
     cands = [given] if given else [os.path.join(ROOT, n) for n in names] + [shutil.which("ami68x")]
     for c in cands:
         if c and os.path.isfile(c):

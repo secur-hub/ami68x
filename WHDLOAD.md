@@ -808,11 +808,11 @@ con `LoadSeg`, la Shell, `ami68x -w WHDLoad`) riceve un piccolo programma
 di ami68x che avvia un altro ami68x sull'host, con `--whdload` sull'icona
 (dal Workbench) o sugli argomenti (dalla Shell, dove i nomi Amiga con un
 dispositivo diventano percorsi dell'host). Quell'ami68x ha una macchina per
-sé, come WHDLoad prende l'Amiga; il Workbench resta aperto. Su Windows,
-se il primo ami68x non ha una console (partito con un doppio clic), il
-secondo parte senza finestra di console (`CREATE_NO_WINDOW`): i suoi
-messaggi vanno in `%USERPROFILE%\.ami68x\whdload.log` e, se il gioco si
-ferma con un errore, una finestra ne mostra le ultime righe. Prima si
+sé, come WHDLoad prende l'Amiga; il Workbench resta aperto. Su Windows
+`ami68x.exe` non ha una console sua, e il secondo non apre nessuna finestra
+di console: senza una console da cui è partito, i suoi messaggi vanno in
+`%USERPROFILE%\.ami68x\whdload.log` e, se il gioco si ferma con un errore,
+una finestra ne mostra le ultime righe. Prima si
 apriva una console vuota dietro il gioco, e chiuderla chiudeva il gioco.
 Dopo un errore del programma (Access Fault, eccezione, STOP senza
 interrupt), sotto i registri il log ha anche le righe `  # ` (che la

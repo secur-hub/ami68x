@@ -63,6 +63,8 @@ void win_fault_handler(void (*fn)(uintptr_t addr, uintptr_t pc));
 /* tried first: 1 = the access was done (*rip moved on), go on */
 void win_mmio_handler(int (*fn)(uintptr_t addr, uint64_t *rip, uint64_t *const regs[16]));
 void win_init(void);
+void win_console_streams(void);   /* stdio on the console ami68x has now */
+int  win_console_new(void);       /* a console window of its own, if it has none: 1 = made */
 
 #endif
 #endif

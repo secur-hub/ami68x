@@ -6,6 +6,7 @@
 #undef rename
 #include <windows.h>
 #include <conio.h>
+#include <io.h>
 #include <errno.h>
 #include <string.h>
 #include "win/sys/mman.h"
@@ -234,9 +235,43 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS *ep)
 void win_fault_handler(void (*fn)(uintptr_t, uintptr_t)) { fault_fn = fn; AddVectoredExceptionHandler(1, on_fault); }
 void win_mmio_handler(int (*fn)(uintptr_t, uint64_t *, uint64_t *const[16])) { mmio_fn = fn; }
 
+/* stdin, stdout and stderr on the console ami68x has now, where they go
+ * nowhere (a Windows program gets no handles of its own); a pipe or a file
+ * given to it stays */
+static void reopen(FILE *f, int fd, DWORD which, const char *dev, const char *mode)
+{
+    DWORD t = GetFileType(GetStdHandle(which));
+    if (t != FILE_TYPE_UNKNOWN && t != FILE_TYPE_CHAR) return;
+    if (!freopen(dev, mode, f)) return;
+    if (_fileno(f) != fd) _dup2(_fileno(f), fd);  /* the Amiga's Input()/Output() use the descriptors 0, 1, 2 */
+    SetStdHandle(which, (HANDLE)_get_osfhandle(fd));
+}
+
+void win_console_streams(void)
+{
+    reopen(stdin, 0, STD_INPUT_HANDLE, "CONIN$", "rb");
+    reopen(stdout, 1, STD_OUTPUT_HANDLE, "CONOUT$", "wb");
+    reopen(stderr, 2, STD_ERROR_HANDLE, "CONOUT$", "wb");
+    setvbuf(stderr, NULL, _IONBF, 0);
+}
+
+/* ami68x.exe is a Windows program, with no console of its own: a double
+ * click, a file opened with it and a game from the Workbench open no
+ * console window. Started from the Command Prompt or PowerShell (or by
+ * ami68x.com, which waits for it there), it writes and reads in theirs */
+int win_console_new(void)
+{
+    DWORD t = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+    if (GetConsoleWindow() || t != FILE_TYPE_UNKNOWN) return 0;   /* a console, a pipe or a file: it has somewhere to write */
+    if (!AllocConsole()) return 0;
+    win_console_streams();
+    return 1;
+}
+
 void win_init(void)
 {
     _fmode = _O_BINARY;                               /* Amiga files are bytes: no CR/LF translation */
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) win_console_streams();
     SetConsoleOutputCP(CP_UTF8);                      /* ami68x writes the Amiga's Latin-1 as UTF-8 */
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD mode;

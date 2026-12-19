@@ -25,6 +25,8 @@ ifneq ($(PNG_WIN),)
 CFLAGS += -DHAVE_PNG -I$(PNG_WIN)/include
 PNG_LIBS_WIN = -L$(PNG_WIN)/lib -lpng16 -lz
 endif
+# a Windows program, with no console of its own (win32.c: win_init)
+LDFLAGS += -mwindows
 LDLIBS  = -static -L$(SDL2_WIN)/lib -lSDL2 $(PNG_LIBS_WIN) -lm -lpthread -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 \
           -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -lcomdlg32 -ldinput8
 else
@@ -58,7 +60,7 @@ endif
 all: $(EXE)
 
 $(EXE): $(OBJ)
-	$(CC) $(CFLAGS) -o $@ $(OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -70,11 +72,11 @@ $(BUILD):
 $(BUILD)/ami68x_res.o: src/win/ami68x.rc dist/windows/ami68x.ico | $(BUILD)
 	x86_64-w64-mingw32-windres $< -O coff -o $@
 
-# ami68xw.exe: the double click with no console window (src/win/ami68xw.c)
+# ami68x.com: for the Command Prompt and PowerShell, which wait for it (src/win/ami68xcom.c)
 ifeq ($(WIN),1)
-all: ami68xw.exe
-ami68xw.exe: src/win/ami68xw.c $(BUILD)/ami68x_res.o
-	$(CC) -O2 -s -Wall -Wextra -mwindows -o $@ $^ -lshell32
+all: ami68x.com
+ami68x.com: src/win/ami68xcom.c $(BUILD)/ami68x_res.o
+	$(CC) -O2 -s -Wall -Wextra -mconsole -o $@ $^
 endif
 
 # ami68x.exe for Windows: needs gcc-mingw-w64-x86-64 and SDL2's mingw package
@@ -116,7 +118,7 @@ lvo:
 	python3 tools/gen_lvo.py > src/lvo_tables.c
 
 clean:
-	rm -rf build build-win ami68x ami68x.exe ami68xw.exe tests/cputest tests/jittest tests/lhatest
+	rm -rf build build-win ami68x ami68x.exe ami68x.com tests/cputest tests/jittest tests/lhatest
 
 -include $(OBJ:.o=.d)
 

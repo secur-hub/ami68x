@@ -2,6 +2,24 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.25
+
+### Italiano
+
+Correzioni:
+- Windows: **ami68x.exe non apre più nessuna finestra nera di console**, né con il doppio clic, né aprendo un HDF, un ADF o un gioco, né dai giochi del Workbench: ora è un programma Windows. ami68xw.exe della v0.2.24 non serve più (le associazioni tornano da sole ad ami68x.exe). Dal Prompt dei comandi e da PowerShell scrivi `ami68x` (in PowerShell `.\ami68x`) senza `.exe`: parte il nuovo ami68x.com, che fa aspettare il Prompt e mostra lì cosa scrive.
+- Un gioco aperto da Esplora file parte anche se la cartella Work: delle impostazioni non c'è più.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- Windows: **ami68x.exe no longer opens any black console window**, not with the double click, not when opening an HDF, an ADF or a game, not from the Workbench's games: it is now a Windows program. v0.2.24's ami68xw.exe is no longer needed (the associations go back to ami68x.exe by themselves). From the Command Prompt and PowerShell type `ami68x` (in PowerShell `.\ami68x`) with no `.exe`: that runs the new ami68x.com, which makes the prompt wait and shows what it writes there.
+- A game opened from File Explorer starts even when the settings' Work: folder is gone.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.24
 
 ### Italiano

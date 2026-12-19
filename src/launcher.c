@@ -161,11 +161,12 @@ static char disk[MAXDISKS][PATH_MAX], diskarg[MAXDISKS][PATH_MAX + 8];
 static int ndisks;
 
 /* the Work: folder as the current directory, the Kickstarts for the games;
- * 0 = done, else a message in err */
-static int place(const lprefs_t *p, char *err, size_t errn)
+ * 0 = done, else a message in err. A game does not need Work: (its files
+ * are next to its Slave): a Work: folder that is gone does not stop it */
+static int place(const lprefs_t *p, char *err, size_t errn, int game)
 {
     const char *work = *p->work ? p->work : exedir;
-    if (chdir(work) != 0) {
+    if (chdir(work) != 0 && !game) {
         snprintf(err, errn, T("Non riesco ad aprire la cartella Work: %s", "Cannot open the Work: folder %s"), work);
         return -1;
     }
@@ -216,7 +217,7 @@ static int build_wb_from(const lprefs_t *p, const char *wb, char *argv0, int *ar
                                     "The ADF floppy needs libs/workbench.library next to ami68x"));
         return -1;
     }
-    if (place(p, err, errn)) return -1;
+    if (place(p, err, errn, 0)) return -1;
     int n = 0;
     nargv[n++] = argv0;
     if (adf) {
@@ -253,7 +254,7 @@ static int build_game(const lprefs_t *p, const char *slave, char *argv0, int *ar
 {
     if (!is_file(slave)) { snprintf(err, errn, T("Non trovo %s", "%s not found"), slave); return -1; }
     snprintf(nbuf[3], sizeof nbuf[3], "%s", slave);
-    if (place(p, err, errn)) return -1;
+    if (place(p, err, errn, 1)) return -1;
     nargv[0] = argv0;
     nargv[1] = "--whdload";
     nargv[2] = nbuf[3];
@@ -615,16 +616,6 @@ static void exe_path(char *out, DWORD n)
     if (!l || l >= n) out[0] = 0;
 }
 
-/* what the double click starts: ami68xw.exe next to this ami68x.exe, which
- * starts it with no console window (src/win/ami68xw.c); else this one */
-static void open_path(char *out, DWORD n)
-{
-    exe_path(out, n);
-    char *b = strrchr(out, '\\'), w[MAX_PATH];
-    if (!b || snprintf(w, sizeof w, "%.*s\\ami68xw.exe", (int)(b - out), out) >= (int)sizeof w) return;
-    if (GetFileAttributesA(w) != INVALID_FILE_ATTRIBUTES) snprintf(out, n, "%s", w);
-}
-
 static int reg_set(const char *key, const char *name, const char *val)
 {
     HKEY k;
@@ -673,7 +664,7 @@ static int sendto_make(const char *exe, const char *lnk)
 static int assoc_is_set(void)
 {
     char exe[MAX_PATH], cmd[MAX_PATH + 16], want[MAX_PATH + 16];
-    open_path(exe, sizeof exe);
+    exe_path(exe, sizeof exe);
     snprintf(want, sizeof want, "\"%s\" \"%%1\"", exe);
     return !reg_get("Software\\Classes\\ami68x.adf\\shell\\open\\command", NULL, cmd, sizeof cmd) && !strcasecmp(cmd, want);
 }
@@ -684,9 +675,9 @@ static int assoc_is_set(void)
 static int assoc_set(int on)
 {
     char exe[MAX_PATH], cmd[MAX_PATH + 16], icon[MAX_PATH + 8], key[512], lnk[MAX_PATH], v[256];
-    open_path(exe, sizeof exe);
+    exe_path(exe, sizeof exe);
     if (!*exe) return -1;
-    RegDeleteTreeA(HKEY_CURRENT_USER, "Software\\Classes\\Applications\\ami68x.exe");   /* before ami68xw.exe */
+    RegDeleteTreeA(HKEY_CURRENT_USER, "Software\\Classes\\Applications\\ami68xw.exe");  /* v0.2.24's, now gone */
     const char *base = strrchr(exe, '\\') ? strrchr(exe, '\\') + 1 : exe;
     snprintf(cmd, sizeof cmd, "\"%s\" \"%%1\"", exe);
     snprintf(icon, sizeof icon, "\"%s\",0", exe);
@@ -735,15 +726,15 @@ static int assoc_set(int on)
     return bad ? -1 : 0;
 }
 
-/* types associated with this ami68x.exe, before ami68xw.exe was there: now
- * with ami68xw.exe, so that the double click opens no console window */
+/* types associated with ami68xw.exe (v0.2.24, next to this ami68x.exe):
+ * now with ami68x.exe, which has no console window of its own */
 static void assoc_update(void)
 {
-    char exe[MAX_PATH], opn[MAX_PATH], cmd[MAX_PATH + 16], old[MAX_PATH + 16];
+    char exe[MAX_PATH], cmd[MAX_PATH + 16], old[MAX_PATH + 16];
     exe_path(exe, sizeof exe);
-    open_path(opn, sizeof opn);
-    if (!*exe || !strcasecmp(exe, opn)) return;
-    snprintf(old, sizeof old, "\"%s\" \"%%1\"", exe);
+    char *b = strrchr(exe, '\\');
+    if (!b) return;
+    snprintf(old, sizeof old, "\"%.*s\\ami68xw.exe\" \"%%1\"", (int)(b - exe), exe);
     if (!reg_get("Software\\Classes\\ami68x.adf\\shell\\open\\command", NULL, cmd, sizeof cmd) && !strcasecmp(cmd, old))
         assoc_set(1);
 }
@@ -1337,7 +1328,7 @@ int launcher(int *argc, char ***argv, int force)
     it = host_italian();
     exe_dir();
 #ifdef _WIN32
-    /* a double click gives ami68x a console window of its own: not needed here */
+    /* a console of its own only (none to give back to a shell): not needed here */
     DWORD pids[2];
     if (GetConsoleProcessList(pids, 2) == 1) { FreeConsole(); noconsole = 1; }
     assoc_update();
@@ -1430,8 +1421,8 @@ static void hold(void)
 void launcher_hold_console(void)
 {
 #ifdef _WIN32
-    DWORD pids[2];
-    /* a console window of its own, to keep open; not a hidden one (ami68xw.exe) */
-    if (GetConsoleProcessList(pids, 2) == 1 && GetConsoleWindow()) { it = host_italian(); atexit(hold); }
+    /* opened from Explorer (Open with, Send To), with no console: one to show
+     * what the program writes, kept open at the end */
+    if (win_console_new()) { it = host_italian(); atexit(hold); }
 #endif
 }

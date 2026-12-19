@@ -32,9 +32,8 @@ Non emula un Amiga intero come fa UAE: lavora come Rosetta sui Mac.
 
 ![La finestra Impostazioni di ami68x](docs/impostazioni.png)
 
-Senza argomenti (un doppio clic sull'icona di `ami68xw.exe` su Windows, o
-`ami68x` da solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si
-sceglie:
+Senza argomenti (un doppio clic sull'icona di `ami68x.exe`, o `ami68x` da
+solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
 
 * il **disco del Workbench**: un HDF con AmigaOS installato (come quello di
   `tools/crea-hdf-wb31.py`: parte con `-M DH0=… DH0:`) o il dischetto
@@ -153,7 +152,7 @@ ami68x --whdload Gioco.slave Data=gioco.lha Custom1=1 NTSC
 ami68x --whdinfo Gioco.slave                    # cosa chiede: memoria, tasti, Kickstart
 ```
 
-Su Windows `ami68x.exe --whdload C:\Giochi\OscarAGA\OscarAGA.Slave`, oppure
+Su Windows `ami68x --whdload C:\Giochi\OscarAGA\OscarAGA.Slave`, oppure
 un doppio clic sull'icona del gioco dal Workbench, anche su un HDF o un ADF:
 il gioco si apre nella sua finestra.
 
@@ -907,7 +906,7 @@ controllato). Per esempio:
 ```
 $ ami68x -L workbench.library -A LIBS=libs -M DF0=wb.adf -M DF1=extras.adf \
          -I StandardGlowIcons.lha -I NewIcons46.lha DF0:C/LoadWB
-C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf -I NewIcons46.lha DF0:C/LoadWB
+C:\Amiga> ami68x -L workbench.library -A LIBS=libs -M DF0=wb.adf -I NewIcons46.lha DF0:C/LoadWB
 ```
 
 Si possono dare più set: si cerca prima nel primo, poi negli altri. La
@@ -1302,25 +1301,28 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
 ### Su Windows
 
 `ami68x.exe` è lo stesso programma compilato per Windows a 64 bit (Intel/AMD):
-un solo file, con SDL2 dentro, che si lancia con gli argomenti dal Prompt dei
-comandi o da PowerShell. Accanto c'è `ami68xw.exe`, per il doppio clic: apre
-la [finestra delle
+un solo file, con SDL2 dentro: un doppio clic apre la [finestra delle
 impostazioni](#con-un-doppio-clic-la-finestra-delle-impostazioni) (o subito il
-Workbench) senza nessuna finestra di console. `ami68x.exe` è un programma da
-console (così il Prompt aspetta che finisca e ci si vedono i programmi CLI
-Amiga), e Windows gli apre una console prima ancora che parta: ami68x la
-chiude subito, ma si vede per un attimo. `ami68xw.exe` è un programma Windows
-senza console che avvia `ami68x.exe` senza finestra di console
-(`CREATE_NO_WINDOW`) con gli stessi argomenti; le associazioni dei file, *Apri
-con ami68x* e *Invia a* usano lui, e quelle fatte prima con `ami68x.exe`
-passano a lui da sole. Un file che non è un disco né un gioco (un programma
-CLI Amiga) ha invece la sua console, per vedere cosa scrive. Il JIT genera codice per la convenzione di chiamata di Windows, i
+Workbench). È un programma Windows, senza console sua: il doppio clic, un
+disco o un gioco aperti da Esplora file e i giochi avviati dal Workbench non
+aprono nessuna finestra di console. Dal Prompt dei comandi o da PowerShell si
+usa `ami68x` (in PowerShell `.\ami68x`), che è `ami68x.com`: un piccolo
+programma da console accanto ad `ami68x.exe`, che lo avvia con gli stessi
+argomenti, la stessa console e gli stessi canali (una pipe o un file restano
+tali), aspetta che finisca e ne restituisce il codice d'uscita. Scritto senza
+estensione, Windows prende `.com` prima di `.exe`. Lanciato con il nome
+intero, `ami68x.exe` scrive comunque nella console da cui parte
+(`AttachConsole`), ma il Prompt non lo aspetta. Un programma CLI Amiga aperto
+da Esplora file (*Apri con ami68x*, *Invia a*) ha invece una console sua, per
+vedere cosa scrive, che resta aperta fino a un tasto. (La v0.2.24 aveva
+`ami68xw.exe` per il doppio clic: le associazioni fatte con lui tornano da
+sole ad `ami68x.exe`.) Il JIT genera codice per la convenzione di chiamata di Windows, i
 task Amiga girano su fiber, la memoria Amiga è riservata con `VirtualAlloc`.
 
 ```
-C:\Amiga> ami68x.exe -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
-C:\Amiga> ami68x.exe -A LIBS=C:\Amiga\libs programma
-C:\Amiga> ami68x.exe --whdload C:\Giochi\OscarAGA\OscarAGA.Slave
+C:\Amiga> ami68x -L workbench.library -A LIBS=libs -M DF0=wb.adf DF0:C/LoadWB
+C:\Amiga> ami68x -A LIBS=C:\Amiga\libs programma
+C:\Amiga> ami68x --whdload C:\Giochi\OscarAGA\OscarAGA.Slave
 ```
 
 RAM: sta nella cartella temporanea di Windows (`%TEMP%\ami68x-ram-0`), ENV: e le
