@@ -201,7 +201,7 @@ il gioco continua. A schermo intero la barra sparisce.
 **Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
 `ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
 `PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `Turbo` o `Turbo=2`...`8`
-(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Super|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` e
+(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` e
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
 un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
 

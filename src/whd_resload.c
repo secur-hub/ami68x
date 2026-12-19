@@ -766,7 +766,7 @@ void whd_game_prefs_save(void)
  * Filter= and Fit=, and FullScreen=Yes for the full screen at once: the
  * settings window writes it (the toolbar's buttons change only the game
  * being played). The options Filter= and Fit= count over it */
-static const char *const filter_names[5] = { "Soft", "Sharp", "CRT", "Smooth", "Super" };
+static const char *const filter_names[6] = { "Soft", "Sharp", "CRT", "Smooth", "Super", "HD" };
 static const char *const fit_names[3] = { "Frame", "Zoom", "Stretch" };
 
 static int name_index(const char *v, const char *const *names, int n)
@@ -800,7 +800,7 @@ void whd_video_prefs_read(int *filter, int *fit, int *fs)
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         int k;
-        if (!strncasecmp(line, "Filter=", 7) && (k = name_index(line + 7, filter_names, 5)) >= 0) *filter = k;
+        if (!strncasecmp(line, "Filter=", 7) && (k = name_index(line + 7, filter_names, 6)) >= 0) *filter = k;
         if (!strncasecmp(line, "Fit=", 4) && (k = name_index(line + 4, fit_names, 3)) >= 0) *fit = k;
         if (!strncasecmp(line, "FullScreen=", 11)) *fs = !strcasecmp(line + 11, "Yes") || atoi(line + 11) == 1;
     }
@@ -813,7 +813,7 @@ int whd_video_prefs_write(int filter, int fit, int fs)
     if (!video_prefs_path(path, sizeof path, 1)) return -1;
     FILE *f = fopen(path, "w");
     if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return -1; }
-    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[filter % 5], fit_names[fit % 3]);
+    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[filter % 6], fit_names[fit % 3]);
     if (fs) fprintf(f, "FullScreen=Yes\n");
     return fclose(f) ? -1 : 0;
 }
@@ -828,7 +828,7 @@ static void video_prefs_load(void)
     if (!w->filter_opt) w->filter = filter;
     if (!w->fit_opt) w->fit = fit;
     if (fs_pref) w->fullscreen = 1;               /* FullScreen=Yes: as the option FullScreen */
-    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s%s\n", filter_names[w->filter % 5],
+    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s%s\n", filter_names[w->filter % 6],
                           fit_names[w->fit % 3], w->fullscreen ? " FullScreen" : "");
 }
 
@@ -984,7 +984,7 @@ int whd_run(int argc, char **argv)
         else if (KEY("SteadyColors")) { w->steady = 1; w->steady_opt = 1; }
         else if (KEY("NoSteadyColors")) { w->steady = 0; w->steady_opt = 1; }
         else if (v && KEY("Filter")) {
-            int k = name_index(v, filter_names, 5);
+            int k = name_index(v, filter_names, 6);
             if (k < 0) usage_whd();
             w->filter = k; w->filter_opt = 1;
         }

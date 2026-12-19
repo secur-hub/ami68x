@@ -8,6 +8,7 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 
 Novità:
 - WHDLoad: **Zool AGA parte da solo con la CPU 4 volte più veloce** (Turbo), senza toccare il pulsante CPU. ami68x ha ora un elenco di giochi provati che vogliono un'altra velocità; gli altri, anche quelli AGA come Oscar, partono come un A500, perché molti giochi vanno troppo veloci con una CPU più veloce. Il pulsante CPU, il tooltype `Turbo`/`NoTurbo` e la scelta salvata del gioco valgono più dell'elenco.
+- WHDLoad: **nuovo filtro HD**: l'immagine del gioco 4 volte più grande con i contorni ricostruiti. Scalini e diagonali diventano linee lisce, le curve tonde, alla risoluzione piena dello schermo, senza sfocare; a schermo intero si vede molto più pulito. Pulsante **Filtro** nella barra, finestra Impostazioni o `Filter=HD`.
 
 Correzioni:
 - WHDLoad: **Superfrog (CD32, AGA, ECS) si vede giusto**: prima il terreno era pieno di puntini colorati, mancavano erba e fiori e in fondo allo schermo compariva il cielo. Il copper ora ha i tempi del chip vero: con 5 o più bitplane i piani gli tolgono dei cicli di memoria, e alcuni giochi contano su questo per le loro attese.
@@ -19,6 +20,7 @@ Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e A
 
 New:
 - WHDLoad: **Zool AGA starts by itself with the CPU 4 times as fast** (Turbo), without touching the CPU button. ami68x now has a list of tried games that want another speed; the others, AGA ones like Oscar too, start as an A500, because many games run too fast with a faster CPU. The CPU button, the `Turbo`/`NoTurbo` tool type and the game's saved choice count over the list.
+- WHDLoad: **new HD filter**: the game's picture 4 times bigger with its edges rebuilt. Stairs and diagonals become smooth lines, curves round, at the screen's full resolution, without blurring; in full screen it looks much cleaner. **Filter** button in the bar, the settings window or `Filter=HD`.
 
 Fixes:
 - WHDLoad: **Superfrog (CD32, AGA, ECS) looks right**: before, the ground was full of coloured dots, grass and flowers were missing and the sky showed at the bottom of the screen. The copper now has the real chip's timing: with 5 or more bitplanes the planes take memory cycles from it, and some games count on that for their waits.

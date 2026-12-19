@@ -6,6 +6,7 @@
  * surface. Only SDL's surface API is used, so it also runs with the
  * "dummy" video driver (headless tests). */
 #include "display.h"
+#include "hd_scale.h"
 #include "util.h"
 #include <SDL2/SDL.h>
 #ifdef _WIN32
@@ -698,6 +699,38 @@ static int super_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
     return 1;
 }
 
+/* HD: at the picture's own pixels (lores ones when every pixel is two
+ * wide), a line a row, four times bigger with the edges rebuilt
+ * (hd_scale.c); the GPU then scales it linearly where it goes */
+static int hd_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
+{
+    int rpl = d->rpl, L = sr.h / rpl;
+    if (L < 1) L = 1;
+    int lores = !(sr.x & 1) && sr.w >= 2;
+    for (int l = 0; l < L && lores; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        for (int x = 0; x + 1 < sr.w; x += 2) if (row[x] != row[x + 1]) { lores = 0; break; }
+    }
+    int bw = lores ? sr.w / 2 : sr.w, W = bw * 4, H = L * 4;
+    if (W > d->maxtex || H > d->maxtex) return 0;
+    size_t nb = (size_t)bw * L;
+    uint32_t *a = buf_get(&d->buf2, &d->buf2n, nb * 3);
+    uint32_t *o = buf_get(&d->buf, &d->bufn, (size_t)W * H);
+    if (!a || !o) return 0;
+    for (int l = 0; l < L; l++) {
+        const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+        uint32_t *t = a + (size_t)l * bw;
+        if (lores) for (int x = 0; x < bw; x++) t[x] = row[2 * x];
+        else memcpy(t, row, (size_t)bw * 4);
+    }
+    hd_scale(a, bw, L, o, a + nb);
+    if (d->tex2 && d->t2target) { SDL_DestroyTexture(d->tex2); d->tex2 = NULL; }
+    if (!tex2_get(d, W, H, 0)) return 0;
+    SDL_SetTextureScaleMode(d->tex2, SDL_ScaleModeLinear);
+    SDL_UpdateTexture(d->tex2, NULL, o, W * 4);
+    return 1;
+}
+
 int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
     if (!d) return 1;
@@ -742,10 +775,11 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
         if (d->tex) {
             int made = 0;
             if (d->filter == DISP_SHARP) made = sharp_draw(d, sr, to);
-            else if (d->filter == DISP_CRT || d->filter == DISP_SMOOTH || d->filter == DISP_SUPER) {
+            else if (d->filter == DISP_CRT || d->filter == DISP_SMOOTH || d->filter == DISP_SUPER || d->filter == DISP_HD) {
                 made = !rgb && d->tex2 && !d->t2target;              /* the same frame again: as made last time */
                 if (rgb) made = d->filter == DISP_CRT ? crt_make(d, rgb, w, sr, to.h)
-                              : d->filter == DISP_SMOOTH ? smooth_make(d, rgb, w, sr) : super_make(d, rgb, w, sr);
+                              : d->filter == DISP_SMOOTH ? smooth_make(d, rgb, w, sr)
+                              : d->filter == DISP_HD ? hd_make(d, rgb, w, sr) : super_make(d, rgb, w, sr);
             }
             if (made) { t = d->tex2; from = NULL; }
             else if (d->filter != DISP_SHARP) SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeLinear);   /* sharp: nearest */

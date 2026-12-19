@@ -931,7 +931,7 @@ static void say(int err, const char *fmt, const char *arg)
     msg_until = SDL_GetTicks() + 6000;
 }
 
-static const int filter_order[5] = { 4, 2, 1, 3, 0 };   /* super, CRT, sharp, smooth, soft: as the toolbar */
+static const int filter_order[6] = { 4, 5, 2, 1, 3, 0 };   /* super, HD, CRT, sharp, smooth, soft: as the toolbar */
 static const int fit_order[3] = { 2, 0, 1 };            /* stretch, frame, zoom */
 
 static int step(const int *order, int n, int v, int dir)
@@ -959,8 +959,8 @@ static void draw(const lprefs_t *p)
 
     static const char *const icons_it[3] = { "del disco", "NewIcons", "GlowIcons" };
     static const char *const icons_en[3] = { "the disk's own", "NewIcons", "GlowIcons" };
-    static const char *const filter_it[5] = { "morbido", "nitido", "CRT", "liscio", "super" };
-    static const char *const filter_en[5] = { "soft", "sharp", "CRT", "smooth", "super" };
+    static const char *const filter_it[6] = { "morbido", "nitido", "CRT", "liscio", "super", "HD" };
+    static const char *const filter_en[6] = { "soft", "sharp", "CRT", "smooth", "super", "HD" };
     static const char *const fit_it[3] = { "originale", "zoom", "pieno" };
     static const char *const fit_en[3] = { "frame", "zoom", "stretch" };
     int lx = 24, cx = 460, cw = 300, y = 300;
@@ -968,7 +968,7 @@ static void draw(const lprefs_t *p)
     cycle(H_ICONS, cx, y, cw, (it ? icons_it : icons_en)[p->icons % 3]);
     y += 40;
     text(T("Filtro dei giochi", "Games' filter"), lx, y + 7, S, C_TEXT);
-    cycle(H_FILTER, cx, y, cw, (it ? filter_it : filter_en)[p->filter % 5]);
+    cycle(H_FILTER, cx, y, cw, (it ? filter_it : filter_en)[p->filter % 6]);
     y += 40;
     text(T("Formato dei giochi", "Games' format"), lx, y + 7, S, C_TEXT);
     cycle(H_FIT, cx, y, cw, (it ? fit_it : fit_en)[p->fit % 3]);
@@ -1236,7 +1236,7 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
         case H_CLR_WORK: p->work[0] = 0; break;
         case H_CLR_KICK: p->kick[0] = 0; break;
         case H_ICONS: p->icons = (p->icons + (back ? 2 : 1)) % 3; break;
-        case H_FILTER: p->filter = step(filter_order, 5, p->filter, back ? -1 : 1); break;
+        case H_FILTER: p->filter = step(filter_order, 6, p->filter, back ? -1 : 1); break;
         case H_FIT: p->fit = step(fit_order, 3, p->fit, back ? -1 : 1); break;
         case H_FS: p->fs = !p->fs; break;
         case H_AUTO: p->autostart = !p->autostart; break;

@@ -201,7 +201,7 @@ game goes on. In full screen the bar goes away.
 **Options**, as the icon's tool types or on the command line: `AGA` and
 `ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
 `PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `Turbo` or `Turbo=2`...`8`
-(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Super|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` and
+(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` and
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
 a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
 

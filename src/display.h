@@ -62,10 +62,11 @@ int     disp_is_fullscreen(disp_t *d);
 /* a window of disp_vsync: how the picture goes into it. filter: DISP_SOFT
  * scaled linearly (blurred), DISP_SHARP square pixels with clean edges,
  * DISP_CRT a television's lines and softness, DISP_SMOOTH stairs rounded,
- * DISP_SUPER dithering melted, stairs softened, edges clean
+ * DISP_SUPER dithering melted, stairs softened, edges clean, DISP_HD
+ * four times bigger with the edges rebuilt (hd_scale.c)
  * (Scale2x); fit 1 stretched over the window, 0 with its proportions; the
  * part shown (cw 0: all); rpl rows of the picture a line of the game */
-enum { DISP_SOFT, DISP_SHARP, DISP_CRT, DISP_SMOOTH, DISP_SUPER };
+enum { DISP_SOFT, DISP_SHARP, DISP_CRT, DISP_SMOOTH, DISP_SUPER, DISP_HD };
 void    disp_video(disp_t *d, int filter, int fit, int cx, int cy, int cw, int ch, int rpl);
 /* a window of disp_vsync: a bar of buttons (Latin-1 labels) above the picture,
  * hidden in full screen; a click on one is a DE_TOOL event. A message shown

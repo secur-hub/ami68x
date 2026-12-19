@@ -1568,8 +1568,8 @@ zoom**; *stretch* by default):
   window or screen, without bars (on a 16:9 the pixels become wider; in
   the window, which already has the frame's shape, it hardly shows).
 
-**The filter** (`Filter=Super|CRT|Sharp|Smooth|Soft`, the button
-**Filter: super / CRT / sharp / smooth / soft**; *super* by default):
+**The filter** (`Filter=Super|HD|CRT|Sharp|Smooth|Soft`, the button
+**Filter: super / HD / CRT / sharp / smooth / soft**; *super* by default):
 
 - *super*, the default: halfway between soft, smooth and sharp
   (`super_make` in `src/display_sdl.c`). On the picture's own pixels
@@ -1585,6 +1585,22 @@ zoom**; *stretch* by default):
      is not taken for edges;
   3. the GPU makes it bigger by whole numbers with the nearest, then
      scales it linearly where it goes, as sharp: clean edges.
+- *HD*: the picture 4 times bigger with its edges rebuilt
+  (`src/hd_scale.c`), then scaled linearly by the GPU where it goes. On
+  the picture's own pixels (lores when every pixel is two wide), the
+  dithering melts as in *super*; then each pixel becomes 4 x 4 and for
+  each of its four corners the pixels around decide whether an edge cuts
+  it: the colour differences along the two diagonals through it are
+  weighed (brightness first, then hue), and when the edge runs along one
+  more than across it, the corner is cut by a line and the part beyond
+  takes the neighbour's colour. The line is at 45 degrees, or flatter
+  (2:1) or steeper (1:2) when the next pixels along it agree: stairs
+  become straight, curves round, flat areas stay clean. The cut is
+  antialiased (16 samples a sub-pixel). No detail is invented: the edges
+  the artist drew show smooth at the screen's resolution. Weighing the
+  two diagonals is the idea the xBR family of filters describes; the code
+  is ami68x's. The CPU does it, about 4.5 ms a frame for a lores picture
+  on one core;
 - *sharp*: each pixel made bigger a whole number of times
   with the nearest, until it is at least as big as where it goes, then
   scaled there linearly (a render target texture on the GPU): square

@@ -1594,8 +1594,8 @@ pieno / originale / zoom**; di base *pieno*):
   più larghi; nella finestra, che ha già la forma del quadro, quasi non
   si vede).
 
-**Il filtro** (`Filter=Super|CRT|Sharp|Smooth|Soft`, il pulsante
-**Filtro: super / CRT / nitido / liscio / morbido**; di base *super*):
+**Il filtro** (`Filter=Super|HD|CRT|Sharp|Smooth|Soft`, il pulsante
+**Filtro: super / HD / CRT / nitido / liscio / morbido**; di base *super*):
 
 - *super*, il predefinito: una via di mezzo fra morbido, liscio e nitido
   (`super_make` in `src/display_sdl.c`). Sui pixel dell'immagine (quelli
@@ -1611,6 +1611,23 @@ pieno / originale / zoom**; di base *pieno*):
      quindi una scacchiera non sembra un bordo;
   3. la GPU lo ingrandisce di un numero intero con il più vicino e poi lo
      scala in modo lineare dove va, come nitido: bordi puliti.
+- *HD*: l'immagine 4 volte più grande con i contorni ricostruiti
+  (`src/hd_scale.c`), poi scalata dalla GPU in modo lineare dove va. Sui
+  pixel dell'immagine (lores quando ogni pixel è largo due), il dithering
+  si fonde come in *super*; poi ogni pixel diventa 4 x 4 e per ciascuno
+  dei suoi quattro angoli i pixel intorno decidono se un bordo lo taglia:
+  si pesano le differenze di colore lungo le due diagonali che passano di
+  lì (luminosità prima, poi tinta), e quando il bordo corre lungo una più
+  che attraverso, l'angolo è tagliato da una linea e la parte oltre prende
+  il colore del vicino. La linea è a 45 gradi, o più piatta (2:1) o più
+  ripida (1:2) quando i pixel successivi lungo di essa sono d'accordo:
+  gli scalini diventano rette, le curve tonde, le zone piatte restano
+  nette. Il taglio è antialiasato (16 campioni per sottopixel). Nessun
+  dettaglio viene inventato: i contorni che il grafico ha disegnato si
+  vedono lisci alla risoluzione dello schermo. L'idea di pesare le due
+  diagonali è quella che descrive la famiglia di filtri xBR; il codice è
+  di ami68x. Lo fa la CPU, circa 4,5 ms a fotogramma per un'immagine
+  lores su un solo core;
 - *nitido*: ogni pixel ingrandito di un numero intero di
   volte con il più vicino, fino ad avere almeno la misura di dove va, poi
   scalato lì in modo lineare (una texture di destinazione della GPU):
