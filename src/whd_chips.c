@@ -254,8 +254,11 @@ static void cia_wr(uint32_t ga, uint8_t v)
 
 /* ---- the beam and the frame ---- */
 
+static uint32_t beam_reads;               /* VHPOSR/VPOSR read: whd_tick sees a loop on the beam */
+
 static uint32_t beam_now(void)
 {
+    beam_reads++;
     uint32_t in = (uint32_t)((cyc - frame_start) / 2);       /* colour clocks into the frame */
     uint32_t v = in / g_whd_line_cc;
     if (v >= g_whd_lines) v = g_whd_lines - 1;
@@ -509,11 +512,21 @@ void whd_tick(cpu_t *c)
        waits (for a flag set by the VBL, a line, the blitter...); a loop
        that works changes registers and reads no such register */
     static uint32_t polls0;
+    static uint32_t beam0;
     int polled = g_chip_polls != polls0;
     polls0 = g_chip_polls;
+    uint32_t beam0_was = beam0;
+    beam0 = beam_reads;
     if (c->pc == loop_pc) {
         if (polled || (!memcmp(loop_regs, c->d, sizeof c->d) && !memcmp(loop_regs + 8, c->a, sizeof c->a))) {
-            if (++loop_n >= 3) idle_seen = 1;
+            if (++loop_n >= 3) {
+                idle_seen = 1;
+                /* a loop waiting for a line (Superfrog's intro, thousands of
+                 * VHPOSR reads a frame, each a trap of the host): time goes
+                 * on an eighth of a line between two reads, fewer turns of
+                 * the loop for the same wait */
+                if (beam0 != beam0_was) whd_idle(cyc + g_whd_line_cc / 4);
+            }
         } else {
             memcpy(loop_regs, c->d, sizeof c->d); memcpy(loop_regs + 8, c->a, sizeof c->a);
             loop_n = 0;

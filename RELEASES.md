@@ -10,6 +10,7 @@ Correzioni:
 - WHDLoad: **il filtro HD non rallenta più il suono in The Settlers** (e negli altri giochi con molte parti ferme). Il filtro rifà ora solo le righe dello schermo che cambiano da un quadro all'altro: in The Settlers usa circa metà del tempo di prima, meno del filtro super, con un'immagine identica.
 - WHDLoad: **un clic veloce del mouse non si perde più**. Se il pulsante veniva premuto e rilasciato fra due quadri il gioco non lo vedeva: ora resta premuto almeno un quadro. In The Settlers il pulsante destro (bandierine, edifici) risponde anche ai clic rapidi.
 - Workbench: **la risoluzione di ScreenMode cambia davvero la grandezza delle scritte**. Prima 800 e 1024 su un desktop di 1920 davano la stessa grandezza di sempre; ora 1024 o più dà pixel 1:1 (scritte più piccole, più spazio) e 640 pixel 3 volte più grandi. Salvata con le finestre aperte, un messaggio offre «Riavvia ora».
+- WHDLoad: **la musica dell'intro di Superfrog non rallenta più**. L'intro aspetta le righe dello schermo leggendo la posizione del raster migliaia di volte a quadro, e ogni lettura costava al PC un'eccezione (su Windows più lenta ancora): sui PC meno veloci il gioco restava indietro e la musica con lui. Ora, in un ciclo che aspetta il raster, il tempo dell'Amiga avanza di un ottavo di riga a ogni lettura: meno giri per la stessa attesa. Il lavoro per quadro nell'intro è sceso di circa il 40%.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -19,6 +20,7 @@ Fixes:
 - WHDLoad: **the HD filter no longer slows the sound down in The Settlers** (and other games with much of the screen still). The filter now redoes only the screen's rows that change from one frame to the next: in The Settlers it takes about half the time it did, less than the super filter, with the same picture.
 - WHDLoad: **a quick mouse click is no longer lost**. A button pressed and released between two frames went unseen by the game: now it stays down for at least a frame. In The Settlers the right button (flags, buildings) answers quick clicks too.
 - Workbench: **ScreenMode's resolution really changes the size of the text**. Before, 800 and 1024 on a 1920 desktop gave the usual size; now 1024 or more gives 1:1 pixels (smaller text, more room) and 640 pixels 3 times bigger. Saved with windows open, a message offers "Restart now".
+- WHDLoad: **Superfrog's intro music no longer slows down**. The intro waits for screen lines by reading the beam position thousands of times a frame, and each read cost the PC an exception (slower still on Windows): on slower PCs the game fell behind, its music with it. Now, in a loop waiting for the beam, the Amiga's time moves on an eighth of a line at each read: fewer turns for the same wait. The work per frame in the intro is down by about 40%.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 
