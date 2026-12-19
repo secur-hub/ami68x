@@ -351,6 +351,9 @@ static void spr_written(int n, int which)
     uint16_t pos = REG(0x140 + n * 8), ctl = REG(0x142 + n * 8);
     spr_ctl(n, pos, ctl);
     if (which == 1) spr[n].armed = 0;                  /* CTL: off */
+    /* POS/CTL written (the copper reusing a sprite lower down, Superfrog):
+     * the DMA compares the new vertical start, from the pointer as it is */
+    if (which <= 1) spr[n].state = 1;
     else if (which == 2) { spr[n].armed = 1; spr[n].width = 16; spr[n].da = REG(0x144 + n * 8); spr[n].db = REG(0x146 + n * 8); }
     else if (which == 3) spr[n].db = REG(0x146 + n * 8);
 }

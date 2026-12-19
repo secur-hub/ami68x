@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.30
+
+### Italiano
+
+Correzioni:
+- WHDLoad: **in Superfrog si vede di nuovo la rana**. Il gioco riusa gli sprite più in basso nello schermo riscrivendone con il copper puntatore e posizione a metà quadro; ami68x considerava finito lo sprite già spento in cima e lo ignorava fino al quadro dopo. Ora una nuova posizione riaccende lo sprite, come sull'Amiga. Vale per tutti i giochi che fanno lo stesso.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- WHDLoad: **Superfrog's frog is visible again**. The game reuses sprites lower down the screen, the copper rewriting their pointer and position mid-frame; ami68x took a sprite switched off at the top as done and ignored it until the next frame. Now a new position re-arms the sprite, as on the Amiga. This holds for every game that does the same.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.29
 
 ### Italiano
