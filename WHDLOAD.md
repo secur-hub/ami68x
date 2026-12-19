@@ -1626,8 +1626,10 @@ pieno / originale / zoom**; di base *pieno*):
   dettaglio viene inventato: i contorni che il grafico ha disegnato si
   vedono lisci alla risoluzione dello schermo. L'idea di pesare le due
   diagonali è quella che descrive la famiglia di filtri xBR; il codice è
-  di ami68x. Lo fa la CPU, circa 4,5 ms a fotogramma per un'immagine
-  lores su un solo core;
+  di ami68x. Lo fa la CPU, a bande di righe su più core (tutti meno uno,
+  che resta all'emulazione, al massimo 8): circa 4,5 ms a fotogramma per
+  un'immagine lores su un core solo, poco più di 2 su quattro. Così il
+  gioco, e il suo suono, non restano indietro;
 - *nitido*: ogni pixel ingrandito di un numero intero di
   volte con il più vicino, fino ad avere almeno la misura di dove va, poi
   scalato lì in modo lineare (una texture di destinazione della GPU):

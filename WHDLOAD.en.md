@@ -1599,8 +1599,10 @@ zoom**; *stretch* by default):
   antialiased (16 samples a sub-pixel). No detail is invented: the edges
   the artist drew show smooth at the screen's resolution. Weighing the
   two diagonals is the idea the xBR family of filters describes; the code
-  is ami68x's. The CPU does it, about 4.5 ms a frame for a lores picture
-  on one core;
+  is ami68x's. The CPU does it, in bands of rows on several cores (all
+  but one, left to the emulation, at most 8): about 4.5 ms a frame for a
+  lores picture on one core, a little over 2 on four. So the game, and
+  its sound, do not fall behind;
 - *sharp*: each pixel made bigger a whole number of times
   with the nearest, until it is at least as big as where it goes, then
   scaled there linearly (a render target texture on the GPU): square

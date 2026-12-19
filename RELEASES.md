@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.29
+
+### Italiano
+
+Correzioni:
+- WHDLoad: **il filtro HD non rallenta più il suono**. Il filtro girava sullo stesso core dell'emulazione, e sui PC più lenti il gioco, e il suono con lui, restava indietro. Ora il lavoro è diviso fra i core del PC (tutti meno uno, lasciato all'emulazione): l'immagine è identica, ma il tempo che toglie al gioco è quasi quello del filtro super.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- WHDLoad: **the HD filter no longer slows the sound down**. The filter ran on the emulation's own core, and on slower PCs the game, its sound with it, fell behind. Now the work is shared among the PC's cores (all but one, left to the emulation): the picture is the same, but the time it takes from the game is about that of the super filter.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.28
 
 ### Italiano

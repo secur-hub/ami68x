@@ -20,6 +20,7 @@
 #include "hd_scale.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 static inline uint32_t mix2(uint32_t a, uint32_t b)
 {
@@ -91,35 +92,15 @@ static inline int rot_sub(int r, int x, int y)
     }
 }
 
-void hd_scale(const uint32_t *a, int w, int h, uint32_t *o, uint32_t *work)
+/* the corners of rows y0..y1: each row reads only the melted picture and
+ * the YUV, so bands of rows go to different cores */
+static void hd_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o, int y0, int y1)
 {
-    if (!cov_done) cov_make();
-    size_t n = (size_t)w * h;
-    uint32_t *m = work, *p = work + n;                 /* m: the dithering melted; p: YUV */
-    memcpy(m, a, n * 4);
-    for (size_t i = 0; i < n; i++) p[i] = yuv(a[i]);
-#define A(x, y) a[(size_t)(y) * w + (x)]
-    for (int y = 2; y < h - 2; y++)
-        for (int x = 2; x < w - 2; x++) {
-            uint32_t C = A(x, y), Lf = A(x - 1, y), Rt = A(x + 1, y), U = A(x, y - 1), D = A(x, y + 1);
-            uint32_t c = C;
-            if (Lf == Rt && U == D && Lf == U && Lf != C) {
-                if ((A(x - 1, y - 1) == C || A(x + 1, y + 1) == C) && (A(x + 1, y - 1) == C || A(x - 1, y + 1) == C)) c = Lf;
-            } else if (Lf == Rt && Lf != C && U == C && D == C && A(x - 2, y) == C && A(x + 2, y) == C
-                       && A(x - 1, y - 1) == Lf && A(x + 1, y - 1) == Lf && A(x - 1, y + 1) == Lf && A(x + 1, y + 1) == Lf) {
-                c = Lf;
-            } else if (U == D && U != C && Lf == C && Rt == C && A(x, y - 2) == C && A(x, y + 2) == C
-                       && A(x - 1, y - 1) == U && A(x + 1, y - 1) == U && A(x - 1, y + 1) == U && A(x + 1, y + 1) == U) {
-                c = U;
-            }
-            if (c != C) m[(size_t)y * w + x] = mix2(C, c);
-        }
-#undef A
     /* the neighbours, turned for each corner: (dx, dy) in the bottom right
      * orientation becomes (dx, dy), (-dx, dy), (-dx, -dy), (dx, -dy) */
     static const int sx[4] = { 1, -1, -1, 1 }, sy[4] = { 1, 1, -1, -1 };
     int W = w * 4;
-    for (int y = 0; y < h; y++) {
+    for (int y = y0; y < y1; y++) {
         for (int x = 0; x < w; x++) {
             uint32_t sub[16];
             uint32_t e = m[(size_t)y * w + x];
@@ -163,4 +144,116 @@ void hd_scale(const uint32_t *a, int w, int h, uint32_t *o, uint32_t *work)
             for (int sy2 = 0; sy2 < 4; sy2++) memcpy(q + (size_t)sy2 * W, sub + sy2 * 4, 16);
         }
     }
+}
+
+/* the workers: the picture's rows in bands, one a core (at most 8); the
+ * caller does the first band and waits for the others. Up to now the HD
+ * filter took the emulation's own core, and on a slow PC the game, its
+ * sound with it, fell behind */
+#ifndef HD_NOTHREADS
+#include <pthread.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+#define HD_MAXT 8
+static pthread_mutex_t hmx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hgo = PTHREAD_COND_INITIALIZER, hdone = PTHREAD_COND_INITIALIZER;
+static int nthreads = -1, pending;
+static unsigned gen;
+static struct { const uint32_t *m, *p; int w, h; uint32_t *o; } job;
+
+static void band(int k, int *y0, int *y1)
+{
+    *y0 = job.h * k / nthreads;
+    *y1 = job.h * (k + 1) / nthreads;
+}
+
+static void *worker(void *arg)
+{
+    int k = (int)(intptr_t)arg;
+    unsigned seen = 0;
+    for (;;) {
+        pthread_mutex_lock(&hmx);
+        while (gen == seen) pthread_cond_wait(&hgo, &hmx);
+        seen = gen;
+        pthread_mutex_unlock(&hmx);
+        int y0, y1;
+        band(k, &y0, &y1);
+        hd_rows(job.m, job.p, job.w, job.h, job.o, y0, y1);
+        pthread_mutex_lock(&hmx);
+        if (--pending == 0) pthread_cond_signal(&hdone);
+        pthread_mutex_unlock(&hmx);
+    }
+    return NULL;
+}
+
+static void start_pool(void)
+{
+    int n;
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    n = (int)si.dwNumberOfProcessors;
+#else
+    n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    n = n - 1;                                    /* one core stays the emulation's */
+    if (n > HD_MAXT) n = HD_MAXT;
+    nthreads = 1;
+    for (int k = 1; k < n; k++) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, worker, (void *)(intptr_t)k)) break;
+        pthread_detach(t);
+        nthreads = k + 1;
+    }
+}
+
+static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o)
+{
+    if (nthreads < 0) start_pool();
+    if (nthreads <= 1 || h < 32) { hd_rows(m, p, w, h, o, 0, h); return; }
+    pthread_mutex_lock(&hmx);
+    job.m = m; job.p = p; job.w = w; job.h = h; job.o = o;
+    pending = nthreads - 1;
+    gen++;
+    pthread_cond_broadcast(&hgo);
+    pthread_mutex_unlock(&hmx);
+    int y0, y1;
+    band(0, &y0, &y1);
+    hd_rows(m, p, w, h, o, y0, y1);
+    pthread_mutex_lock(&hmx);
+    while (pending) pthread_cond_wait(&hdone, &hmx);
+    pthread_mutex_unlock(&hmx);
+}
+#else
+static void all_rows(const uint32_t *m, const uint32_t *p, int w, int h, uint32_t *o) { hd_rows(m, p, w, h, o, 0, h); }
+#endif
+
+void hd_scale(const uint32_t *a, int w, int h, uint32_t *o, uint32_t *work)
+{
+    if (!cov_done) cov_make();
+    size_t n = (size_t)w * h;
+    uint32_t *m = work, *p = work + n;                 /* m: the dithering melted; p: YUV */
+    memcpy(m, a, n * 4);
+    for (size_t i = 0; i < n; i++) p[i] = yuv(a[i]);
+#define A(x, y) a[(size_t)(y) * w + (x)]
+    for (int y = 2; y < h - 2; y++)
+        for (int x = 2; x < w - 2; x++) {
+            uint32_t C = A(x, y), Lf = A(x - 1, y), Rt = A(x + 1, y), U = A(x, y - 1), D = A(x, y + 1);
+            uint32_t c = C;
+            if (Lf == Rt && U == D && Lf == U && Lf != C) {
+                if ((A(x - 1, y - 1) == C || A(x + 1, y + 1) == C) && (A(x + 1, y - 1) == C || A(x - 1, y + 1) == C)) c = Lf;
+            } else if (Lf == Rt && Lf != C && U == C && D == C && A(x - 2, y) == C && A(x + 2, y) == C
+                       && A(x - 1, y - 1) == Lf && A(x + 1, y - 1) == Lf && A(x - 1, y + 1) == Lf && A(x + 1, y + 1) == Lf) {
+                c = Lf;
+            } else if (U == D && U != C && Lf == C && Rt == C && A(x, y - 2) == C && A(x, y + 2) == C
+                       && A(x - 1, y - 1) == U && A(x + 1, y - 1) == U && A(x - 1, y + 1) == U && A(x + 1, y + 1) == U) {
+                c = U;
+            }
+            if (c != C) m[(size_t)y * w + x] = mix2(C, c);
+        }
+#undef A
+    all_rows(m, p, w, h, o);
 }
