@@ -668,6 +668,19 @@ dopo la fine del fetch della riga valgono dalla riga dopo, come sul chip
 (The Settlers li cambia così alla fine di una riga: prima i piani
 risultavano spostati e i colori sbagliati).
 
+**I cicli del copper.** Il copper legge sui colour clock dispari; durante
+il fetch dei bitplane (da `DDFSTRT` alla sua fine, sulle righe della
+finestra) i piani gliene prendono alcuni: nell'unità di fetch (lowres 8
+clock: piani 8 4 6 2 7 3 5 1; hires 4: 4 2 3 1; super hires 2: 2 1) quelli
+pari dell'unità, cioè i piani 5, 6, 7, 8 in lowres, 3 e 4 in hires, 2 in
+super hires; con `FMODE` l'unità sta all'inizio di un blocco 2 o 4 volte
+più lungo (`cop_slot` in `src/whd_display.c`). Con 5 piani lowres un `MOVE`
+costa in media 5,3 clock invece di 4. Superfrog conta su questo: alla
+riga 255 aspetta la riga 307 con `WAIT $33DF`, e quel `WAIT` viene letto
+solo quando la riga 256 è cominciata; con il copper sempre a 4 clock lo
+leggeva ancora alla riga 255, l'attesa finiva subito e il terreno in
+basso mostrava il cielo e la parte alta del livello.
+
 **I bitplane.** Fra la prima e l'ultima riga della finestra (`DIWSTRT`,
 `DIWSTOP`), da `DDFSTRT` a `DDFSTOP`, lowres o hires, da 1 a 6 piani, poi i
 moduli (`BPL1MOD` per i piani dispari, `BPL2MOD` per i pari). Denise: lo

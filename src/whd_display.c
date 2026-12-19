@@ -204,6 +204,54 @@ static int bitplane_reg(uint16_t reg)
            reg == 0x108 || reg == 0x10A || reg == 0x092 || reg == 0x094;
 }
 
+/* The colour clocks the bitplanes take from the copper on this line: the
+ * copper reads on odd clocks, and inside the fetch (from DDFSTRT's odd
+ * clock to its end, on the lines of the window, with BPLEN) the planes
+ * have some of them. The fetch goes in units of 8 clocks (lores: planes 8
+ * 4 6 2 7 3 5 1), 4 (hires: 4 2 3 1) or 2 (super hires: 2 1); the copper's
+ * clocks are the unit's 0, 2, 4, 6: lores planes 8, 6, 7 and 5, hires 4
+ * and 3, super hires 2 (the HRM's DMA time slot allocation). AGA's wider
+ * fetches (FMODE) have the unit at the start of a block 2 or 4 times as
+ * long. So with 5 lores planes a MOVE takes 5.3 clocks instead of 4 on
+ * average: a copper list that counts on it (Superfrog: its WAIT for a line
+ * past 255 is read when line 256 has started, and the picture does not
+ * wrap on the screen) does what it does on the chip. */
+static struct { int on, strt, end, blk, seq, mask; } cop_bpl;
+
+static void cop_bpl_setup(int line)
+{
+    uint16_t con0 = REG(0x100), diwstrt = REG(0x08E), diwstop = REG(0x090), dh = REG(0x1E4);
+    int vstart = diwstrt >> 8, vstop = (diwstop >> 8) | ((diwstop & 0x8000) ? 0 : 0x100);
+    if (diwhigh_on) { vstart = (diwstrt >> 8) | (dh & 7) << 8; vstop = (diwstop >> 8) | ((dh >> 8) & 7) << 8; }
+    int bpu = (con0 >> 12) & 7;
+    if (g_whd.aga && (con0 & 0x10)) bpu = 8;
+    int res = (con0 & 0x40) ? 2 : (con0 >> 15) & 1;
+    int fm = g_whd.aga ? REG(0x1FC) & 3 : 0, fw = fm == 0 ? 1 : fm == 3 ? 4 : 2;
+    cop_bpl.on = line >= vstart && line < vstop && bpu && (dmacon() & (DMACON_EN | BPLEN)) == (DMACON_EN | BPLEN);
+    cop_bpl.strt = (REG(0x092) & 0xFC) | 1;
+    cop_bpl.end = fetch_end();
+    cop_bpl.seq = res == 0 ? 8 : res == 1 ? 4 : 2;
+    cop_bpl.blk = cop_bpl.seq * fw;
+    int m = 0;                                     /* the unit's clocks taken from the copper */
+    if (res == 0) { if (bpu >= 8) m |= 1 << 0; if (bpu >= 6) m |= 1 << 2; if (bpu >= 7) m |= 1 << 4; if (bpu >= 5) m |= 1 << 6; }
+    else if (res == 1) { if (bpu >= 4) m |= 1 << 0; if (bpu >= 3) m |= 1 << 2; }
+    else if (bpu >= 2) m |= 1 << 0;
+    cop_bpl.mask = m;
+}
+
+/* the first odd colour clock from h the copper can use */
+static int cop_slot(int h)
+{
+    if (!(h & 1)) h++;
+    if (!cop_bpl.on || !cop_bpl.mask) return h;
+    for (int k = 0; k < 64 && h >= cop_bpl.strt && h < cop_bpl.end; k++) {
+        int o = (h - cop_bpl.strt) % cop_bpl.blk;
+        if (o >= cop_bpl.seq || !(cop_bpl.mask >> o & 1)) break;
+        h += 2;
+    }
+    return h;
+}
+
 static void cop_line(int line)
 {
     int h = 0;
@@ -211,38 +259,42 @@ static void cop_line(int line)
     nlate = 0;
     int fend = fetch_end();
     int hend = (int)g_whd_line_cc - 1;
+    cop_bpl_setup(line);
     while (cop_run && h < hend) {
         if (!(dmacon() & DMACON_EN) || !(dmacon() & COPEN)) break;
         if (cop_wait) {
-            int t = h;
-            while (t < hend && !beam_ge(line, t, cop_ir1, cop_ir2)) t += 2;
+            int t = cop_slot(h);
+            while (t < hend && !beam_ge(line, t, cop_ir1, cop_ir2)) t = cop_slot(t + 2);
             if (t >= hend) break;                      /* on the next line */
             h = t + 2;
             cop_wait = 0;
             continue;
         }
         if (cop_pc >= CHIP_SIZE - 4) { cop_run = 0; break; }
+        int h1 = cop_slot(h), h2 = cop_slot(h1 + 2);   /* the instruction's two words */
+        if (h2 > hend) break;                          /* not read on this line: on the next */
         cop_ir1 = (uint16_t)rd16(cop_pc);
         cop_ir2 = (uint16_t)rd16(cop_pc + 2);
         cop_pc += 4;
         if (!(cop_ir1 & 1)) {                          /* MOVE */
             uint16_t reg = cop_ir1 & 0x1FE;
             if (reg < 0x40 || (reg < 0x80 && !(REG(0x02E) & 2))) { cop_run = 0; break; }   /* not allowed: it stops */
-            if (reg == 0x088) { cop_jump(1); h += 4; continue; }
-            if (reg == 0x08A) { cop_jump(2); h += 4; continue; }
+            h = h1;
+            if (reg == 0x088) { cop_jump(1); h = h2 + 2; continue; }
+            if (reg == 0x08A) { cop_jump(2); h = h2 + 2; continue; }
             if (nev < MAXEV && ((reg >= 0x180 && reg < 0x1C0) || (reg == 0x106 && g_whd.aga))) {   /* colours (and AGA's bank): at their place */
                 ev[nev].h = h; ev[nev].reg = reg; ev[nev].val = cop_ir2; ev_src[nev] = cop_pc - 4; nev++;
             } else if (h >= fend && nlate < MAXLATE && bitplane_reg(reg)) {   /* after the fetch: for the next line */
                 late[nlate].reg = reg; late[nlate].val = cop_ir2; late[nlate].src = cop_pc - 4; nlate++;
             } else { cur_src = cop_pc - 4; chip_write16(reg, cop_ir2); cur_src = 0; }
-            h += 4;
+            h = h2 + 2;
         } else if (!(cop_ir2 & 1)) {                   /* WAIT */
             if ((cop_ir1 == 0xFFFF && cop_ir2 == 0xFFFE)) { cop_run = 0; break; }   /* the end of the list */
             cop_wait = 1;
-            h += 6;
+            h = h2 + 4;
         } else {                                       /* SKIP */
-            if (beam_ge(line, h, cop_ir1, cop_ir2)) cop_pc += 4;
-            h += 6;
+            if (beam_ge(line, h1, cop_ir1, cop_ir2)) cop_pc += 4;
+            h = h2 + 4;
         }
     }
 }

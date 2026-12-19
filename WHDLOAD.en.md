@@ -661,6 +661,19 @@ from that position. The bitplane pointers, `BPLCONx`, the modulos and
 next line, as on the chip (The Settlers changes them so at the end of a
 line: before, the planes came out shifted and the colours wrong).
 
+**The copper's cycles.** The copper reads on odd colour clocks; during
+the bitplane fetch (from `DDFSTRT` to its end, on the window's lines) the
+planes take some of them: in the fetch unit (lowres 8 clocks: planes 8 4
+6 2 7 3 5 1; hires 4: 4 2 3 1; super hires 2: 2 1) the unit's even ones,
+that is planes 5, 6, 7, 8 in lowres, 3 and 4 in hires, 2 in super hires;
+with `FMODE` the unit sits at the start of a block 2 or 4 times as long
+(`cop_slot` in `src/whd_display.c`). With 5 lowres planes a `MOVE` costs
+5.3 clocks on average instead of 4. Superfrog counts on it: on line 255
+it waits for line 307 with `WAIT $33DF`, and that `WAIT` is read only once
+line 256 has started; with the copper always at 4 clocks it was read on
+line 255, the wait ended at once and the ground at the bottom showed the
+sky and the top of the level.
+
 **Bitplanes.** Between the first and last line of the window (`DIWSTRT`,
 `DIWSTOP`), from `DDFSTRT` to `DDFSTOP`, lowres or hires, 1 to 6 planes,
 then the modulos (`BPL1MOD` for odd planes, `BPL2MOD` for even ones).
