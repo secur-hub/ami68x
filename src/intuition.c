@@ -7,6 +7,7 @@
  * messages on the window's UserPort, exactly as on the Amiga. */
 #include "os.h"
 #include "gfx.h"
+#include "util.h"
 #include <stdlib.h>
 #include <limits.h>
 #include <ctype.h>
@@ -710,6 +711,50 @@ NATIVE(i_SetPrefs)
     return 0;
 }
 
+/* The screen mode's size (Prefs/ScreenMode): on ami68x the Workbench is
+ * the PC's desktop, so the size chosen says how big a pixel of the Amiga
+ * is on it, as changing the resolution does on an Amiga: the desktop's
+ * width over the one chosen, rounded down unless nearly the next (640 on
+ * a 1920 desktop: 3 times, 800 or 1024: 2, 1280 or more: 1), keeping at
+ * least 200 lines. IPrefs gives it at the start, before LoadWB opens a
+ * window, and it applies then; when ScreenMode saves it later with
+ * windows open, they keep their size and a message says it applies from
+ * the next start. The default size (0 or ~0) keeps the scale. */
+static void wb_screen_size(int w, int h)
+{
+    static int told;
+    if (w <= 0 || w >= 0xFFFF || h <= 0 || h >= 0xFFFF) return;
+    int dw, dh;
+    disp_desktop_size(&dw, &dh);
+    dw *= g_disp_scale; dh *= g_disp_scale;            /* the desktop in its own pixels */
+    if (dw < 640 || dh < 400) return;
+    int s = (int)((double)dw / w + 0.4);
+    while (s > 1 && dh / s < 200) s--;
+    if (s < 1) s = 1;
+    if (s == g_disp_scale) return;
+    for (int i = 0; i < MAXWIN; i++)
+        if (wins[i]) {                                 /* windows open: from the next start */
+            if (!told) {
+                const char *ok = "OK";
+                told = 1;
+                disp_message_box("ScreenMode", host_italian()
+                    ? "La nuova risoluzione del Workbench vale dal prossimo avvio."
+                    : "The Workbench's new resolution applies from the next start.", &ok, 1);
+            }
+            return;
+        }
+    g_disp_scale = s;
+    disp_desktop_size(&dw, &dh);
+    wb.w = dw < 640 ? 640 : dw;
+    wb.h = dh < 200 ? 200 : dh;
+    wr16(wb.guest + S_WIDTH, (uint32_t)wb.w);
+    wr16(wb.guest + S_HEIGHT, (uint32_t)wb.h);
+    wr16(wb.guest + S_VIEWPORT + 24, (uint32_t)wb.w);
+    wr16(wb.guest + S_VIEWPORT + 26, (uint32_t)wb.h);
+    wr16(wb.guest + S_BITMAP, (uint32_t)(wb.w + 15) / 16 * 2);
+    wr16(wb.guest + S_BITMAP + 2, (uint32_t)wb.h);
+}
+
 /* SetIPrefs (private): IPrefs hands Intuition the preferences it read.
  * Type 8 is the palette (Prefs/Palette): ColorSpecs (index, then red, green
  * and blue in 16 bits) up to an index of -1, for the Workbench screen. The
@@ -724,6 +769,7 @@ NATIVE(i_SetIPrefs)
          * own colours, as on an AGA Workbench; fewer than 8 stay 8 */
         int d = (int)rd16(p + 8);
         wb_init();
+        wb_screen_size((int)rd16(p + 4), (int)rd16(p + 6));
         d = d < 3 ? 3 : d > 8 ? 8 : d;
         if (d != wb.depth) {
             wb.depth = d;

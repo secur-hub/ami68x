@@ -44,8 +44,11 @@ alone) ami68x opens the **ami68x settings** window, where you choose:
 * the **Kickstart ROMs folder** with the ROMs you own, for the WHDLoad games
   that ask for one (it is added to `AMI68X_KICKSTARTS`);
 * the **Workbench icons**: the disk's own, NewIcons (`NewIcons46.lha`, in the
-  zip) or GlowIcons (`StandardGlowIcons.lha` in `DH0:Icone`, with NewIcons
-  as the fallback);
+  zip) or GlowIcons (`StandardGlowIcons.lha` beside ami68x or in
+  `DH0:Icone`, with NewIcons as the fallback). GlowIcons is not in the zip:
+  it is a collection by many authors and its readme does not allow passing
+  it on; choosing it, if it is missing, the window offers to download it
+  from Aminet and puts it beside ami68x;
 * how the **WHDLoad games** look: filter, format and full screen, in the same
   file `whdload.prefs` (`FullScreen=Yes` starts the games in full screen,
   as the option `FullScreen` does). It is the default of every game,
@@ -919,7 +922,8 @@ applies to every launch. The zips for Windows and macOS include, next to ami68x,
 `NewIcons46.lha`, the Aminet archive as it is (its licence
 allows distribution as an intact archive; `tools/fetch-newicons.sh`
 downloads it and checks its SHA-256 during the build). The other sets are not
-included: they are downloaded from Aminet, each with its own licence.
+included: they are downloaded from Aminet, each with its own licence. For
+GlowIcons the settings window does it, if you choose it and it is missing.
 
 The archive can also be inside a disk mounted with `-M`: `-I
 DH0:Icone/NewIcons46.lha`, or just the name, which, if it is not on the PC, is
@@ -1013,6 +1017,15 @@ ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:    # GlowIcons from DH0:Ico
 
 The Preferences work from the HDF, including `ScreenMode` (PAL and RTG modes,
 with frequencies computed from graphics.library's `MonitorSpec`s).
+
+**The Workbench's resolution.** On ami68x the Workbench is the PC's
+desktop, so the resolution chosen in ScreenMode says how big an Amiga pixel
+is on the monitor, as changing the resolution does on an Amiga: the
+desktop's width over the one chosen (on a 1920 desktop: 640 gives pixels 3
+times bigger, 800 or 1024 twice, as with no preference, 1280 or more 1:1),
+with at least 200 lines. IPrefs applies it at the start, before the
+Workbench opens; saved with windows already open, it applies from the next
+start (a message says so). The number of colours applies at once.
 
 AmigaOS remains Cloanto's: the script contains nothing of theirs and the resulting
 HDF is for personal use.

@@ -24,6 +24,9 @@
 #include "os.h"
 #include "lha.h"
 #include <dirent.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #ifdef HAVE_SDL
 #include <SDL2/SDL.h>
 #ifdef _WIN32
@@ -202,6 +205,57 @@ static int wb_disk_bad(const char *wb, char *err, size_t errn)
     return 0;
 }
 
+/* StandardGlowIcons from Aminet: a collection of icons by many authors
+ * whose readme gives no permission to pass it on, so ami68x does not ship
+ * it (NewIcons' licence allows it, intact). Chosen in the settings and not
+ * beside ami68x, the user is asked and it is fetched from Aminet itself,
+ * as the user would. 0 = it is there now */
+static int ask(const char *m);
+#define GLOW_URL "https://aminet.net/pix/gicon/StandardGlowIcons.lha"
+static int glow_path(char *out, size_t n) { snprintf(out, n, "%.4000s/StandardGlowIcons.lha", exedir); return is_file(out); }
+
+static int lha_ok(const char *path)
+{
+    unsigned char b[8];
+    struct stat st;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t r = fread(b, 1, sizeof b, f);
+    fclose(f);
+    return r == sizeof b && !memcmp(b + 2, "-lh", 3) && !stat(path, &st) && st.st_size > 100000;
+}
+
+static int glow_fetch(void)
+{
+    char dst[4200], tmp[4300];
+    if (glow_path(dst, sizeof dst)) return 0;
+    if (!ask(T("Le icone GlowIcons (StandardGlowIcons.lha) non sono incluse in ami68x: sono di molti autori "
+               "e il loro readme non ne permette la ridistribuzione.\n\nScaricarle adesso da Aminet "
+               "(aminet.net, circa 8 MB) nella cartella di ami68x?",
+               "The GlowIcons (StandardGlowIcons.lha) are not included in ami68x: they are by many authors "
+               "and their readme does not allow passing them on.\n\nDownload them now from Aminet "
+               "(aminet.net, about 8 MB) into ami68x's folder?"))) return -1;
+    snprintf(tmp, sizeof tmp, "%s.part", dst);
+    remove(tmp);
+#ifdef _WIN32
+    typedef HRESULT (WINAPI *dl_t)(void *, const char *, const char *, DWORD, void *);
+    HMODULE um = LoadLibraryA("urlmon.dll");
+    dl_t dl = um ? (dl_t)(void *)GetProcAddress(um, "URLDownloadToFileA") : NULL;
+    int ok = dl && dl(NULL, GLOW_URL, tmp, 0, NULL) == S_OK;
+#else
+    int ok = 0;
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp("curl", "curl", "-fsSL", "--max-time", "300", "-o", tmp, GLOW_URL, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) { int st; ok = waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0; }
+#endif
+    if (ok && lha_ok(tmp) && !rename(tmp, dst)) return 0;
+    remove(tmp);
+    return -2;
+}
+
 /* the Workbench: ami68x -M DH0=disk.hdf DH0:, or for the floppy
  * ami68x -L workbench.library -A LIBS=<ami68x>/libs -M DF0=disk.adf DF0:C/LoadWB */
 static int build_wb_from(const lprefs_t *p, const char *wb, char *argv0, int *argc, char ***argv, char *err, size_t errn)
@@ -235,7 +289,10 @@ static int build_wb_from(const lprefs_t *p, const char *wb, char *argv0, int *ar
         nargv[n++] = "-M"; nargv[n++] = diskarg[k];
     }
     snprintf(nbuf[2], sizeof nbuf[2], "%s/NewIcons46.lha", exedir);
-    if (p->icons == 2) { nargv[n++] = "-I"; nargv[n++] = "StandardGlowIcons.lha"; }   /* DH0:Icone */
+    if (p->icons == 2) {                          /* beside ami68x (fetched from Aminet), else DH0:Icone */
+        nargv[n++] = "-I";
+        nargv[n++] = glow_path(nbuf[3], sizeof nbuf[3]) ? nbuf[3] : "StandardGlowIcons.lha";
+    }
     if (p->icons && is_file(nbuf[2])) { nargv[n++] = "-I"; nargv[n++] = nbuf[2]; }
     nargv[n++] = adf ? "DF0:C/LoadWB" : "DH0:";
     nargv[n] = NULL;
@@ -899,8 +956,8 @@ static const char *help(int id)
                  "Where the Kickstart ROMs you own are, for the WHDLoad games that ask for one");
     case H_CLR_WB: case H_CLR_WORK: case H_CLR_KICK: return T("Togli la scelta", "Clear it");
     case H_ICONS:
-        return T("Le icone del Workbench: quelle del disco, NewIcons (incluso) o GlowIcons (in DH0:Icone)",
-                 "The Workbench's icons: the disk's own, NewIcons (included) or GlowIcons (in DH0:Icone)");
+        return T("Le icone del Workbench: quelle del disco, NewIcons (incluso) o GlowIcons (scaricato da Aminet)",
+                 "The Workbench's icons: the disk's own, NewIcons (included) or GlowIcons (downloaded from Aminet)");
     case H_FILTER: return T("Come si vedono i giochi WHDLoad (clic destro: indietro)", "How the WHDLoad games look (right click: back)");
     case H_FIT: return T("Pieno: su tutto lo schermo; originale: con il bordo; zoom: con le proporzioni",
                          "Stretch: over the whole screen; frame: with the border; zoom: with the proportions");
@@ -1235,7 +1292,16 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
         case H_CLR_WB: p->wb[0] = 0; break;
         case H_CLR_WORK: p->work[0] = 0; break;
         case H_CLR_KICK: p->kick[0] = 0; break;
-        case H_ICONS: p->icons = (p->icons + (back ? 2 : 1)) % 3; break;
+        case H_ICONS:
+            p->icons = (p->icons + (back ? 2 : 1)) % 3;
+            if (p->icons == 2) {
+                say(0, T("Scarico StandardGlowIcons.lha da Aminet...", "Downloading StandardGlowIcons.lha from Aminet..."), NULL);
+                int r = glow_fetch();
+                if (r == 0) say(0, T("GlowIcons pronte", "GlowIcons ready"), NULL);
+                else if (r == -2) say(1, T("Download non riuscito: scarica StandardGlowIcons.lha da aminet.net/pix/gicon e mettilo accanto ad ami68x",
+                                         "Download failed: get StandardGlowIcons.lha from aminet.net/pix/gicon and put it beside ami68x"), NULL);
+            }
+            break;
         case H_FILTER: p->filter = step(filter_order, 6, p->filter, back ? -1 : 1); break;
         case H_FIT: p->fit = step(fit_order, 3, p->fit, back ? -1 : 1); break;
         case H_FS: p->fs = !p->fs; break;

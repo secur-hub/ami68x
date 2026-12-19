@@ -44,8 +44,11 @@ solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
 * la **cartella delle ROM Kickstart** che possiedi, per i giochi WHDLoad che
   ne chiedono una (si aggiunge ad `AMI68X_KICKSTARTS`);
 * le **icone del Workbench**: quelle del disco, NewIcons (`NewIcons46.lha`,
-  nello zip) o GlowIcons (`StandardGlowIcons.lha` in `DH0:Icone`, con le
-  NewIcons come riserva);
+  nello zip) o GlowIcons (`StandardGlowIcons.lha` accanto ad ami68x o in
+  `DH0:Icone`, con le NewIcons come riserva). GlowIcons non è nello zip: è
+  una raccolta di molti autori e il suo readme non ne permette la
+  ridistribuzione; scegliendolo, se manca, la finestra chiede di scaricarlo
+  da Aminet e lo mette accanto ad ami68x;
 * come si vedono i **giochi WHDLoad**: filtro, formato e schermo intero, nello
   file `whdload.prefs` (`FullScreen=Yes` fa partire i giochi a schermo
   intero, come l'opzione `FullScreen`). È la scelta di base di tutti i
@@ -918,7 +921,8 @@ vale per ogni avvio. Gli zip per Windows e macOS hanno accanto ad ami68x
 `NewIcons46.lha`, l'archivio di Aminet così com'è (la sua licenza ne
 permette la distribuzione ad archivio intatto; `tools/fetch-newicons.sh` lo
 scarica e ne controlla lo SHA-256 durante la build). Gli altri set non sono
-inclusi: si scaricano da Aminet, ognuno con la sua licenza.
+inclusi: si scaricano da Aminet, ognuno con la sua licenza. Per GlowIcons lo
+fa la finestra delle impostazioni, se lo scegli e non c'è.
 
 L'archivio può stare anche dentro un disco montato con `-M`: `-I
 DH0:Icone/NewIcons46.lha`, oppure solo il nome, che se non c'è sul PC si
@@ -1012,6 +1016,15 @@ ami68x -M DH0=wb31.hdf -I StandardGlowIcons.lha DH0:    # GlowIcons da DH0:Icone
 
 Le Preferenze funzionano dall'HDF, compresa `ScreenMode` (i modi PAL e RTG,
 con le frequenze calcolate dai `MonitorSpec` di graphics.library).
+
+**La risoluzione del Workbench.** In ami68x il Workbench è il desktop del
+PC, quindi la risoluzione scelta in ScreenMode dice quanto è grande un pixel
+dell'Amiga sul monitor, come cambiare risoluzione su un Amiga: la larghezza
+del desktop divisa per quella scelta (su un desktop di 1920: 640 dà pixel
+3 volte più grandi, 800 o 1024 2 volte, come senza preferenza, 1280 o più
+1:1), con almeno 200 righe. IPrefs la applica all'avvio, prima che si apra
+il Workbench; salvata con le finestre già aperte, vale dal prossimo avvio
+(un messaggio lo dice). Il numero di colori si applica subito.
 
 AmigaOS resta di Cloanto: lo script non contiene nulla di suo e l'HDF che
 ne esce è per uso personale.

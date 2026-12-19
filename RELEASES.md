@@ -8,6 +8,8 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 
 Novità:
 - WHDLoad: **nuovo filtro HD**: l'immagine del gioco 4 volte più grande con i contorni ricostruiti. Scalini e diagonali diventano linee lisce, le curve tonde, alla risoluzione piena dello schermo, senza sfocare; a schermo intero si vede molto più pulito. Pulsante **Filtro** nella barra, finestra Impostazioni o `Filter=HD`.
+- Workbench: **la risoluzione scelta in Preferenze ▸ ScreenMode ora conta**: decide quanto sono grandi i pixel dell'Amiga sul monitor, come cambiare risoluzione su un Amiga vero (su un monitor 1920: 640 tutto 3 volte più grande, 800 o 1024 2 volte, 1280 o più 1:1). Si applica all'avvio del Workbench; salvata con le finestre aperte vale dal prossimo avvio.
+- Impostazioni: **scegliendo le icone GlowIcons, se mancano, ami68x propone di scaricarle da Aminet** e le mette accanto a sé. Non sono nello zip perché la raccolta è di molti autori e non ne permette la ridistribuzione.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -15,6 +17,8 @@ Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e A
 
 New:
 - WHDLoad: **new HD filter**: the game's picture 4 times bigger with its edges rebuilt. Stairs and diagonals become smooth lines, curves round, at the screen's full resolution, without blurring; in full screen it looks much cleaner. **Filter** button in the bar, the settings window or `Filter=HD`.
+- Workbench: **the resolution chosen in Prefs ▸ ScreenMode now counts**: it decides how big the Amiga's pixels are on the monitor, as changing the resolution does on a real Amiga (on a 1920 monitor: 640 everything 3 times bigger, 800 or 1024 twice, 1280 or more 1:1). It applies when the Workbench starts; saved with windows open, from the next start.
+- Settings: **choosing the GlowIcons icons, if they are missing, ami68x offers to download them from Aminet** and puts them beside itself. They are not in the zip because the collection is by many authors and does not allow passing it on.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 
