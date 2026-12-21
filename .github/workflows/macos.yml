@@ -24,6 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: NewIcons46.lha kept between builds (Aminet can be down)
+        uses: actions/cache@v4
+        with:
+          path: build-icons/NewIcons46.lha
+          key: newicons46-143250aa
+
       - name: Rosetta 2
         if: runner.arch == 'ARM64'
         run: /usr/bin/pgrep -q oahd || sudo softwareupdate --install-rosetta --agree-to-license

@@ -12,8 +12,18 @@ mkdir -p build-icons
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 if [ ! -f "$CACHE" ] || [ "$(sha "$CACHE")" != "$SUM" ]; then
     rm -f "$CACHE"
-    for url in https://aminet.net/util/wb/NewIcons46.lha https://de.aminet.net/util/wb/NewIcons46.lha; do
-        curl -fsSL --retry 3 -A ami68x-build -o "$CACHE.part" "$url" && mv "$CACHE.part" "$CACHE" && break
+    # Aminet and its mirrors are sometimes down (503, a transfer cut off):
+    # several mirrors, several rounds a while apart. Plain http is fine, the
+    # archive is checked against its SHA-256 below
+    for round in 1 2 3 4; do
+        for url in https://aminet.net/util/wb/NewIcons46.lha http://aminet.net/util/wb/NewIcons46.lha \
+                   http://de.aminet.net/util/wb/NewIcons46.lha http://uk.aminet.net/util/wb/NewIcons46.lha \
+                   http://us.aminet.net/util/wb/NewIcons46.lha; do
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 -A ami68x-build -o "$CACHE.part" "$url" \
+                && [ "$(sha "$CACHE.part")" = "$SUM" ] && mv "$CACHE.part" "$CACHE" && break 2
+            rm -f "$CACHE.part"
+        done
+        if [ $round -lt 4 ]; then sleep 60; fi
     done
 fi
 [ -f "$CACHE" ] || { echo "NewIcons46.lha: download failed" >&2; exit 1; }
