@@ -1,0 +1,445 @@
+# Stato dei lavori di ami68x
+
+[English](STATO_DEI_LAVORI.en.md)
+
+Questo documento serve a passare il progetto a una nuova sessione di lavoro
+(un'altra persona o un altro assistente) che riceve **solo l'accesso a Git**.
+Raccoglie le regole, il metodo, la storia e i lavori in sospeso, come se il
+proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
+toccare qualcosa.
+
+Ultimo aggiornamento: dicembre 2026, dopo il commit `2b6dda8` (v0.2.31 in
+preparazione, non ancora pubblicata).
+
+---
+
+## 1. Chi è l'utente e come si lavora con lui
+
+- Il proprietario scrive **in italiano**, spesso dall'iPhone: messaggi brevi,
+  a volte con errori di battitura e con foto o video dello schermo. Rispondi
+  **sempre in italiano**, in modo chiaro e senza gergo inutile.
+- Usa **Windows 11** (un portatile Acer Aspire, non velocissimo), ha WinRAR e
+  la cartella utente è `C:\Users\ffara`. Prova i giochi WHDLoad e il
+  Workbench con gli zip delle Release.
+- Segnala bug con frasi tipo «non si vede il personaggio», «la musica
+  rallenta», «il pulsante destro non va». Il metodo è sempre:
+  riprodurre il problema, trovare la causa vera (con misure e tracce), fare
+  una correzione **generale** (che valga per tutti i giochi che fanno la
+  stessa cosa, non un trucco per un solo gioco), verificare, scrivere i test
+  se possibile, aggiornare documentazione e note di rilascio, fare commit e
+  push, dare il link per pubblicare la release.
+- Nelle risposte di' sempre con onestà cosa hai verificato e cosa no (per
+  esempio «la versione Windows è compilata ma non l'ho provata»).
+- Domanda ricorrente dell'utente: «le migliorie per un gioco valgono anche per
+  gli altri?». La risposta deve poter essere sì: le correzioni vanno
+  nell'emulazione dell'hardware, non in casi speciali. Le eccezioni per
+  singolo gioco stanno solo nella lista dei giochi noti (vedi §8.6).
+
+## 2. Regole che non si discutono
+
+### 2.1 Autore dei commit
+
+- Ogni commit va fatto così (nome e indirizzo scelti dal proprietario per il
+  progetto):
+
+  ```
+  git -c user.name="Fabrizio Faraone" -c user.email="developer@securlav.it" commit -q -F msg.txt
+  git push -q origin master
+  ```
+
+- **Niente** righe `Co-Authored-By`, `Claude-Session` o simili, e **nessuna
+  menzione di Claude, Anthropic o di un assistente** nei commit, nel codice,
+  nei documenti, nelle release.
+- Si lavora direttamente su `master`, con push dopo ogni commit.
+- Messaggio di commit **bilingue**: prima l'italiano (titolo + corpo), poi una
+  riga `--- English ---`, poi la stessa cosa in inglese. Esempio:
+
+  ```
+  WHDLoad: gli sprite riaccesi dal copper a metà quadro (la rana di Superfrog)
+
+  Una scrittura di SPRxPOS/CTL riarma lo sprite: ...
+
+  --- English ---
+
+  WHDLoad: sprites re-armed by the copper mid-frame (Superfrog's frog)
+
+  A write to SPRxPOS/CTL re-arms the sprite: ...
+  ```
+
+- Non mettere mai indirizzi email personali dell'utente in richieste a
+  servizi esterni.
+
+### 2.2 Documentazione sempre in due lingue
+
+Ogni documento esiste in italiano e in inglese: `README.md` + `README.en.md`,
+`WHDLOAD.md` + `WHDLOAD.en.md`, questo file + `STATO_DEI_LAVORI.en.md`; negli
+zip `LEGGIMI.txt` + `README.txt`. `RELEASES.md` ha in ogni sezione
+`### Italiano` e `### English`. I messaggi che ami68x mostra all'utente
+seguono la lingua del sistema (`host_italian()` in `src/util.c`).
+
+### 2.3 Licenze e cose che NON vanno nel repository
+
+- **Kickstart ROM**: sono dell'utente. ami68x non deve mai contenerne,
+  scaricarne o distribuirne. L'utente le mette in `Devs/Kickstarts` (o le
+  indica con `AMI68X_KICKSTARTS`); su Windows anche in
+  `%USERPROFILE%\.ami68x\Kickstarts`.
+- **AmigaOS 3.1 / dischetti Workbench ed Extras** (commerciali, Cloanto): mai
+  nel repository, mai HDF fatti con essi. `tools/crea-hdf-wb31.py` costruisce
+  l'HDF dai dischetti dell'utente, sul suo PC. Un HDF con AmigaOS dentro non
+  si pubblica mai.
+- **workbench.library 40.5**: scaricabile gratis da Cloanto
+  (`tools/get-wblib.sh`), ma i diritti restano di Cloanto: non scrivere mai
+  che è «liberamente ridistribuibile».
+- **WHDLoad**: il nucleo è «All rights reserved». Non si esegue e non si
+  distribuisce il binario di WHDLoad; ami68x reimplementa il suo ruolo
+  (resload). I file di sviluppo di WHDLoad (include, DEV, suite QA) **non**
+  vanno nel repository: i test li scaricano in `tests/aminet/` (in
+  `.gitignore`).
+- **Slave e dati dei giochi/demo**: solo in locale per i test, mai nel
+  repository. Gli **screenshot dei giochi** invece si possono mettere in
+  `docs/`.
+- **WDelta/WPatch**: non copiare il loro codice; eseguire i loro binari è
+  stato negato: non riprovarci.
+- **WinUAE** (GPL): solo come riferimento di lettura, mai copiarne codice. Il
+  filtro HD è ispirato all'idea di xBR ma scritto da zero.
+- **NewIcons 4.6**: scaricato al momento della build con controllo SHA, mai
+  committato. **StandardGlowIcons** e altri set di icone o utilità di terzi:
+  **non si ridistribuiscono** (il readme di StandardGlowIcons non dà il
+  permesso); ami68x offre solo di scaricarli da Aminet sul PC dell'utente.
+- **Personal Paint**, **Deluxe Paint IV**, l'ADF di ABasiC: solo in locale,
+  niente file né screenshot nel repository.
+- Nessun file `.RTB`.
+- Il codice dei decompressori derivato da *ancient* ha una nota BSD che deve
+  restare in `src/decrunch.c` e in `dist/NOTICES.txt`.
+
+### 2.4 Release
+
+- **Vietato creare, modificare o cancellare le Release di GitHub tramite
+  API.** Le pubblica l'utente a mano. Sono permesse solo letture, per esempio:
+
+  ```
+  gh api repos/secur-hub/ami68x/releases/tags/v0.2.31 --jq .published_at
+  ```
+
+- Quando la release è pubblicata, i workflow `.github/workflows/windows.yml`
+  e `macos.yml` costruiscono e allegano da soli `ami68x-windows.zip` e
+  `ami68x-macos.zip`.
+- All'utente si dà un **link precompilato**, intero e scritto nel messaggio,
+  da aprire dal PC:
+
+  ```
+  https://github.com/secur-hub/ami68x/releases/new?tag=vX.Y.Z&target=master&title=ami68x%20vX.Y.Z&body=<testo URL-encoded>
+  ```
+
+  Il `body` è il testo della sezione `## vX.Y.Z` di `RELEASES.md` (dalla riga
+  dopo il titolo fino alla sezione precedente), codificato per URL. Basta un
+  piccolo script Python con `urllib.parse.quote`.
+- **Prima di dare il link controlla sempre se il tag è già pubblicato.** Se
+  sì, le nuove correzioni vanno in una **nuova** sezione (`vX.Y.Z+1`) in cima
+  a `RELEASES.md`. È successo più volte che l'utente pubblicasse mentre si
+  lavorava.
+- Ogni sezione di `RELEASES.md` ha questa forma:
+
+  ```
+  ## v0.2.31
+
+  ### Italiano
+
+  Correzioni:
+  - WHDLoad: **...**. Spiegazione per l'utente.
+
+  Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+  ### English
+
+  Fixes:
+  - ...
+
+  Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+  ```
+
+- Stato attuale: pubblicate fino alla **v0.2.30**. La **v0.2.31** è in
+  `RELEASES.md` (4 correzioni) ma **non ancora pubblicata**.
+
+## 3. Cos'è ami68x
+
+Un traduttore «alla Rosetta» per eseguire programmi Amiga 68k su PC x86-64
+(Linux, Windows, macOS Intel e Apple Silicon via Rosetta 2):
+
+- **CPU**: interprete 68000/68020/68030 con FPU + **JIT x86-64** (traduzione a
+  blocchi, liveness dei flag, concatenazione dei blocchi, IBTC, registri 68k
+  tenuti nei registri dell'host anche fra i blocchi, rilevamento del codice
+  auto-modificante).
+- **AmigaOS in HLE** (riscritto in C, nessuna ROM): exec (task su coroutine,
+  priorità, prelazione), dos (anche handler da disco, pacchetti), intuition,
+  graphics, layers, gadtools, asl, BOOPSI con le classi di sistema, icon,
+  workbench, diskfont, console, iffparse, datatypes, audio.device/ahi.device,
+  reqtools, colorwheel/gradientslider, cybergraphics (RTG), locale, lowlevel,
+  amigaguide.datatype nativo. Gira MUI 3.8 con le sue demo.
+- **Dischi**: ADF/HDF con filesystem OFS/FFS nativo, avvio di un disco intero
+  (Startup-Sequence con interprete di script nativo). Workbench 3.1 vero da
+  disco (workbench.library 40.5 di Cloanto), IPrefs, ScreenMode, sfondi,
+  GlowIcons/NewIcons in true color.
+- **Finestre**: ogni finestra Amiga è una finestra SDL2 senza cornice sul
+  desktop del PC; il Workbench è il desktop; menu in cima allo schermo.
+- **Modo WHDLoad** (`--whdload`): emula un Amiga 500/1200 a livello di chip
+  (Agnus/Alice, Denise/Lisa, Paula, CIA, copper, blitter, sprite, AGA) per far
+  girare giochi e demo con gli **Slave WHDLoad**, senza il binario di WHDLoad.
+  Dettagli in `WHDLOAD.md`.
+- **Launcher / Impostazioni** (`src/launcher.c`): finestra grafica per
+  scegliere il Workbench (HDF), le opzioni, le associazioni dei file su
+  Windows (.adf .hdf .slave .lha), il set di icone.
+
+## 4. Struttura del repository
+
+- `src/` – tutto il codice C. I principali:
+  - CPU: `cpu.c`, `cpu.h`, `fpu.inc`, `translate.c`, `jit_x64.c`, `cputime.c`.
+  - Memoria e avvio: `mem.c`, `hunk.c`, `main.c` (opzioni, assegnazioni,
+    gestione dei segnali/eccezioni per gli accessi ai chip, `os_shutdown`,
+    `os_restart`).
+  - Sistema operativo: `os*.c`, `intuition.c`, `gfx.c`, `*.inc` (librerie),
+    `lowlevel.c`, `iffparse.c`, `dtformats.c`, `audio.c`, `lha.c`,
+    `decrunch.c`.
+  - Chip (anche fuori da WHDLoad): `chip_custom.c`, `chip_host.c`, `chip.h`.
+  - Display: `display_sdl.c` (finestre, filtri, toolbar, message box),
+    `display_none.c`, `display.h`, `hd_scale.c/.h` (filtro HD).
+  - WHDLoad: `whd.h`, `whd_cpu.c` (CPU come la lascia WHDLoad, eccezioni,
+    pagine protette), `whd_chips.c` (orologio emulato, frame, CIA, Turbo,
+    statistiche), `whd_display.c` (copper, bitplane, sprite, Denise/Lisa,
+    finestra e toolbar), `whd_paula.c` (audio), `whd_input.c` (joystick,
+    mouse, joypad CD32, tastiera), `whd_resload.c` (funzioni resload,
+    opzioni, giochi noti), `whd_files.c`, `whd_vfs.c` (Data= come archivio
+    LhA/Zip), `whd_kick.c` (kickemu con il Kickstart dell'utente),
+    `whd_patch.c`, `whd_slave.c`, `whd_state.c` (salvataggi di stato).
+  - Windows: `win32.c`, `src/win/`.
+  - `launcher.c` – finestra Impostazioni e scelte del Workbench.
+- `tests/` – `run_all.sh`, `run_whd.sh` (test WHDLoad scritti in assembler in
+  `tests/whd/*.s`), `run_lha.sh`, `run_gui.sh`, `cputest.c` (confronto
+  differenziale con Musashi), `jittest.c`, `lhatest.c`, programmi Amiga di
+  prova in `tests/amiga/`, toolchain vbcc in `tests/vbcc`.
+- `tools/` – `build-windows.sh`, `build-macos.sh`, `get-wblib.sh`,
+  `crea-hdf-wb31.py`, ecc.
+- `dist/` – file degli zip (LEGGIMI/README, NOTICES.txt, logo, macos,
+  windows).
+- `docs/` – screenshot usati nei README (anche dei giochi).
+- `libs/` – workbench.library 40.5 (scaricata da Cloanto).
+- `README.md/.en.md`, `WHDLOAD.md/.en.md`, `RELEASES.md`, questo file.
+
+## 5. Compilare e provare
+
+- Linux: `make -j8` → `./ami68x`. Dipendenze: SDL2, libpng, gcc.
+- Test: `make check` (deve finire con codice 0; circa 190 controlli ok, suite
+  QA WHDLoad 324 ok). Il test «display pace 100 Hz» può fallire se la
+  macchina è carica: rilancialo da solo.
+- Windows (cross-compilazione con mingw-w64):
+  `make clean && make WIN=1 SDL2_WIN=<SDL2-2.30.x/x86_64-w64-mingw32> PNG_WIN=<prefisso libpng> -j8`
+  produce `ami68x.exe` (senza console) e `ami68x.com` (per il Prompt dei
+  comandi; serve `ami68x.exe` nella stessa cartella). Poi `make clean && make`
+  per tornare alla build Linux. Il workflow `windows.yml` usa
+  `tools/build-windows.sh`.
+- Con Wine si può provare l'exe:
+  `WINEDEBUG=-all wine64 ami68x.exe ...`.
+- macOS: `tools/build-macos.sh` (workflow su runner Intel).
+
+### 5.1 Variabili per i test WHDLoad (senza finestra, automatici)
+
+- `AMI68X_KICKSTARTS=<cartella>` – dove sono le ROM dell'utente.
+- `AMI68X_WHDFAST=1` – non aspetta il tempo reale.
+- `AMI68X_WHDNODISP=1` – nessuna finestra.
+- `AMI68X_AUDIO=none` – niente audio; `AMI68X_WHDWAV=file.wav` registra.
+- `AMI68X_WHDKEYS="quadro:hex,..."` – tasti (`$59` = F10, esce).
+- `AMI68X_WHDJOY="quadro:hexbits,..."` – joystick: DJ_RIGHT 1, LEFT 2, DOWN 4,
+  UP 8, FIRE 0x10, FIRE2 0x20, PLAY 0x40, ..., PAD 0x8000.
+- `AMI68X_WHDMOUSE="quadro:dx/dy/pulsanti,..."` – mouse (pulsanti: 1
+  sinistro, 2 destro, 4 centrale).
+- `AMI68X_WHDSHOT="quadro:file.bmp,..."` – screenshot.
+- `AMI68X_WHDSTATS=1` – statistiche alla fine (lavoro dell'host per quadro,
+  quadri in ritardo, CPU, audio).
+- `AMI68X_WHDTRACE=1` – traccia.
+- Per le prove «vere» con finestra su Linux senza schermo: `Xvfb :78 -screen 0
+  1920x1080x24 &` e `DISPLAY=:78`; screenshot con `import -window root`.
+
+Esempio:
+
+```
+AMI68X_KICKSTARTS=~/Kickstarts AMI68X_WHDFAST=1 AMI68X_WHDNODISP=1 AMI68X_AUDIO=none \
+AMI68X_WHDSHOT="2000:shot.bmp" AMI68X_WHDKEYS="2010:59" \
+./ami68x --whdload Gioco.slave
+```
+
+I giochi di prova (Slave e dati) l'utente li fornisce: **non sono nel
+repository** e non vanno aggiunti.
+
+## 6. Storia del lavoro (in ordine)
+
+Il `git log` (oltre 150 commit, messaggi bilingui) è la fonte completa. In
+sintesi:
+
+1. **Nucleo**: traduttore 68k a blocchi, loader hunk, exec/dos/utility/math,
+   test differenziali contro Musashi, programmi compilati con vbcc, binari
+   di Aminet (LhA).
+2. **JIT x86-64** nativo e via via più veloce.
+3. **Intuition e graphics su SDL2**, menu, GadTools, asl, BOOPSI, font,
+   multitasking, console, RTG, audio, datatypes, MUI 3.8, reqtools.
+4. **ADF/HDF** con OFS/FFS, comandi di AmigaOS 3.1 da dischetto, Workbench
+   3.1 vero, finestre senza cornice, menu in cima, icone a colori, IPrefs,
+   sfondi, Personal Paint, temi di icone, avvio di un disco intero.
+5. **Windows** (exe, workflow, associazioni dei file) e **macOS**.
+6. **WHDLoad**, a tappe M2–M8: resload, decompressori, CPU come WHDLoad,
+   custom chip + CIA, copper/bitplane/sprite, blitter/Paula/joystick, primi
+   giochi; poi Data= come archivio, AGA, kickemu, resload_Delta, NTSC, modi
+   31 kHz, joypad CD32, memoria ombra, scorrimento fluido (vsync, 50 Hz),
+   stati salvati, toolbar, Turbo e Turbo automatico, SteadyColors, filtri
+   (CRT, morbido, liscio, nitido, **super** di base, **HD**), formato (immagine
+   piena di base).
+7. **Launcher**: finestra Impostazioni, doppio clic su .adf/.hdf/.slave/.lha,
+   errori in finestra di dialogo, niente console visibile all'avvio dei
+   giochi.
+8. Correzioni per giochi segnalati dall'utente: The Settlers (colori e audio,
+   scritture tardive del copper), Flashback (audio nel gioco), Monkey Island
+   (sfondi, ExpMem), Cannon Fodder CD32, North & South (puntatore), Oscar AGA
+   (fascia a sinistra, BPLCON1; deve restare a velocità A500), Zool AGA
+   (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
+   Family (tastiera come joystick).
+
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.31)
+
+### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
+
+Il gioco legge solo il protocollo del joypad CD32. Ora la porta 1 risponde
+**sempre** come joypad CD32 quando POTGO mette OUTRX=1 e DATRX=0 (tolta la
+condizione `DJ_PAD` in `whd_input_potgo`). Fire = rosso, FIRE2 = blu.
+ReadJoyPort continua a dire JOYSTK salvo con DJ_PAD. Lettura di PRA della
+CIA-A: un tasto premuto tira il pin a massa anche se pilotato alto, tranne il
+bit 7 mentre il pad sta scorrendo
+(`v &= ~(g_whd.fire & (whd_input_pad_shift() ? 0x40 : 0xC0))` in
+`whd_chips.c`). Test `tests/whd/cd32pad.s` aggiornato.
+
+### 7.2 Filtro HD (v0.2.27, poi migliorato)
+
+`src/hd_scale.c`: ricostruzione dei contorni 4× in stile xBR, scritta da
+zero. Distanza pesata in YUV (dy·48 + du·7 + dv·6), regola d'angolo con
+confronto «lungo/attraverso», linee a 45°, piatte e ripide, copertura
+antialias con tabelle `cov[4][16]`, prima «fusione» del retino (dithering)
+come nel filtro super. `DISP_HD = 5` in `display.h`; `hd_make` in
+`display_sdl.c` crea una texture 4× che la GPU scala linearmente. Nomi e
+ordine dei filtri in `launcher.c`, `whd_resload.c` (`filter_names[6]`),
+`whd_display.c` (ciclo dei filtri sulla toolbar). Opzione `Filter=HD`.
+
+- v0.2.29: lavoro diviso su più core (pool pthread di core−1, massimo 8
+  fasce; il chiamante fa la fascia 0); immagine identica.
+- v0.2.31: **solo le righe che cambiano**. `hd_scale(a, w, h, o, work, y0,
+  y1)` rifà solo le righe y0..y1; `hd_make` confronta il quadro con il
+  precedente, trova la fascia cambiata (allargata di 4 righe) e aggiorna solo
+  quella parte della texture. Si rifà tutto se un altro filtro ha disegnato
+  nel frattempo (`hd_stale`) o se cambiano dimensioni/buffer. Verificato con
+  un programma di prova che il risultato parziale è identico byte per byte
+  al calcolo completo. In The Settlers: 54% di un core invece del 92%.
+
+### 7.3 Risoluzione del Workbench da ScreenMode (v0.2.28, poi v0.2.31)
+
+Il Workbench è il desktop del PC: la risoluzione scelta in ScreenMode decide
+quanto è grande un pixel Amiga (`g_disp_scale`). `wb_screen_size(w,h)` in
+`intuition.c`, chiamata da SetIPrefs (tipo 1). Regola attuale (v0.2.31):
+`s = larghezza_desktop / larghezza_scelta` (troncata: i pixel più grandi con
+cui la larghezza scelta sta ancora nel desktop), con almeno 200 righe. Su un
+desktop di 1920: 640 → ×3, 800 → ×2 (come prima), 1024 o più → ×1. Si applica
+subito all'avvio (IPrefs gira prima di LoadWB); se ci sono finestre aperte
+compare un messaggio con «Riavvia ora» / «Più tardi»: «Riavvia ora» chiama
+`os_restart()` (`main.c`), che riavvia ami68x con gli stessi argomenti dopo
+aver chiuso e scritto i file. Non è stato provato a mano il riavvio.
+Le stringhe passate a `disp_message_box` sono Latin-1 (`"Pi\xF9 tardi"`).
+
+### 7.4 GlowIcons da Aminet (v0.2.28)
+
+Nel launcher: `glow_path/lha_ok/glow_fetch` scaricano
+`https://aminet.net/pix/gicon/StandardGlowIcons.lha` nella cartella
+dell'exe (Windows: `URLDownloadToFileA` caricata da urlmon.dll; altrove
+`curl`). Controllo: `-lh` all'offset 2 e dimensione > 100000. Il clic
+dall'interfaccia e il download su Windows non sono stati provati.
+
+### 7.5 Superfrog: la rana non si vedeva (v0.2.30)
+
+Il gioco riusa gli sprite più in basso: il copper riscrive SPRxPT, SPRxPOS e
+SPRxCTL a metà quadro. ami68x considerava «finito» (stato 3) uno sprite spento
+in cima e lo ignorava fino al quadro dopo. Correzione in `spr_written`
+(`whd_display.c`): una scrittura di POS/CTL rimette lo sprite nello stato 1
+(attende il nuovo inizio verticale, con il puntatore com'è). Vale per tutti i
+giochi che fanno lo stesso.
+
+### 7.6 The Settlers: pulsante destro (v0.2.31)
+
+Nei test il pulsante destro funziona (tenuto premuto con il mouse che si
+muove fa scorrere la mappa; POTGOR DATLY va a 0). Causa probabile del
+problema dell'utente: un clic rapido premuto e rilasciato fra due quadri non
+veniva mai visto dal gioco. Ora in `whd_input.c` un pulsante premuto resta
+premuto almeno un quadro (`mb_new`, `mb_up`, `mb_late`). **Da confermare
+con l'utente** (bandierine, edifici).
+
+### 7.7 Superfrog: musica dell'intro che rallenta (v0.2.31)
+
+Nell'emulazione la musica va a ritmo costante (contate le accensioni dei
+canali audio per tempo emulato). Il problema era il costo per l'host:
+l'intro legge VHPOSR circa 2.600 volte a quadro e ogni lettura dal codice
+JIT passa per una trappola di accesso alla memoria (SIGSEGV su Linux,
+eccezione vettoriale su Windows, più lenta). L'intro costava ~8,5 ms a quadro
+contro 5 del gioco. Correzione in `whd_tick` (`whd_chips.c`): se lo stesso
+blocco si ripete leggendo il raster (`beam_reads`), è un'attesa; fra due
+letture il tempo emulato avanza di un ottavo di riga (`whd_idle(cyc +
+g_whd_line_cc / 4)`). Risultato nei primi 1200 quadri: da 5,4 a 3,3 ms medi,
+picco da 15 a 7,9 ms. Possibile miglioramento futuro più radicale: far
+emettere al JIT una chiamata diretta per gli accessi ai registri custom
+invece della trappola.
+
+## 8. Note tecniche utili
+
+1. **Accessi ai chip dal JIT**: la memoria dei registri custom
+   ($DFF000–$DFFFFF) e delle CIA è protetta; un accesso dal codice JIT genera
+   un'eccezione che `on_mmio` (`main.c`) decodifica (`x86_emul_access` in
+   `chip_custom.c`). È corretto ma costoso: i giochi che martellano un
+   registro diventano lenti sui PC deboli.
+2. **Orologio WHDLoad**: `cyc` in cicli CPU a 7,09 MHz (PAL); una riga =
+   `g_whd_line_cc` colour clock = 2× cicli CPU; `whd_idle(fino_a)` fa
+   avanzare il tempo fino al prossimo evento.
+3. **Turbo automatico**: `whd_tick` riconosce i cicli d'attesa (stesso blocco,
+   stessi registri o lettura di raster/INTREQR/DMACONR/CIA) per decidere se
+   accelerare la CPU.
+4. **Audio**: `whd_paula_frame` adatta il ritmo (±1%) al riempimento del
+   buffer dell'host.
+5. **Statistiche**: `AMI68X_WHDSTATS=1` stampa «host work per frame», «frames
+   late», «host CPU»; usale prima e dopo ogni ottimizzazione.
+6. **Giochi noti**: in `whd_resload.c` c'è una lista con le impostazioni
+   provate per alcuni giochi (es. Zool AGA con Turbo ×4; Oscar deve restare
+   a velocità A500).
+7. **Opzioni ricordate**: la scelta della CPU (Turbo) è ricordata per ogni
+   gioco; i pulsanti Filtro e Formato valgono per il gioco in corso.
+8. Di base: filtro **super**, immagine **piena** (anche dal Workbench e da
+   riga di comando), finestra: un clic prende il mouse, F11 lo libera.
+
+## 9. Lavori in sospeso e idee
+
+- **Da confermare con l'utente** sulla v0.2.31: pulsante destro in The
+  Settlers, risoluzione del Workbench (anche «Riavvia ora»), musica
+  dell'intro di Superfrog sul suo PC, filtro HD in The Settlers.
+- Filtro HD come predefinito: solo se l'utente lo chiede (ora è super).
+- Saltare le intro (Flashback, Another World, The Settlers con `Custom1=1`):
+  l'utente ha detto che ci pensa lui. Non farlo senza richiesta.
+- Pacchetto `.app` per macOS.
+- MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest e Guru cliccando.
+- Colori delle icone MagicWB (ReadMe di MUI) e immagini sbiadite nelle
+  preferenze di MUI.
+- Possibile: JIT con chiamata diretta per i registri custom (vedi §7.7).
+
+## 10. Come chiudere ogni lavoro (lista di controllo)
+
+1. Riprodurre, misurare, correggere in modo generale.
+2. Togliere ogni riga di debug temporanea.
+3. `make check` → codice 0.
+4. Build Windows (e ritorno alla build Linux).
+5. Aggiornare `README*.md` / `WHDLOAD*.md` se cambia il comportamento, in
+   entrambe le lingue.
+6. Controllare se l'ultima versione è pubblicata; aggiungere la voce nella
+   sezione giusta di `RELEASES.md` (italiano e inglese).
+7. Commit bilingue con l'autore del §2.1, `git push -q origin master`.
+8. Rispondere in italiano: causa, correzione, cosa è verificato e cosa no,
+   link completo per la release.
