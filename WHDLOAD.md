@@ -767,6 +767,10 @@ quanto vuole, e il puntatore dell'host non può restargli sopra: un clic
 nella finestra prende il mouse, come negli emulatori (il puntatore
 dell'host sparisce e resta solo quello del gioco; quel clic non arriva al
 gioco) e `F11` lo libera o lo riprende; il titolo della finestra lo dice.
+Il tasto Menu della tastiera (quello fra Alt Gr e Ctrl di destra), tenuto
+premuto, è il pulsante destro del mouse tenuto premuto: con il touchpad di
+un portatile si può così tenere il destro e cliccare il sinistro (in The
+Settlers il destro sulla bandierina e poi il sinistro, per i geologi).
 Su Windows la tastiera fa da joystick già senza l'opzione; per i giochi
 che vogliono i tasti cursore, Ctrl o Alt come tasti c'è `NoJoyKeys`
 (anche come tooltype dell'icona);

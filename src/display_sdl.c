@@ -1105,6 +1105,19 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
                 ev->type = DE_GRAB;
                 return 1;
             }
+            /* a window of disp_vsync (a game): the Menu key held is the right
+             * mouse button held, for a laptop's touchpad (The Settlers: the
+             * right button on a flag, then the left one) */
+            if (ev->d && ev->d->ren && e.key.keysym.scancode == SDL_SCANCODE_APPLICATION) {
+                if (e.key.repeat) break;
+                int mx, my;
+                SDL_GetMouseState(&mx, &my);
+                ev->type = DE_BUTTON;
+                to_picture(ev->d, mx, my, &ev->x, &ev->y);
+                ev->button = 3;
+                ev->down = e.type == SDL_KEYDOWN;
+                return 1;
+            }
             /* a window of disp_vsync: F12 or Alt+Return, full screen or back */
             if (ev->d && ev->d->ren && (e.key.keysym.sym == SDLK_F12 ||
                                         (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {

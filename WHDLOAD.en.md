@@ -757,7 +757,7 @@ option the cursor keys, Ctrl as fire and right Alt as the second button
 it likes, and the host's pointer cannot stay over it: a click in the
 window takes the mouse, as emulators do (the host pointer disappears and
 only the game's is left; that click does not reach the game) and `F11`
-frees it or takes it again; the window's title says so. On Windows the
+frees it or takes it again; the window's title says so. The keyboard's Menu key (between Alt Gr and the right Ctrl), held down, is the right mouse button held down: with a laptop's touchpad one can so hold the right button and click the left one (in The Settlers the right one on a flag, then the left one, for the geologists). On Windows the
 keyboard is a joystick even without the option; for games that want the cursor keys,
 Ctrl or Alt as keys there is `NoJoyKeys` (also as a tool type of the icon); `JOY1DAT` encoded as the
 hardware does, fire on bit 7 of CIA-A port A, the second button on

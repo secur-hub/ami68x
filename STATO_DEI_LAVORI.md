@@ -158,8 +158,8 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Stato attuale: pubblicate fino alla **v0.2.31**. La **v0.2.32** è in
-  `RELEASES.md` (ScreenMode con «Normale») ma **non ancora pubblicata**.
+- Stato attuale: pubblicate fino alla **v0.2.32**. La **v0.2.33** è in
+  `RELEASES.md` (tasto Menu = pulsante destro) ma **non ancora pubblicata**.
 
 ## 3. Cos'è ami68x
 
@@ -376,7 +376,11 @@ muove fa scorrere la mappa; POTGOR DATLY va a 0). Causa probabile del
 problema dell'utente: un clic rapido premuto e rilasciato fra due quadri non
 veniva mai visto dal gioco. Ora in `whd_input.c` un pulsante premuto resta
 premuto almeno un quadro (`mb_new`, `mb_up`, `mb_late`). **Da confermare
-con l'utente** (bandierine, edifici).
+con l'utente** (bandierine, edifici). L'utente usa il touchpad e non riesce a tenere il destro
+e premere il sinistro (geologi: destro sulla bandierina, poi sinistro): dalla
+v0.2.33 il tasto **Menu** tenuto premuto è il pulsante destro (in
+`display_sdl.c`, solo nelle finestre dei giochi). Provato: con Menu premuto
+e il mouse che si muove, la mappa scorre.
 
 ### 7.7 Superfrog: musica dell'intro che rallenta (v0.2.31)
 

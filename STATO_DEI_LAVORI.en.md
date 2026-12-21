@@ -158,8 +158,8 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.31**. **v0.2.32** is in
-  `RELEASES.md` (ScreenMode with "Default") but **not published yet**.
+- Current state: published up to **v0.2.32**. **v0.2.33** is in
+  `RELEASES.md` (Menu key = right button) but **not published yet**.
 
 ## 3. What ami68x is
 
@@ -371,7 +371,10 @@ the map; POTGOR DATLY goes to 0). Likely cause of the user's problem: a quick
 click, pressed and released between two frames, was never seen by the game.
 Now in `whd_input.c` a pressed button stays down for at least a frame
 (`mb_new`, `mb_up`, `mb_late`). **To be confirmed with the user** (flags,
-buildings).
+buildings). The user has a touchpad and cannot hold the right button while
+pressing the left (geologists: right on the flag, then left): since v0.2.33
+the **Menu** key held down is the right button (in `display_sdl.c`, game
+windows only). Tried: with Menu held and the mouse moving, the map scrolls.
 
 ### 7.7 Superfrog: intro music slowing down (v0.2.31)
 

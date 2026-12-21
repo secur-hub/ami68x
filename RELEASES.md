@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.33
+
+### Italiano
+
+Novità:
+- WHDLoad: **il tasto Menu della tastiera fa da pulsante destro del mouse**, finché resta premuto. Con il touchpad di un portatile non si riesce a tenere premuto il destro e intanto cliccare il sinistro, come chiede The Settlers per chiamare i geologi (destro sulla bandierina, poi sinistro): ora si tiene premuto il tasto Menu (fra Alt Gr e Ctrl di destra) e si clicca. Tenuto premuto mentre si muove il mouse, fa anche scorrere la mappa.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- WHDLoad: **the keyboard's Menu key is the right mouse button**, as long as it is held down. With a laptop's touchpad one cannot hold the right button down while clicking the left one, as The Settlers asks to call the geologists (right on the flag, then left): now hold the Menu key (between Alt Gr and the right Ctrl) and click. Held while the mouse moves, it scrolls the map too.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.32
 
 ### Italiano
