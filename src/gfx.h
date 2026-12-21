@@ -155,5 +155,6 @@ void      gfx_lib_init(uint32_t base);
 extern void (*g_gui_pump)(int timeout_ms);
 
 int gfx_rp_rgb(uint32_t rp, uint32_t cm, int x0, int y0, int w, int h, uint32_t *out);   /* PRD_DUMPRPORT */
+int gfx_mode_size(uint32_t id, int *w, int *h);   /* a display mode's size */
 
 #endif

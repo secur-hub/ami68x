@@ -3441,3 +3441,10 @@ uint32_t gfx_ensure_font(void)
 }
 
 #include "rtg.inc"
+
+/* a display mode's size (IPrefs' ScreenMode with "Default" width or height) */
+int gfx_mode_size(uint32_t id, int *w, int *h)
+{
+    int d;
+    return mode_info(id, w, h, &d);
+}

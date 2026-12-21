@@ -773,7 +773,13 @@ NATIVE(i_SetIPrefs)
          * own colours, as on an AGA Workbench; fewer than 8 stay 8 */
         int d = (int)rd16(p + 8);
         wb_init();
-        wb_screen_size((int)rd16(p + 4), (int)rd16(p + 6));
+        /* "Default" width or height (STDSCREENWIDTH, ~0): the mode's own */
+        int sw = (int)rd16(p + 4), sh = (int)rd16(p + 6), mw, mh;
+        if ((sw == 0 || sw >= 0xFFFF || sh == 0 || sh >= 0xFFFF) && gfx_mode_size(rd32(p), &mw, &mh)) {
+            if (sw == 0 || sw >= 0xFFFF) sw = mw;
+            if (sh == 0 || sh >= 0xFFFF) sh = mh;
+        }
+        wb_screen_size(sw, sh);
         d = d < 3 ? 3 : d > 8 ? 8 : d;
         if (d != wb.depth) {
             wb.depth = d;

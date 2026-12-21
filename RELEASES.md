@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.32
+
+### Italiano
+
+Correzioni:
+- Workbench: **la risoluzione scelta in ScreenMode ora cambia davvero la grandezza di finestre e scritte**, anche con «Normale» spuntato accanto a larghezza e altezza (com'è di solito). In quel caso ScreenMode non scrive 1024×768 ma «la dimensione del modo», e ami68x ignorava la scelta; ora la ricava dal modo scelto (per esempio RTG:1024x768: su un desktop di 1920 pixel 1:1, scritte più piccole).
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- Workbench: **the resolution chosen in ScreenMode now really changes the size of windows and text**, also with "Default" ticked next to width and height (as it usually is). Then ScreenMode does not write 1024×768 but "the mode's size", and ami68x ignored the choice; now it takes it from the mode chosen (for example RTG:1024x768: on a 1920 desktop 1:1 pixels, smaller text).
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.31
 
 ### Italiano

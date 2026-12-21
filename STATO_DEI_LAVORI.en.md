@@ -158,8 +158,8 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.30**. **v0.2.31** is in
-  `RELEASES.md` (4 fixes) but **not published yet**.
+- Current state: published up to **v0.2.31**. **v0.2.32** is in
+  `RELEASES.md` (ScreenMode with "Default") but **not published yet**.
 
 ## 3. What ami68x is
 
@@ -343,7 +343,8 @@ desktop: 640 → ×3, 800 → ×2 (as before), 1024 or more → ×1. It applies 
 once at the start (IPrefs runs before LoadWB); with windows open a message
 offers "Restart now" / "Later": "Restart now" calls `os_restart()`
 (`main.c`), which starts ami68x again with the same arguments after closing
-and writing the files. The restart was not tried by hand. Strings given to
+and writing the files. The restart was not tried by hand. v0.2.32: with "Default" ticked ScreenMode passes width/height ~0; now
+SetIPrefs takes them from the mode (`gfx_mode_size` in `gfx.c`, e.g. RTG:1024x768). Strings given to
 `disp_message_box` are Latin-1 (`"Pi\xF9 tardi"`).
 
 ### 7.4 GlowIcons from Aminet (v0.2.28)
