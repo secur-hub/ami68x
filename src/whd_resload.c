@@ -700,6 +700,7 @@ static void game_prefs_path(char *out, size_t n)
  * after a try. */
 static const struct { const char *name; int turbo; } known_games[] = {
     { "zoolaga", 4 },                       /* Zool AGA: at an A500's speed it drops frames */
+    { "civilization(aga)", 8 },             /* Civilization AGA (ws_Name): at an A500's speed a new world takes about 4 minutes */
 };
 
 /* s squeezed: lower case, no spaces, underscores or dashes */

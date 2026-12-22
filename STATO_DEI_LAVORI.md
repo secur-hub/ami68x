@@ -554,8 +554,13 @@ Lo Slave (1.1, 14/12/2009) legge `WHDLTAG_Private3` ($88000005) e, se è 0, si
 ferma: WHDLoad non registrato. Il tag non è documentato: il senso viene dal
 codice dello Slave. La registrazione è finita con WHDLoad 18.2 (23/12/2015) e
 noi ci presentiamo come la 20, quindi `r_Control` (`whd_resload.c`) ora dà 1.
-Test in `tests/whd/ntsc.s`. Provati scelta dei comandi, titoli e introduzione,
-non la partita.
+Test in `tests/whd/ntsc.s`.
+
+L'utente l'ha poi visto fermo alla presentazione: a velocità A500 il gioco crea
+il mondo in circa 4 minuti, con il filmato che non si salta. Ora è fra i
+`known_games` con `Turbo=8`: con Invio premuto subito, dall'avvio alla mappa
+passano circa 80 secondi invece di oltre 6. Provati fondazione di una città e
+qualche turno. I titoli si saltano con Invio, non con il mouse.
 
 ## 8. Note tecniche utili
 
@@ -629,7 +634,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 23:35 | B | Civilization AGA: troppo lento a velocità A500 | src/whd_resload.c, documenti |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 

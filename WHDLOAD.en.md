@@ -861,7 +861,7 @@ data from Aminet (neither is in this repository):
 | Infogrames, "North & South" (Slave 1.5, Kickstart 1.3) | runs: logo, credits with the music, the language chosen with the mouse, the title and the menu |
 | Delphine, "Another World" Italian (Slave 2.4, Kickstart 1.3) | runs up to the code wheel (the Slave removes it only from the French and English versions); it used to stop with `TDREASON_DOSREAD` 103, because `resload_Examine` wrote the FIB's 32 reserved bytes over `kickfs.s`'s lock |
 | Sensible, "Cannon Fodder" CD32 (Slave 1.2, for WHDLoad 13) | works: intro, mission 1 and the game; it used to stop with `TDREASON_PATCHALIGN` (a `PL_L` at an odd address: WHDLoad checks the alignment only for Slaves made for 17 or later) and then with an illegal instruction (a 2-byte `PL_S`: WHDLoad writes a `NOP` there, not a `BRA.W`) |
-| MicroProse, "Civilization" AGA (Slave 1.1 of 2009, Kickstart 3.1) | works: choice of the controls, titles and intro (a match was not tried); it used to stop with `TDREASON_MUSTREG` (`WHDLTAG_Private3` at 0, that is WHDLoad not registered: registration ended with 18.2, and ami68x now answers 1) |
+| MicroProse, "Civilization" AGA (Slave 1.1 of 2009, Kickstart 3.1) | works: choice of the controls, titles, intro and a match (a city founded, turns played), with `Turbo=8` by itself (§26); it used to stop with `TDREASON_MUSTREG` (`WHDLTAG_Private3` at 0, that is WHDLoad not registered: registration ended with 18.2, and ami68x now answers 1) |
 
 Tests:
 
@@ -1487,7 +1487,9 @@ plays its introduction at twice the pace, and runs well as an A500; Zool
 AGA instead drops pictures as an A500 and wants `Turbo`. **Known games**
 start at the speed tried: a list in `src/whd_resload.c` (`known_games`),
 known by the Slave's file name (no extension) or `ws_Name`, in lower case
-and without spaces, `_` and `-`. For now `zoolaga` (Zool AGA): `Turbo`.
+and without spaces, `_` and `-`. For now `zoolaga` (Zool AGA): `Turbo`;
+`civilization(aga)` (Civilization AGA): `Turbo=8`, because as an A500 it takes
+about 4 minutes to make a world.
 The options and the game's `.ami68x` file count over the list.
 
 Test: `tests/whd/turbo.s` counts the frames with the VBL and the turns of

@@ -547,8 +547,13 @@ The Slave (1.1, 14 Dec 2009) reads `WHDLTAG_Private3` ($88000005) and stops if
 it is 0: WHDLoad not registered. The tag is not documented: its meaning comes
 from the Slave's code. Registration ended with WHDLoad 18.2 (23 Dec 2015) and
 we say we are 20, so `r_Control` (`whd_resload.c`) now gives 1. Test in
-`tests/whd/ntsc.s`. The choice of the controls, the titles and the intro were
-tried, a match was not.
+`tests/whd/ntsc.s`.
+
+The user then saw it stuck at the presentation: at an A500's speed the game
+takes about 4 minutes to make the world, with an intro that cannot be skipped.
+It is now one of the `known_games`, with `Turbo=8`: pressing Return at once,
+from the start to the map it takes about 80 seconds instead of over 6. Founding a
+city and some turns were tried. Return skips the titles, the mouse does not.
 
 ## 8. Useful technical notes
 

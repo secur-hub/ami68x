@@ -876,7 +876,7 @@ dati di Aminet (né gli uni né gli altri sono in questo repository):
 | Infogrames, "North & South" (Slave 1.5, Kickstart 1.3) | va: logo, crediti con la musica, la lingua scelta con il mouse, il titolo e il menu |
 | Delphine, "Another World" italiano (Slave 2.4, Kickstart 1.3) | va fino alla ruota dei codici (lo Slave la toglie solo alle versioni francese e inglese); prima si fermava con `TDREASON_DOSREAD` 103, perché `resload_Examine` scriveva i 32 byte riservati del FIB sopra il lock di `kickfs.s` |
 | Sensible, "Cannon Fodder" CD32 (Slave 1.2, per WHDLoad 13) | va: introduzione, missione 1 e il gioco; prima si fermava con `TDREASON_PATCHALIGN` (un `PL_L` a un indirizzo dispari: WHDLoad controlla l'allineamento solo per gli Slave fatti per la 17 o successive) e poi con un'istruzione illegale (un `PL_S` di 2 byte: WHDLoad ci scrive un `NOP`, non un `BRA.W`) |
-| MicroProse, "Civilization" AGA (Slave 1.1 del 2009, Kickstart 3.1) | va: scelta dei comandi, titoli e introduzione (la partita non è stata provata); prima si fermava con `TDREASON_MUSTREG` (`WHDLTAG_Private3` a 0, cioè WHDLoad non registrato: la registrazione non esiste più dalla 18.2, e ora ami68x risponde 1) |
+| MicroProse, "Civilization" AGA (Slave 1.1 del 2009, Kickstart 3.1) | va: scelta dei comandi, titoli, introduzione e partita (fondata una città, passati i turni), con `Turbo=8` da solo (§26); prima si fermava con `TDREASON_MUSTREG` (`WHDLTAG_Private3` a 0, cioè WHDLoad non registrato: la registrazione non esiste più dalla 18.2, e ora ami68x risponde 1) |
 
 Test:
 
@@ -1515,7 +1515,8 @@ invece come un A500 perde immagini e vuole `Turbo`. **I giochi noti**
 partono alla velocità provata: un elenco in `src/whd_resload.c`
 (`known_games`), riconosciuti dal nome del file dello Slave (senza
 estensione) o da `ws_Name`, in minuscolo e senza spazi, `_` e `-`. Per
-ora `zoolaga` (Zool AGA): `Turbo`. Le opzioni e il file `.ami68x` del
+ora `zoolaga` (Zool AGA): `Turbo`; `civilization(aga)` (Civilization AGA):
+`Turbo=8`, perché come un A500 crea il mondo in circa 4 minuti. Le opzioni e il file `.ami68x` del
 gioco valgono più dell'elenco.
 
 Test: `tests/whd/turbo.s` conta i fotogrammi con il VBL e i giri di un
