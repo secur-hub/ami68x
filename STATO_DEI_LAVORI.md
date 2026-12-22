@@ -559,7 +559,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 22/12 21:48 | B | MUI: Guru cliccando nelle preferenze (`ParseIX` scrive oltre la struttura) e altri difetti trovati cliccando nei programmi MUI. Prove sul ramo temporaneo `mui-guru` | `src/os_misc.c`, `tests/` (poi forse `src/intuition.c`: lo scrivo qui prima) |
 
 ### 11.2 Regole
 
