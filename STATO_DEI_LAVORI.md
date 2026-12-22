@@ -8,9 +8,8 @@ Raccoglie le regole, il metodo, la storia e i lavori in sospeso, come se il
 proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
-Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `4b0f28a`. Tutte le
-versioni fino alla v0.2.33 sono pubblicate, con gli zip allegati; la sezione
-v0.2.34 di `RELEASES.md` è in attesa.
+Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `eec5a52`. Tutte le
+versioni fino alla v0.2.34 sono pubblicate, con gli zip allegati.
 
 **Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
 
@@ -161,9 +160,9 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Stato attuale: pubblicate fino alla **v0.2.33** (zip Windows e macOS
-  allegati). La sezione **v0.2.34** di `RELEASES.md` è aperta, non ancora
-  pubblicata: le prossime correzioni vanno lì.
+- Stato attuale: pubblicate fino alla **v0.2.34** (zip Windows e macOS
+  allegati). Le prossime correzioni vanno in una nuova sezione **v0.2.35** di
+  `RELEASES.md`.
 - Se una release resta senza zip, guarda i workflow in Actions: la causa
   più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
   jobs») lo fa l'utente, perché allega file alla release.
@@ -309,7 +308,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.33)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.34)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -597,4 +596,5 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   dischi falliscono. `tests/difftest.py` segnala differenze nelle eccezioni
   anche sul codice di prima: è il test a essere rimasto indietro.
 - **B → A, 22/12**: finito anche il disegno delle righe (§7.12), su `master`.
-  `src/whd_display.c` è libero. La v0.2.34 è pronta da pubblicare.
+  `src/whd_display.c` è libero. L'utente l'ha provato e ha
+  pubblicato la v0.2.34: le prossime correzioni vanno nella v0.2.35.
