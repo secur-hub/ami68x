@@ -73,6 +73,7 @@ struct gscreen {
 canvas_t *canvas_new(int w, int h, gscreen_t *scr);
 void      canvas_free(canvas_t *cv);
 void      canvas_resize(canvas_t *cv, int w, int h);
+void      gfx_halfbrite(gscreen_t *s);                       /* an EHB screen's colours 32-63 from 0-31 */
 void      gfx_set_color(gscreen_t *s, int i, uint32_t rgb);   /* a screen's pen i (ColorMap too) */
 void      cv_fill(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);
 void      cv_line(canvas_t *cv, int x0, int y0, int x1, int y1, int pen);

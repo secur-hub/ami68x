@@ -12,9 +12,10 @@ for d in "$V" "$T" "$N"; do
     [ -d "$d" ] || { echo "skip: $d missing (see tests/run_gui.sh)"; exit 0; }
 done
 W=$(mktemp -d)
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
+R=$PWD
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta vista protezione; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta vista mezzetinte protezione; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -242,7 +243,8 @@ done
 # what a paint program needs: ExecBase->MemList with live free counts,
 # resources and draco.resource (no custom chips), a layer of the program's own
 # on a BitMap, BltTemplate, ExtendFont, GetPrefs, DrawEllipse without radius,
-# BltBitMap into and out of a screen's BitMap meeting the windows on it, and a
+# BltBitMap into and out of a screen's BitMap meeting the windows on it, blits
+# from a BitMap with BytesPerRow 0 (each line made taller: Deluxe Paint IV), a
 # key reaching the active window rather than the one at the pointer
 out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="300:key:k" timeout 30 "$A" pittura 2>/dev/null)
 for e in "MemList: chip si, fast si" "chip: tipo 10, limiti giusti si" "mh_Free cala con AllocMem: si" "e risale con FreeMem: si" \
@@ -250,6 +252,8 @@ for e in "MemList: chip si, fast si" "chip: tipo 10, limiti giusti si" "mh_Free 
          "CreateUpfrontLayer: si" "dentro il layer: 1, fuori: 0 0" "WritePixel nel layer (3,2): 2" "MoveLayer: 15,4" "DeleteLayer: fatto" \
          "BltTemplate: 3300 0033" "ellisse senza raggio: 2, piatta: 220" "ExtendFont: si" "estensione: si" "StripFont: si" \
          "GetPrefs: font 8, doppio clic 0.500000" "blit nella BitMap dello schermo: finestra 5, schermo 5, accanto 0" \
+         "BltBitMap da BytesPerRow 0: 0000 0000 f00f f00f 0ff0 0ff0 0000" \
+         "BltBitMapRastPort da BytesPerRow 0: 0000 0000 f00f f00f 0ff0 0ff0 0000" \
          "blit dalla BitMap dello schermo: 6 0" "tasto alla finestra attiva: si" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    pittura: $e"; else echo "FAIL  pittura: expected \"$e\""; echo "$out"; status=1; fi
 done
@@ -272,6 +276,14 @@ for e in "ActiView: si, copper list: si" "AvailMem con -a 30: entro 30 MB, MEMF_
          "SetPrefs poi GetPrefs: shade 2, densita' 3" "GetDefPrefs: shade 0" "CMD_WRITE: 0" \
          "solo misure: 1200 x 600 punti" "PRD_DUMPRPORT: 0" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    vista: $e"; else echo "FAIL  vista: expected \"$e\""; echo "$out"; status=1; fi
+done
+# Extra Halfbrite (colours 32-63: the first 32 at half brightness) and HAM screens
+SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="900:snap:ehb;3000:snap:ham" timeout 30 "$A" mezzetinte >/dev/null 2>&1
+for e in "ehb 10,50=EE8800 30,50=774400 50,50=224466 70,50=112233" \
+         "ham 5,50=112233 10,50=11FF33 20,50=11FF00 30,50=88FF00 40,50=EE0000 60,50=112233"; do
+    set -- $e; n=$1; shift
+    got=$(python3 -I "$R/tests/bmppix.py" "$W/snap/$n.bmp" "$@" 2>&1)
+    if [ "$got" = ok ]; then echo "ok    mezzetinte: $n"; else echo "FAIL  mezzetinte: $n: $got"; status=1; fi
 done
 cp vista dpaint                    # Deluxe Paint by its name: 30 MB without -a, any other program all of it
 for p in dpaint vista; do

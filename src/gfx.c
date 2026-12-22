@@ -98,16 +98,67 @@ void cv_copy(canvas_t *dst, int dx, int dy, const canvas_t *src, int sx, int sy,
     dst->dirty = 1;
 }
 
+/* a chipset screen of 6 planes in Extra Halfbrite: colours 32-63 are 0-31 at
+   half brightness, and no program sets them */
+static int scr_ehb(const gscreen_t *s)
+{
+    return s->depth == 6 && !s->truecolor && (s->modeid & 0x8880) == 0x80 && !rtg_mode_depth(s->modeid);
+}
+
+void gfx_halfbrite(gscreen_t *s)
+{
+    if (scr_ehb(s)) for (int i = 0; i < 32; i++) s->pal[i + 32] = (s->pal[i] >> 1) & 0x7F7F7F;
+}
+
+/* a Hold-And-Modify screen (6 or 8 planes) as colours: the two high bits of a
+   pixel say a palette's colour (0), or the one at the left with its blue (1),
+   red (2) or green (3) changed. NULL on any other screen */
+static uint32_t *cv_ham(const canvas_t *cv)
+{
+    static uint32_t *buf;
+    static size_t cap;
+    const gscreen_t *s = cv->scr;
+    if (cv->rgb || !s || s->truecolor || !(s->modeid & 0x800) || (s->depth != 6 && s->depth != 8) || rtg_mode_depth(s->modeid)) return NULL;
+    size_t n = (size_t)cv->w * cv->h;
+    if (n > cap) {
+        uint32_t *b = realloc(buf, n * 4);
+        if (!b) return NULL;
+        buf = b; cap = n;
+    }
+    int bits = s->depth - 2;
+    static const int shift[4] = { 0, 0, 16, 8 };
+    for (int y = 0; y < cv->h; y++) {
+        const uint8_t *p = cv->pix + (size_t)y * cv->w;
+        uint32_t *o = buf + (size_t)y * cv->w, c = s->pal[0] & 0xFFFFFF;
+        for (int x = 0; x < cv->w; x++) {
+            uint32_t v = p[x] & ((1u << bits) - 1);
+            int k = p[x] >> bits & 3;
+            if (!k) c = s->pal[v] & 0xFFFFFF;
+            else {
+                uint32_t old = c >> shift[k] & 0xFF;
+                v = bits == 4 ? v * 17 : v << 2 | (old & 3);         /* HAM8 keeps the two low bits */
+                c = (c & ~(0xFFu << shift[k])) | v << shift[k];
+            }
+            o[x] = c;
+        }
+    }
+    return buf;
+}
+
 int cv_present(canvas_t *cv)
 {
     if (!cv->disp || !cv->scr) return 1;
     if (cv->rgb) return disp_present_rgb(cv->disp, cv->rgb, cv->w, cv->h);
+    uint32_t *ham = cv_ham(cv);
+    if (ham) return disp_present_rgb(cv->disp, ham, cv->w, cv->h);
     return disp_present(cv->disp, cv->pix, cv->w, cv->h, cv->scr->pal);
 }
 
 int cv_save_bmp(canvas_t *cv, const char *path)
 {
     if (cv->rgb) return disp_save_bmp_rgb(path, cv->rgb, cv->w, cv->h);
+    uint32_t *ham = cv_ham(cv);
+    if (ham) return disp_save_bmp_rgb(path, ham, cv->w, cv->h);
     return cv->scr ? disp_save_bmp(path, cv->pix, cv->w, cv->h, cv->scr->pal) : 0;
 }
 
@@ -1191,7 +1242,8 @@ static gscreen_t *screen_by_cm(uint32_t cm)
 static void set_color(gscreen_t *s, int i, uint32_t rgb)
 {
     if (!s || i < 0 || i > 255) return;
-    s->pal[i] = rgb & 0xFFFFFF;
+    if (i < 32 || !scr_ehb(s)) s->pal[i] = rgb & 0xFFFFFF;
+    if (i < 32) gfx_halfbrite(s);
     if (s->cmap) {   /* mirror into the ColorMap table (12-bit) */
         uint32_t tab = rd32(s->cmap + 4), cnt = rd16(s->cmap + 2);
         if (tab && (uint32_t)i < cnt)
@@ -2409,6 +2461,16 @@ static void bm_tgt(uint32_t bm, tgt_t *t)
     t->mask = 0xFF;
 }
 
+/* A BitMap to copy from. The blitter knows no width: BytesPerRow is only the
+   step from a line to the next, and with 0 there every line is the first one
+   again. Programs do that to stretch a picture downwards (Deluxe Paint IV's
+   buttons on a screen denser than Lo-Res), moving the plane pointers on. */
+static void bm_src(uint32_t bm, tgt_t *t)
+{
+    bm_tgt(bm, t);
+    if (!t->view && !t->cv && !t->cbuf && t->bpr == 0) t->x1 = t->y1 = 0x7FFF;
+}
+
 /* The blitter of the custom chips (chip_custom.c) on a screen's BitMap: its
    planes are the screen as shown. A screen is a canvas of pens here, so a
    word of a plane is gathered from 16 pixels of the screen's layer (with the
@@ -2765,7 +2827,7 @@ static void blit(tgt_t *s, int xs, int ys, tgt_t *d, int xd, int yd, int w, int 
 NATIVE(g_BltBitMapRastPort)
 {
     tgt_t s, d;
-    bm_tgt(A(0), &s);
+    bm_src(A(0), &s);
     int xs = (int16_t)D(0), ys = (int16_t)D(1), w = (int16_t)D(4), h = (int16_t)D(5);
     gscreen_t *ss = w > 0 && h > 0 ? screen_tgt(A(0), &s) : NULL;   /* what the screen shows */
     if (ss) g_screen_sync(ss, xs, ys, xs + w - 1, ys + h - 1, SS_PULL);
@@ -2778,7 +2840,7 @@ NATIVE(g_BltBitMapRastPort)
 NATIVE(g_BltBitMap)
 {
     tgt_t s, d;
-    bm_tgt(A(0), &s);
+    bm_src(A(0), &s);
     bm_tgt(A(1), &d);
     d.mask = (uint8_t)D(7);
     int xs = (int16_t)D(0), ys = (int16_t)D(1), xd = (int16_t)D(2), yd = (int16_t)D(3), w = (int16_t)D(4), h = (int16_t)D(5);
@@ -2800,7 +2862,7 @@ NATIVE(g_BltMaskBitMapRastPort)
     tgt_t s, d;
     uint32_t mask = A(2), bpr = rd16(A(0));
     int xs = (int16_t)D(0), ys = (int16_t)D(1), xd = (int16_t)D(2), yd = (int16_t)D(3), w = (int16_t)D(4), h = (int16_t)D(5);
-    bm_tgt(A(0), &s);
+    bm_src(A(0), &s);
     if (tgt_get(A(1), &d) && w > 0 && h > 0) {
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {

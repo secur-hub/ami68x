@@ -1136,7 +1136,13 @@ blitter da sé, tra `OwnBlitter()` e `DisownBlitter()`. ami68x ora li serve
   `si_LongInt` anche se lo si lascia con un clic invece che con Invio;
 * uno schermo con `TopEdge` (la palette e i "Ranges" di Deluxe Paint, bassi
   e in fondo allo schermo) apre la sua finestra sopra lo schermo aperto per
-  ultimo, scesa di tanto quanto il suo `TopEdge`.
+  ultimo, scesa di tanto quanto il suo `TopEdge`;
+* `BltBitMap` e `BltBitMapRastPort` da una BitMap con `BytesPerRow` a zero
+  ripetono sempre la stessa riga: Deluxe Paint allunga così i disegni dei
+  pulsanti sugli schermi più fitti del Lo-Res;
+* gli schermi Extra Halfbrite (64 colori: i secondi 32 sono i primi a metà
+  luminosità) e HAM (6 e 8 piani) si vedono con i loro colori (test
+  `mezzetinte`).
 
 Deluxe Paint IV è del 1991 e moltiplica la memoria libera a 32 bit: con più
 di circa 32 MB il conto va in negativo e dice "Not enough memory to animate",

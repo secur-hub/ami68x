@@ -506,6 +506,7 @@ NATIVE(i_OpenScreenTagList)
             for (uint32_t i = 0; i < n; i++, t += 12)
                 if (first + i < 256) s->pal[first + i] = (rd32(t) >> 24) << 16 | (rd32(t + 4) >> 24) << 8 | (rd32(t + 8) >> 24);
         }
+    gfx_halfbrite(s);
     char *t = guest_title(title);
     screen_struct(s, t);
     wr8(s->guest + S_DETAILPEN, (uint32_t)detailp); wr8(s->guest + S_BLOCKPEN, (uint32_t)blockp);

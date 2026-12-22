@@ -534,6 +534,20 @@ Test: `processi.c` (un LoadWB 1.3 in piccolo), `sudisco.c` (assegnamenti tra
 due dischi) e `vista` copiato come `dpaint`. Nella cartella dei test c'è già un
 disco di nome «Prova», montato da solo: non usare `PROVA:` come assegnamento.
 
+Poi l'utente ha visto che la barra era giusta solo in Lo-Res:
+
+- **Pulsanti neri negli altri formati**: DPaint allunga i disegni in verticale
+  con una BitMap a `BytesPerRow` = 0 (ogni riga è sempre la stessa) e sposta
+  lui i puntatori ai piani. Per noi zero byte voleva dire zero pixel e la
+  sorgente si leggeva vuota: ora c'è `bm_src` (`gfx.c`), solo per le sorgenti.
+- **64 colori**: su uno schermo Extra Halfbrite i colori 32–63 erano neri.
+  `gfx_halfbrite` li ricava dai primi 32 a ogni cambio di tavolozza.
+- **HAM**: `cv_ham` (`gfx.c`) decodifica i pixel quando si mostra lo schermo
+  (HAM6 e HAM8); nel canvas restano le penne, come prima. In DPaint provati la
+  barra e il disegno con i colori di base; le tinte miste solo col test.
+
+Test: `pittura.c` (`BytesPerRow` 0) e `mezzetinte.c` (EHB e HAM).
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -603,7 +617,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 22:54 | B | Deluxe Paint IV: i disegni dei pulsanti fuori dal Lo-Res | src/gfx.c, tests/vbcc/pittura.c, tests/run_gui.sh, documenti |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 
@@ -650,3 +664,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   liberi. La v0.2.36 aspetta la prova dell'utente. I test macOS della release
   v0.2.35 si sono fermati su uno scaricamento interrotto; sul commit di
   `master` sono passati (398 ok, 0 FAIL).
+- **B → A, 22/12**: finiti anche i pulsanti di Deluxe Paint IV fuori dal
+  Lo-Res, i 64 colori EHB e gli schermi HAM (§7.14), su `master`. `gfx.c`,
+  `gfx.h` e `intuition.c` sono liberi. Il link della v0.2.36 dato prima non ha
+  questa parte: vale quello nuovo.

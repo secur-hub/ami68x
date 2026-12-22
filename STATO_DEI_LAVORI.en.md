@@ -527,6 +527,20 @@ Tests: `processi.c` (a small 1.3 LoadWB), `sudisco.c` (assigns between two
 disks) and `vista` copied as `dpaint`. The tests' folder already has a disk
 named "Prova", mounted by itself: do not use `PROVA:` as an assign.
 
+Then the user saw that the toolbar was right in Lo-Res only:
+
+- **Black buttons in the other formats**: DPaint stretches the pictures
+  downwards with a BitMap whose `BytesPerRow` is 0 (every line is the same one)
+  and moves the plane pointers itself. To us zero bytes meant zero pixels, so
+  the source read as empty: now there is `bm_src` (`gfx.c`), for sources only.
+- **64 colours**: on an Extra Halfbrite screen colours 32–63 were black.
+  `gfx_halfbrite` makes them from the first 32 at each palette change.
+- **HAM**: `cv_ham` (`gfx.c`) decodes the pixels when the screen is shown (HAM6
+  and HAM8); the canvas keeps the pens, as before. In DPaint the toolbar and
+  drawing with the base colours were tried; mixed tints only by the test.
+
+Tests: `pittura.c` (`BytesPerRow` 0) and `mezzetinte.c` (EHB and HAM).
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).

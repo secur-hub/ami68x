@@ -4,8 +4,8 @@
  * through a layer of the program's own (layers.library on any BitMap);
  * BltTemplate; ExtendFont/StripFont; GetPrefs; DrawEllipse with no radius;
  * BltBitMap into and out of a screen's BitMap, which is what the screen
- * shows, windows and all; keys going to the active window wherever the
- * pointer is */
+ * shows, windows and all; a picture stretched downwards from a BitMap with
+ * BytesPerRow 0; keys going to the active window wherever the pointer is */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <exec/execbase.h>
@@ -128,6 +128,35 @@ static void caratteri(void)
     printf("GetPrefs: font %d, doppio clic %lu.%06lu\n", pr.FontHeight, pr.DoubleClick.tv_secs, pr.DoubleClick.tv_micro);
 }
 
+/* Deluxe Paint IV's buttons on a dense screen: with BytesPerRow 0 every line
+   of the source is the same one, so a blit of n lines makes it n times as
+   tall; the program moves the plane pointer to the next line itself */
+static void allungata(void)
+{
+    static UWORD __chip righe[3] = { 0x0000, 0xF00F, 0x0FF0 };
+    struct BitMap da, a;
+    struct RastPort rp;
+    UWORD *d;
+    int i;
+    InitBitMap(&da, 1, 16, 3);
+    da.BytesPerRow = 0;
+    InitBitMap(&a, 1, 16, 16);
+    if (!(a.Planes[0] = AllocRaster(16, 16))) return;
+    BltClear(a.Planes[0], 32, 1);
+    InitRastPort(&rp);
+    rp.BitMap = &a;
+    for (i = 0; i < 3; i++) {
+        da.Planes[0] = (PLANEPTR)&righe[i];
+        BltBitMap(&da, 0, 0, &a, 0, i * 2, 16, 2, 0xC0, 0xFF, NULL);
+        BltBitMapRastPort(&da, 0, 0, &rp, 0, 8 + i * 2, 16, 2, 0xC0);
+    }
+    WaitBlit();
+    d = (UWORD *)a.Planes[0];
+    printf("BltBitMap da BytesPerRow 0: %04x %04x %04x %04x %04x %04x %04x\n", d[0], d[1], d[2], d[3], d[4], d[5], d[6]);
+    printf("BltBitMapRastPort da BytesPerRow 0: %04x %04x %04x %04x %04x %04x %04x\n", d[8], d[9], d[10], d[11], d[12], d[13], d[14]);
+    FreeRaster(a.Planes[0], 16, 16);
+}
+
 /* a screen's BitMap is the screen as shown: a blit into it lands in the
    window over it, one out of it reads that window's pixels */
 static void schermo(void)
@@ -187,6 +216,7 @@ int main(void)
     risorse();
     strati();
     caratteri();
+    allungata();
     schermo();
     printf("fine\n");
     CloseLibrary(LayersBase);

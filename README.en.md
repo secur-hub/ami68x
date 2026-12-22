@@ -1137,7 +1137,13 @@ serves them (`src/chip_custom.c`):
   also when it is left with a click rather than Return;
 * a screen with a `TopEdge` (Deluxe Paint's palette and "Ranges", short ones
   at the bottom of the display) opens its window over the screen opened
-  last, as far down as its `TopEdge`.
+  last, as far down as its `TopEdge`;
+* `BltBitMap` and `BltBitMapRastPort` from a BitMap whose `BytesPerRow` is zero
+  repeat the same line over and over: that is how Deluxe Paint stretches the
+  pictures of its buttons on screens denser than Lo-Res;
+* Extra Halfbrite screens (64 colours: the second 32 are the first ones at half
+  brightness) and HAM ones (6 and 8 planes) show their own colours (test
+  `mezzetinte`).
 
 Deluxe Paint IV is from 1991 and multiplies the free memory in 32 bits: with
 more than about 32 MB the sum goes negative and it says "Not enough memory to
