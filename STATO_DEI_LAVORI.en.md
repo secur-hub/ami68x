@@ -541,6 +541,15 @@ Then the user saw that the toolbar was right in Lo-Res only:
 
 Tests: `pittura.c` (`BytesPerRow` 0) and `mezzetinte.c` (EHB and HAM).
 
+### 7.15 Civilization AGA: `TDREASON_MUSTREG` (v0.2.36)
+
+The Slave (1.1, 14 Dec 2009) reads `WHDLTAG_Private3` ($88000005) and stops if
+it is 0: WHDLoad not registered. The tag is not documented: its meaning comes
+from the Slave's code. Registration ended with WHDLoad 18.2 (23 Dec 2015) and
+we say we are 20, so `r_Control` (`whd_resload.c`) now gives 1. Test in
+`tests/whd/ntsc.s`. The choice of the controls, the titles and the intro were
+tried, a match was not.
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -580,6 +589,9 @@ Tests: `pittura.c` (`BytesPerRow` 0) and `mezzetinte.c` (EHB and HAM).
 - MagicWB icon colours (MUI's ReadMe). The faded images in MUI's preferences do
   not look like a defect: an unregistered MUI disables most settings, as its
   "Info" page says.
+- Civilization AGA: on the first text screen (hires, Kickstart 3.1) the first 16
+  pixels of each line end up at the right; the cause was not looked for. Titles
+  and intro are right.
 - The `g_chip_polls` count, always zero for the registers (§7.11).
 
 ## 10. How to close every job (checklist)

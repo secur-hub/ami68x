@@ -271,6 +271,10 @@ static int r_Control(cpu_t *c)
         case T_KEYTRANS:     v = g_whd.priv + PRIV_KEYS; break;
         case T_LANG:         v = g_whd.it ? 6 : 2; break;   /* lowlevel.library: LANG_ITALIAN, LANG_ENGLISH */
         case T_EXPMEMSIZE:   v = g_whd.expsize; break;
+        /* Private3: not 0 for a registered WHDLoad. Slaves of its shareware
+         * years ("Civilization" AGA, 2009) stop with TDREASON_MUSTREG on 0.
+         * WHDLoad ended registration with 18.2, and ami68x says it is 20 */
+        case T_P3:           v = 1; break;
         /* WHDLoad's private borders between the shadow memory (the low and
          * the high part of BaseMem, swapped with the OS's) and the memory it
          * gives directly; its QA suite saves files across them. BaseMem is

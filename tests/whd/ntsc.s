@@ -2,7 +2,8 @@
 ; Custom1 says which machine it expects: 0 PAL (the default), 1 NTSC (the
 ; NTSC option). It checks the Agnus ID in VPOSR (bit 12: NTSC), the
 ; E clock and the monitor that resload_Control gives (709379 and
-; PAL_MONITOR_ID, 715909 and NTSC_MONITOR_ID), the lines of a frame read
+; PAL_MONITOR_ID, 715909 and NTSC_MONITOR_ID), that Private3 is not 0 (a
+; registered WHDLoad, for the Slaves of its shareware years), the lines of a frame read
 ; from the beam (VPOSR/VHPOSR: the last one 312 PAL, 262 NTSC); then it
 ; writes BEAMCON0 with the other PAL bit and checks that the frames have the
 ; other number of lines. It shows COLOR00 green, so a frame saved before the
@@ -18,6 +19,7 @@ TDREASON_FAILMSG	= 43
 
 WHDLTAG_ECLOCKFREQ_GET	= $88000001
 WHDLTAG_MONITOR_GET	= $88000002
+WHDLTAG_Private3	= $88000005
 WHDLTAG_CUSTOM1_GET	= $88000007
 
 	section	slave,code
@@ -95,8 +97,20 @@ start	move.l	a0,a5			; A5 = resload
 	cmp.l	#$00011000,d1
 	bne	fail
 
+	; registered
+.lines	clr.l	-(a7)
+	clr.l	-(a7)
+	pea	WHDLTAG_Private3
+	move.l	a7,a0
+	jsr	(resload_Control,a5)
+	move.l	(4,a7),d0
+	lea	(12,a7),a7
+	lea	(t_reg,pc),a0
+	tst.l	d0
+	beq	fail
+
 	; the lines of a frame
-.lines	moveq	#6,d2
+	moveq	#6,d2
 	bsr	frames
 	lea	(t_lines,pc),a0
 	move.l	#262,d1
@@ -152,5 +166,6 @@ fail	pea	(a0)
 
 t_id		dc.b	"VPOSR: the Agnus ID is not the machine's",0
 t_tags		dc.b	"resload_Control: the E clock or the monitor are not the machine's",0
+t_reg	dc.b	"Private3: 0, not registered",0
 t_lines		dc.b	"the frames do not have the machine's lines",0
 t_beamcon	dc.b	"BEAMCON0's PAL bit does not change the lines of a frame",0

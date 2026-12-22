@@ -12,6 +12,7 @@ Correzioni:
 - Deluxe Paint IV: **le animazioni si creano** anche avviandolo dalla sua icona, senza «Memoria Insufficiente per l'animazione» (prima serviva l'opzione `-a 30`).
 - Deluxe Paint IV: **i pulsanti della barra si vedono in ogni formato**. In Med-Res, Interlace e Hi-Res i disegni dei pulsanti restavano neri; solo in Lo-Res erano giusti.
 - **Schermi a 64 colori (Extra Halfbrite) e HAM con i loro colori**. In Deluxe Paint IV a 64 colori metà della tavolozza era nera.
+- WHDLoad: **Civilization AGA parte**. Si fermava con «TDREASON_MUSTREG»: il suo Slave, del 2009, chiede se WHDLoad è registrato. La registrazione di WHDLoad non esiste più dal 2015.
 - `Assign NOME:` senza cartella ora toglie davvero l'assegnamento.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
@@ -24,6 +25,7 @@ Fixes:
 - Deluxe Paint IV: **animations can be made** when it is started from its icon too, without "Not enough memory to animate" (it used to need the option `-a 30`).
 - Deluxe Paint IV: **the toolbar's buttons show in every format**. In Med-Res, Interlace and Hi-Res the pictures on the buttons stayed black; only in Lo-Res were they right.
 - **64-colour (Extra Halfbrite) and HAM screens show their own colours**. In Deluxe Paint IV with 64 colours half of the palette was black.
+- WHDLoad: **Civilization AGA starts**. It used to stop with "TDREASON_MUSTREG": its Slave, from 2009, asks whether WHDLoad is registered. WHDLoad's registration ended in 2015.
 - `Assign NAME:` with no directory now really removes the assign.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically

@@ -548,6 +548,15 @@ Poi l'utente ha visto che la barra era giusta solo in Lo-Res:
 
 Test: `pittura.c` (`BytesPerRow` 0) e `mezzetinte.c` (EHB e HAM).
 
+### 7.15 Civilization AGA: `TDREASON_MUSTREG` (v0.2.36)
+
+Lo Slave (1.1, 14/12/2009) legge `WHDLTAG_Private3` ($88000005) e, se è 0, si
+ferma: WHDLoad non registrato. Il tag non è documentato: il senso viene dal
+codice dello Slave. La registrazione è finita con WHDLoad 18.2 (23/12/2015) e
+noi ci presentiamo come la 20, quindi `r_Control` (`whd_resload.c`) ora dà 1.
+Test in `tests/whd/ntsc.s`. Provati scelta dei comandi, titoli e introduzione,
+non la partita.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -587,6 +596,9 @@ Test: `pittura.c` (`BytesPerRow` 0) e `mezzetinte.c` (EHB e HAM).
 - Colori delle icone MagicWB (ReadMe di MUI). Le immagini sbiadite nelle
   preferenze di MUI non sembrano un difetto: MUI non registrato disattiva quasi
   tutte le impostazioni, come dice la sua pagina «Info».
+- Civilization AGA: nella schermata di testo iniziale (hires, Kickstart 3.1) i
+  primi 16 pixel di ogni riga finiscono a destra; causa non cercata. Titoli e
+  introduzione sono giusti.
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
@@ -667,4 +679,5 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **B → A, 22/12**: finiti anche i pulsanti di Deluxe Paint IV fuori dal
   Lo-Res, i 64 colori EHB e gli schermi HAM (§7.14), su `master`. `gfx.c`,
   `gfx.h` e `intuition.c` sono liberi. Il link della v0.2.36 dato prima non ha
-  questa parte: vale quello nuovo.
+  questa parte: vale quello nuovo. Anche Civilization AGA parte (§7.15,
+  `whd_resload.c`).
