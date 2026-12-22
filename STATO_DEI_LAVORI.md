@@ -629,7 +629,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 22/12 23:35 | B | Civilization AGA: troppo lento a velocità A500 | src/whd_resload.c, documenti |
 
 ### 11.2 Regole
 
