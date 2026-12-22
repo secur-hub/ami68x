@@ -356,7 +356,10 @@ blitter da sé. Per lui `src/chip_custom.c` dà già una parte di M5 e M7:
   gestito eseguendo l'istruzione x86 (load o store del JIT o
   dell'interprete) sui registri, poi si salta: niente passo-passo né
   modifiche al JIT. Su Linux e macOS nel gestore di `SIGSEGV`/`SIGBUS`, su
-  Windows in quello vettoriale;
+  Windows in quello vettoriale. L'interprete (quindi tutto il modo WHDLoad)
+  dalla v0.2.34 non passa più dal fault: `cpu.c` riconosce gli indirizzi dei
+  chip e delle CIA e va dritto ai registri (`g_mmio`, `mmio_direct` in
+  `src/main.c`); `AMI68X_CHIPTRAP=1` riporta al fault, per confronto;
 - registri leggibili (`DMACONR` con `BZERO`, `VPOSR`/`VHPOSR` dall'orologio
   dell'host, `INTENAR`, `INTREQR`, `ADKCONR`, ID dei chip, `POTGOR`,
   `SERDATR`), gli altri tengono quello che vi si scrive;

@@ -111,13 +111,31 @@ static void on_fault(int sig, uintptr_t fa, uintptr_t rip)
     _exit(20);
 }
 
+/* the pages of the custom chips and, in the WHDLoad mode, of the CIAs */
+static int mmio_page(uint32_t ga)
+{
+    return (ga >= CHIP_REGS && ga < CHIP_REGS + 0x1000) || (g_cia_rd && ga >= 0xBFD000u && ga < 0xBFF000u);
+}
+
+/* An access of the interpreter to those pages (g_mmio in mem.h): what
+ * on_mmio does, without the fault. A page with memory (ExpMem) is not theirs. */
+static int mmio_direct(uint32_t ga, uint8_t *b, int n, int write)
+{
+    if (!mmio_page(ga) || mem_valid(ga, 1)) return 0;
+    int in = g_in_insn;
+    g_in_insn = 0;                              /* as in on_mmio */
+    chip_access(ga, b, n, write);
+    g_in_insn = in;
+    if (in && g_prot_paused) g_prot_resume();
+    return 1;
+}
+
 /* A load or store on the custom chips' page: done on their registers. */
 static int on_mmio(uintptr_t fa, uint64_t *rip, uint64_t *const regs[16])
 {
     uintptr_t base = (uintptr_t)g_mem;
     if (g_page_hook && fa >= base && fa < base + ((uintptr_t)1 << 32) && g_page_hook((uint32_t)(fa - base), rip, regs)) return 1;
-    int cia = g_cia_rd && fa >= base + 0xBFD000u && fa < base + 0xBFF000u;
-    if (!cia && (fa < base + CHIP_REGS || fa >= base + CHIP_REGS + 0x1000)) return 0;
+    if (fa < base || fa >= base + ((uintptr_t)1 << 32) || !mmio_page((uint32_t)(fa - base))) return 0;
     int in = g_in_insn, ok;
     g_in_insn = 0;                              /* what the chips do now (a blit) is not the 68000's */
     ok = chip_mmio_x86(rip, regs, (uint32_t)(fa - base));
@@ -168,6 +186,8 @@ static void on_segv(int sig, siginfo_t *si, void *ucv)
 
 static void install_fault_handlers(void)
 {
+    const char *trap = getenv("AMI68X_CHIPTRAP");   /* =1: every access through the fault, to compare */
+    if (!(trap && *trap == '1')) g_mmio = mmio_direct;
 #ifdef _WIN32
     win_fault_handler(on_win_fault);
     win_mmio_handler(on_mmio);

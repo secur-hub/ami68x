@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.34
+
+### Italiano
+
+Miglioramenti:
+- WHDLoad: **i giochi pesano meno sul PC**. Ogni volta che un gioco leggeva o scriveva i registri dell'Amiga (video, audio, joystick), Windows doveva gestire un'eccezione; ora l'accesso è diretto. Su un portatile con un Core i3 il lavoro per quadro scende di circa il 20% in Superfrog e The Settlers e del 10% in Cannon Fodder CD32; in Oscar AGA resta uguale. Immagini e suoni non cambiano.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Improvements:
+- WHDLoad: **games are lighter on the PC**. Each time a game read or wrote the Amiga's registers (video, audio, joystick), Windows had to handle an exception; now the access is direct. On a laptop with a Core i3 the work per frame drops by about 20% in Superfrog and The Settlers and by 10% in Cannon Fodder CD32; in Oscar AGA it stays the same. Pictures and sound do not change.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.33
 
 ### Italiano

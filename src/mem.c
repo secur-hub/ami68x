@@ -6,6 +6,7 @@
 uint8_t *g_mem;
 uint8_t *g_codepage;
 uint32_t g_fast_size;
+int (*g_mmio)(uint32_t a, uint8_t *b, int n, int write);
 
 static struct { uint32_t start, size; } regions[8];
 static int nregions;

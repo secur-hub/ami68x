@@ -9,8 +9,8 @@ proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
 Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `4b0f28a`. Tutte le
-versioni fino alla v0.2.33 sono pubblicate, con gli zip allegati; non c'è
-nessuna sezione di `RELEASES.md` in attesa.
+versioni fino alla v0.2.33 sono pubblicate, con gli zip allegati; la sezione
+v0.2.34 di `RELEASES.md` è in attesa.
 
 **Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
 
@@ -162,7 +162,8 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   ```
 
 - Stato attuale: pubblicate fino alla **v0.2.33** (zip Windows e macOS
-  allegati). La prossima correzione va in una nuova sezione **v0.2.34**.
+  allegati). La sezione **v0.2.34** di `RELEASES.md` è aperta, non ancora
+  pubblicata: le prossime correzioni vanno lì.
 - Se una release resta senza zip, guarda i workflow in Actions: la causa
   più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
   jobs») lo fa l'utente, perché allega file alla release.
@@ -395,13 +396,12 @@ canali audio per tempo emulato). Il problema era il costo per l'host:
 l'intro legge VHPOSR circa 2.600 volte a quadro e ogni lettura dal codice
 JIT passa per una trappola di accesso alla memoria (SIGSEGV su Linux,
 eccezione vettoriale su Windows, più lenta). L'intro costava ~8,5 ms a quadro
-contro 5 del gioco. Correzione in `whd_tick` (`whd_chips.c`): se lo stesso
+contro 5 del gioco. (Correzione del 22/12: nei giochi il JIT è spento, la
+trappola veniva dall'interprete; vedi §7.11.) Correzione in `whd_tick` (`whd_chips.c`): se lo stesso
 blocco si ripete leggendo il raster (`beam_reads`), è un'attesa; fra due
 letture il tempo emulato avanza di un ottavo di riga (`whd_idle(cyc +
 g_whd_line_cc / 4)`). Risultato nei primi 1200 quadri: da 5,4 a 3,3 ms medi,
-picco da 15 a 7,9 ms. Possibile miglioramento futuro più radicale: far
-emettere al JIT una chiamata diretta per gli accessi ai registri custom
-invece della trappola.
+picco da 15 a 7,9 ms. Il passo successivo, togliere la trappola, è nel §7.11.
 
 ### 7.8 Release v0.2.32 senza zip: Aminet giù durante la build
 
@@ -437,9 +437,36 @@ completa dei geologi non è stata provata nei test automatici. Se il
 portatile dell'utente non ha il tasto Menu, si sceglie un altro tasto con
 lui (proposto il Ctrl destro, che però con JoyKeys fa da fire).
 
+### 7.11 Registri custom e CIA senza trappola (v0.2.34)
+
+Il modo WHDLoad usa **solo l'interprete** (`g_use_jit = 0` in
+`whd_resload.c`: il tempo si conta istruzione per istruzione), quindi una
+chiamata diretta nel JIT non avrebbe alleggerito nessun gioco. La stessa idea
+è ora nell'interprete: `cpu.c` ha i suoi `rd8`...`wr32`, che per gli indirizzi
+fra le CIA e i chip custom chiamano `g_mmio` (`mem.h`), cioè `mmio_direct` in
+`main.c`. Fa sui registri quello che faceva `on_mmio`, con lo stesso
+`chip_acc`, senza eccezione dell'host. La trappola resta per il JIT (fuori da
+WHDLoad) e per le pagine di `resload_Protect*`.
+
+- `AMI68X_CHIPTRAP=1` riporta tutti gli accessi alla trappola, per confronto.
+- Misure sul PC dell'utente (i3-1005G1, Windows, senza finestra, tempo di CPU
+  per quadro, v0.2.33 → ora): gioco di Superfrog 3,46 → 2,66 ms, la sua
+  intro 3,94 → 3,17, The Settlers 4,36 → 3,58, Cannon Fodder CD32
+  3,15 → 2,81, Oscar AGA uguale (3,5).
+- Immagini e audio identici byte per byte alla v0.2.33 in quei giochi e in
+  Zool AGA (primi quadri, senza comandi del giocatore).
+- **Dove va il tempo adesso**: campionando Oscar e The Settlers, circa il 75%
+  è in `whd_display_line` (`whd_display.c`). È lì il prossimo guadagno.
+- **Visto e non toccato**: `chip_read16` conta le letture d'attesa
+  (`g_chip_polls`, per il Turbo automatico) solo con `g_in_insn` acceso, ma
+  chi la chiama (`on_mmio`, e ora `mmio_direct`) lo spegne prima: per registri
+  e CIA il conteggio è sempre stato zero. Correggerlo cambia il comportamento del
+  Turbo automatico, quindi va provato a parte.
+
 ## 8. Note tecniche utili
 
-1. **Accessi ai chip dal JIT**: la memoria dei registri custom
+1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
+   **Dal JIT**: la memoria dei registri custom
    ($DFF000–$DFFFFF) e delle CIA è protetta; un accesso dal codice JIT genera
    un'eccezione che `on_mmio` (`main.c`) decodifica (`x86_emul_access` in
    `chip_custom.c`). È corretto ma costoso: i giochi che martellano un
@@ -475,7 +502,8 @@ lui (proposto il Ctrl destro, che però con JoyKeys fa da fire).
 - MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest e Guru cliccando.
 - Colori delle icone MagicWB (ReadMe di MUI) e immagini sbiadite nelle
   preferenze di MUI.
-- Possibile: JIT con chiamata diretta per i registri custom (vedi §7.7).
+- Alleggerire `whd_display_line`, circa il 75% del tempo nei giochi (§7.11).
+- Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
 
@@ -505,7 +533,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 18:50 | B | Accessi ai registri custom e alle CIA senza trappola, **nell'interprete**: nei giochi WHDLoad il JIT è spento (`whd_resload.c`, `g_use_jit = 0`), quindi il JIT non si tocca. Prove sul ramo temporaneo `registri-diretti` | `src/cpu.c`, `src/mem.c`, `src/mem.h`, `src/chip_custom.c`, `src/chip.h`, `src/main.c` |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 
@@ -536,3 +564,8 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   (§7.8). `50490768885` (v0.2.31) è un test vero fallito: «suono: hook del
   suono: molti, tick del player: al passo», 389 ok e 1 FAIL. Lavoro proposto,
   non ancora preso: in `macos.yml`, più mirror e cache anche per vbcc/NDK.
+- **B → A, 22/12**: finito il lavoro sui registri (§7.11), su `master`. La
+  suite Linux si può lanciare su GitHub: serve Python 3.13, perché con il 3.12
+  `tools/mkadf.py` rifiuta i file scritti dopo `-n`/`--size` e i test con i
+  dischi falliscono. `tests/difftest.py` segnala differenze nelle eccezioni
+  anche sul codice di prima: è il test a essere rimasto indietro.

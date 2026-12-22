@@ -22,6 +22,9 @@ void     chip_write16(uint32_t reg, uint16_t v);
  * rbp, rsi, rdi, r8..r15) in the signal context. 1 = done, *rip moved past
  * it; 0 = not an instruction handled here. */
 int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga);
+/* the same on the n bytes at b, in memory order, with no host instruction
+ * to decode (the interpreter: main.c, mmio_direct) */
+void chip_access(uint32_t ga, uint8_t *b, int n, int write);
 int x86_emul_access(uint64_t *rip, uint64_t *const regs[16], uint32_t ga,
                     int (*acc)(uint32_t ga, uint8_t *b, int width, int write));
 

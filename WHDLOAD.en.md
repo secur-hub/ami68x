@@ -357,7 +357,11 @@ and M7:
   carrying out the x86 instruction (a load or store from the JIT or the
   interpreter) on the registers, then skipping it: no single-stepping and no
   changes to the JIT. On Linux and macOS in the `SIGSEGV`/`SIGBUS` handler,
-  on Windows in the vectored one;
+  on Windows in the vectored one. Since v0.2.34 the interpreter (so the whole
+  WHDLoad mode) does not go through the fault any more: `cpu.c` knows the
+  addresses of the chips and the CIAs and goes straight to the registers
+  (`g_mmio`, `mmio_direct` in `src/main.c`); `AMI68X_CHIPTRAP=1` brings the
+  fault back, to compare;
 - readable registers (`DMACONR` with `BZERO`, `VPOSR`/`VHPOSR` from the host
   clock, `INTENAR`, `INTREQR`, `ADKCONR`, chip IDs, `POTGOR`, `SERDATR`);
   the others keep what is written to them;

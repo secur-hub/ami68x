@@ -72,6 +72,14 @@ static inline void wrsz(uint32_t a, int sz, uint32_t v)
     if (sz == 4) wr32(a, v); else if (sz == 2) wr16(a, v); else wr8(a, v);
 }
 
+/* The pages of the CIAs and of the custom chips are not mapped: an access
+ * faults and is done on the registers (main.c: on_mmio), at the price of a
+ * trap of the host. The interpreter asks here first and spares it: does the
+ * access (n bytes at a, in memory order) and returns 1, or returns 0 when
+ * it is an access like any other. */
+extern int (*g_mmio)(uint32_t a, uint8_t *b, int n, int write);
+static inline int mmio_near(uint32_t a) { return a - 0x00BFD000u < 0x00E00000u - 0x00BFD000u; }   /* CIAs to custom chips */
+
 /* Is [a, a+len) mapped?  Used by the OS layer to validate pointers. */
 int mem_valid(uint32_t a, uint32_t len);
 

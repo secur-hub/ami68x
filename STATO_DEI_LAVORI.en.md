@@ -8,8 +8,8 @@ rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
 Last update: 22 December 2026, after commit `4b0f28a`. Every version up to
-v0.2.33 is published, with its zips attached; no section of `RELEASES.md` is
-waiting.
+v0.2.33 is published, with its zips attached; the v0.2.34 section of
+`RELEASES.md` is waiting.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -162,7 +162,8 @@ system's language (`host_italian()` in `src/util.c`).
   ```
 
 - Current state: published up to **v0.2.33** (Windows and macOS zips
-  attached). The next fix goes into a new **v0.2.34** section.
+  attached). The **v0.2.34** section of `RELEASES.md` is open, not published
+  yet: the next fixes go there.
 - If a release is left without zips, look at the workflows in Actions: the
   likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
   failed jobs") is for the user, as it attaches files to the release.
@@ -388,13 +389,14 @@ In the emulation the music keeps a steady tempo (counted the audio channel
 starts per emulated time). The problem was the host's cost: the intro reads
 VHPOSR about 2,600 times a frame, and each read from JIT code goes through a
 memory access trap (SIGSEGV on Linux, a vectored exception on Windows,
-slower). The intro cost ~8.5 ms a frame against the game's 5. Fix in
+slower). The intro cost ~8.5 ms a frame against the game's 5. (Correction,
+22/12: games run with the JIT off, the trap came from the interpreter; see
+§7.11.) Fix in
 `whd_tick` (`whd_chips.c`): when the same block repeats reading the beam
 (`beam_reads`), it is a wait; between two reads the emulated time moves on an
 eighth of a line (`whd_idle(cyc + g_whd_line_cc / 4)`). Result over the first
-1200 frames: from 5.4 to 3.3 ms on average, peak from 15 to 7.9 ms. A more
-radical improvement for later: have the JIT emit a direct call for custom
-register accesses instead of the trap.
+1200 frames: from 5.4 to 3.3 ms on average, peak from 15 to 7.9 ms. The
+next step, doing without the trap, is in §7.11.
 
 ### 7.8 Release v0.2.32 without zips: Aminet down during the build
 
@@ -429,9 +431,36 @@ procedure was not tried in the automatic tests. If the user's laptop has no
 Menu key, another key is chosen with them (the right Ctrl was suggested, but
 with JoyKeys it is fire).
 
+### 7.11 Custom registers and CIAs without the trap (v0.2.34)
+
+The WHDLoad mode runs **on the interpreter only** (`g_use_jit = 0` in
+`whd_resload.c`: time is counted instruction by instruction), so a direct call
+in the JIT would have made no game lighter. The same idea is now in the
+interpreter: `cpu.c` has its own `rd8`...`wr32`, which for the addresses from
+the CIAs to the custom chips call `g_mmio` (`mem.h`), that is `mmio_direct` in
+`main.c`. It does on the registers what `on_mmio` did, with the same
+`chip_acc`, without a host exception. The trap remains for the JIT (outside
+WHDLoad) and for the pages of `resload_Protect*`.
+
+- `AMI68X_CHIPTRAP=1` sends every access through the trap again, to compare.
+- Measured on the user's PC (i3-1005G1, Windows, no window, CPU time a frame,
+  v0.2.33 → now): Superfrog's game 3.46 → 2.66 ms, its intro 3.94 → 3.17, The
+  Settlers 4.36 → 3.58, Cannon Fodder CD32 3.15 → 2.81, Oscar AGA the same
+  (3.5).
+- Pictures and sound byte for byte those of v0.2.33 in those games and in Zool
+  AGA (the first frames, with no input from the player).
+- **Where the time goes now**: sampling Oscar and The Settlers, about 75% is in
+  `whd_display_line` (`whd_display.c`). That is where the next gain is.
+- **Seen, not touched**: `chip_read16` counts the reads of a wait
+  (`g_chip_polls`, for the automatic Turbo) only with `g_in_insn` on, but its
+  callers (`on_mmio`, and now `mmio_direct`) turn that off first: for registers
+  and CIAs the count has always been zero. Fixing it changes what the automatic
+  Turbo does, so it needs trying on its own.
+
 ## 8. Useful technical notes
 
-1. **Chip accesses from the JIT**: the memory of the custom registers
+1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
+   **From the JIT**: the memory of the custom registers
    ($DFF000–$DFFFFF) and the CIAs is protected; an access from JIT code raises
    an exception that `on_mmio` (`main.c`) decodes (`x86_emul_access` in
    `chip_custom.c`). Correct but costly: games hammering a register become
@@ -466,7 +495,8 @@ with JoyKeys it is fire).
 - A macOS `.app` bundle.
 - MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest and the Guru on click.
 - MagicWB icon colours (MUI's ReadMe) and faded images in MUI's preferences.
-- Possible: the JIT with a direct call for custom registers (see §7.7).
+- Make `whd_display_line` lighter, about 75% of the time in games (§7.11).
+- The `g_chip_polls` count, always zero for the registers (§7.11).
 
 ## 10. How to close every job (checklist)
 

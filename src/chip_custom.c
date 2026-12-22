@@ -411,6 +411,8 @@ static int chip_acc(uint32_t ga, uint8_t *b, int width, int write)
     return 1;
 }
 
+void chip_access(uint32_t ga, uint8_t *b, int n, int write) { chip_acc(ga, b, n, write); }
+
 int chip_mmio_x86(uint64_t *rip, uint64_t *const regs[16], uint32_t ga)
 {
     return x86_emul_access(rip, regs, ga, chip_acc);

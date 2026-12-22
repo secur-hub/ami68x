@@ -12,6 +12,58 @@
 #include <stdlib.h>
 #include <setjmp.h>
 
+/* The interpreter's memory accesses: those to the CIAs and the custom chips
+ * go straight to their registers (g_mmio in mem.h), without the fault that
+ * the unmapped pages would give: games read some of them thousands of times
+ * a frame. */
+static inline uint32_t cpu_rd8(uint32_t a)
+{
+    uint8_t b[4];
+    if (__builtin_expect(mmio_near(a), 0) && g_mmio && g_mmio(a, b, 1, 0)) return b[0];
+    return rd8(a);
+}
+static inline uint32_t cpu_rd16(uint32_t a)
+{
+    uint8_t b[4];
+    if (__builtin_expect(mmio_near(a), 0) && g_mmio && g_mmio(a, b, 2, 0)) return (uint32_t)b[0] << 8 | b[1];
+    return rd16(a);
+}
+static inline uint32_t cpu_rd32(uint32_t a)
+{
+    uint8_t b[4];
+    if (__builtin_expect(mmio_near(a), 0) && g_mmio && g_mmio(a, b, 4, 0))
+        return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+    return rd32(a);
+}
+static inline void cpu_wr8(uint32_t a, uint32_t v)
+{
+    uint8_t b[4] = { (uint8_t)v };
+    if (__builtin_expect(mmio_near(a), 0) && g_mmio && g_mmio(a, b, 1, 1)) return;
+    wr8(a, v);
+}
+static inline void cpu_wr16(uint32_t a, uint32_t v)
+{
+    uint8_t b[4] = { (uint8_t)(v >> 8), (uint8_t)v };
+    if (__builtin_expect(mmio_near(a), 0) && g_mmio && g_mmio(a, b, 2, 1)) return;
+    wr16(a, v);
+}
+static inline void cpu_wr32(uint32_t a, uint32_t v)
+{
+    uint8_t b[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v };
+    if (__builtin_expect(mmio_near(a), 0) && g_mmio && g_mmio(a, b, 4, 1)) return;
+    wr32(a, v);
+}
+static inline uint32_t cpu_rdsz(uint32_t a, int sz) { return sz == 4 ? cpu_rd32(a) : sz == 2 ? cpu_rd16(a) : cpu_rd8(a); }
+static inline void cpu_wrsz(uint32_t a, int sz, uint32_t v) { if (sz == 4) cpu_wr32(a, v); else if (sz == 2) cpu_wr16(a, v); else cpu_wr8(a, v); }
+#define rd8  cpu_rd8
+#define rd16 cpu_rd16
+#define rd32 cpu_rd32
+#define wr8  cpu_wr8
+#define wr16 cpu_wr16
+#define wr32 cpu_wr32
+#define rdsz cpu_rdsz
+#define wrsz cpu_wrsz
+
 cpu_t g_cpu;
 jmp_buf *g_guru_jmp;   /* test harness: turn a guru into a longjmp */
 uint32_t g_ret_stub;
