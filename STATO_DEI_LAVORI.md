@@ -603,7 +603,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 22/12 22:54 | B | Deluxe Paint IV: i disegni dei pulsanti fuori dal Lo-Res | src/gfx.c, tests/vbcc/pittura.c, tests/run_gui.sh, documenti |
 
 ### 11.2 Regole
 
