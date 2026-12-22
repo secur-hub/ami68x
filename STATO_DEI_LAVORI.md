@@ -533,7 +533,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 22/12 19:20 | B | WHDLoad: disegno delle righe più leggero (`render_line`, §7.11), stessa immagine. Prove sul ramo temporaneo `righe-schermo` | `src/whd_display.c` |
 
 ### 11.2 Regole
 
