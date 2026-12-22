@@ -308,7 +308,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.35)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.36)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -511,6 +511,29 @@ Tre difetti, trovati cliccando a caso nei programmi di MUI 3.8:
 Test nuovi in `tastiera.c` (con byte di guardia attorno alla struttura),
 `finestra.c` e `sfondi.c`; con MUI estratto, `run_gui.sh` prova anche il clic.
 
+### 7.14 Deluxe Paint IV dal suo dischetto (v0.2.36)
+
+Tre difetti, a seconda di come lo si apre:
+
+- **Doppio clic sull'ADF**: il dischetto si avvia da solo con il `LoadWB` della
+  1.2, che cerca il modulo della ROM `workbench.task` con `FindResident`,
+  prende il segmento che segue il RomTag (`(RomTag + 42) >> 2`), lo passa a
+  `CreateProc` e gli manda un messaggio (a 20 il percorso, a 24 `-debug`). Ora
+  `FindResident` (`os_exec.c`) dà quel modulo: un programmino 68k nostro che
+  chiama `StartWorkbench(flags, path)` (-42) e risponde. Per gli altri nomi
+  dà 0.
+- **Dal Workbench dell'hard disk**: «Non posso aprire il carattere dpaint.font
+  8». DPaint esegue `assign FONTS: "DPaintIV:fonts"`, ma `hd_assign_lock`
+  (`dos_handler.inc`) cambiava il lock e non la porta (`dol_Task`): le
+  richieste andavano ancora all'altro disco. Corretti anche il passaggio da un
+  disco a una cartella dell'host e `AssignLock(nome, 0)`, che non faceva nulla.
+- **«Memoria Insufficiente per l'animazione»**: il limite di `-a 30` ora vale da
+  solo per i programmi con quel nome (`is_dpaint`, `os_exec.c`).
+
+Test: `processi.c` (un LoadWB 1.3 in piccolo), `sudisco.c` (assegnamenti tra
+due dischi) e `vista` copiato come `dpaint`. Nella cartella dei test c'è già un
+disco di nome «Prova», montato da solo: non usare `PROVA:` come assegnamento.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -580,7 +603,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 22:26 | B | I dischetti con il LoadWB della 1.2/1.3 (Deluxe Paint IV) partono con il doppio clic | src/os_exec.c, src/lvo_tables.c, tests, README, STATO, RELEASES |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 
@@ -622,3 +645,8 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **B → A, 22/12**: finito il Guru di MUI (§7.13), su `master`. `os_misc.c`,
   `intuition.c` e `gfx.c` sono liberi. L'utente l'ha provato e ha
   pubblicato la v0.2.35: le prossime correzioni vanno nella v0.2.36.
+- **B → A, 22/12**: finito Deluxe Paint IV dal suo dischetto (§7.14), su
+  `master`. `os_exec.c`, `os_dos.c`, `dos_handler.inc` e `lvo_tables.c` sono
+  liberi. La v0.2.36 aspetta la prova dell'utente. I test macOS della release
+  v0.2.35 si sono fermati su uno scaricamento interrotto; sul commit di
+  `master` sono passati (398 ok, 0 FAIL).

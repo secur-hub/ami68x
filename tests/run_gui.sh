@@ -132,6 +132,7 @@ done
 for e in "processo creato: si" "FindTask trova il figlio: si" "figlio: parto" "il figlio ha lavorato durante Delay: si" \
          "somma dal figlio: 705082704" "figlio: fine" "codice di uscita del figlio: 107" "figlio terminato: si" \
          "ping-pong: 5 scambi" "timer in corso subito dopo SendIO: si" "timer scaduto: si, errore 0" "AbortIO: errore -2" \
+         "FindResident: niente 1, workbench.task 1" "LoadWB 1.3: risposta 1, StartWorkbench(1,1234)" \
          "SystemTags asincrono: 0" "uscita del comando: asincrono" "[CLI " "uscita di Run: run" "fine"; do
     check processi "$e" ""
 done
@@ -265,12 +266,18 @@ done
 # a View of the program's own (Deluxe Paint plays its animations so):
 # LoadView shows its BitMap, LoadView(ActiView) the screen again; AvailMem
 # kept under -a; SetPrefs; printer.device printing into AMI68X_PRINTDIR
-mkdir -p "$W/stampe"
+mkdir -p "$W/stampe" "$W/stampe2"
 out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_PRINTDIR="$W/stampe" AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="400:snap:v1;1300:snap:v2" timeout 30 "$A" -a 30 vista 2>/dev/null)
 for e in "ActiView: si, copper list: si" "AvailMem con -a 30: entro 30 MB, MEMF_TOTAL oltre: si" \
          "SetPrefs poi GetPrefs: shade 2, densita' 3" "GetDefPrefs: shade 0" "CMD_WRITE: 0" \
          "solo misure: 1200 x 600 punti" "PRD_DUMPRPORT: 0" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    vista: $e"; else echo "FAIL  vista: expected \"$e\""; echo "$out"; status=1; fi
+done
+cp vista dpaint                    # Deluxe Paint by its name: 30 MB without -a, any other program all of it
+for p in dpaint vista; do
+    want=$([ $p = dpaint ] && echo "entro 30 MB" || echo oltre)
+    got=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_PRINTDIR="$W/stampe2" timeout 30 "$A" $p 2>/dev/null | grep "^AvailMem")
+    case "$got" in "AvailMem con -a 30: $want, "*) echo "ok    $p senza -a: AvailMem $want" ;; *) echo "FAIL  $p senza -a: $got"; status=1 ;; esac
 done
 if [ "$(cat "$W/stampe/ami68x-print.txt" 2>/dev/null)" = "$(printf 'Ciao stampante\ngrassetto')" ]; then echo "ok    vista: testo stampato senza i comandi ESC"
 else echo "FAIL  vista: testo stampato"; cat "$W/stampe/ami68x-print.txt"; status=1; fi
@@ -584,9 +591,11 @@ for fs in "" "--ofs"; do
     fi
 done
 python3 "$MK" programmi.adf -n Programmi eco=c/eco sudisco=c/sudisco libs/prova.library=libs/prova.library leggimi >/dev/null
-out=$(timeout 60 "$A" -M DF0=programmi.adf DF0:c/sudisco 2>&1)
+python3 "$MK" secondo.adf -n Secondo leggimi=altro >/dev/null
+out=$(timeout 60 "$A" -M DF0=programmi.adf -M DF1=secondo.adf DF0:c/sudisco 2>&1)
 for e in "PROGDIR: Programmi:c" "PROGDIR:/leggimi: Questo e' un dischetto di prova." "eco: dal disco" "SystemTags DF0:c/eco: 0" \
          "eco: nella cartella corrente" "dalla cartella corrente: 0" "eco: da C:" "da C:: 0" "prova.library dal disco: si" \
+         "SPOSTA: sul secondo disco: Questo e' un dischetto di prova." "SPOSTA: su T:: altro non c'e', assegnato si" "SPOSTA: tolto: si" \
          "versione 2.1" "PutDiskObject sul disco: -1, riletta: si, tipo 3"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    sudisco: $e"; else echo "FAIL  sudisco: expected \"$e\""; echo "$out"; status=1; fi
 done

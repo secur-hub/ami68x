@@ -114,7 +114,8 @@ What happens:
   game): ami68x asks whether to unpack it into a folder beside the archive,
   then opens it;
 * a **disk with the Workbench** (an `.adf` or `.hdf` with `C/LoadWB`) starts
-  as the Workbench;
+  as the Workbench; so do the program floppies with the `LoadWB` of 1.2 or 1.3
+  (Deluxe Paint IV);
 * **another disk** (data, programs) goes into the Workbench of the settings,
   in `DF1:` (or `DF0:` when the Workbench is an HDF) or in `DH1:`; several
   files together all go in; with no Workbench chosen the settings window
@@ -1140,11 +1141,13 @@ serves them (`src/chip_custom.c`):
 
 Deluxe Paint IV is from 1991 and multiplies the free memory in 32 bits: with
 more than about 32 MB the sum goes negative and it says "Not enough memory to
-animate", as on an Amiga expanded that far. `-a 30` has `AvailMem` tell at
-most 30 MB (all the memory is still there, `MEMF_TOTAL` tells the truth):
+animate", as on an Amiga expanded that far. So `AvailMem` tells programs called
+`DPaint...` or `DeluxePaint...` at most 30 MB (all the memory is still there,
+`MEMF_TOTAL` tells the truth). For another program with the same defect, or for
+another limit, there is the option `-a`:
 
 ```sh
-ami68x -a 30 DPaint
+ami68x -a 30 program
 ```
 
 `AMI68X_CHIPLOG=1` prints every register access and every blit on stderr.
@@ -1293,7 +1296,7 @@ make                  # with SDL2 (libsdl2-dev) the windows work
   -s           stop at the first unimplemented library function
   -m <MB>      fast RAM (default 64)
   -a <MB>      AvailMem tells at most this much free memory: for old
-               programs that miscount with more (Deluxe Paint IV: -a 30)
+               programs that miscount with more (Deluxe Paint: 30 by itself)
   -S <KB>      stack (default 256)
   -A NAME=dir  add an assign (also to a mounted disk: -A C=DF0:C)
   -L name      use the library name from disk (LIBS:), not ami68x's own,

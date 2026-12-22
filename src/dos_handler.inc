@@ -961,6 +961,20 @@ NATIVE(dos_RemDosEntry)
 
 static uint32_t hd_mount_dn(int i) { return mounts[i].dn; }
 
+/* an assign to a handler's directory goes: removed, or now a host directory */
+static void hd_unassign(const char *name)
+{
+    int i = nmounts ? hd_find(name, strlen(name)) : -1;
+    if (i < 0) return;
+    uint32_t e = mounts[i].dn, old = rd32(e + 12);
+    if ((int32_t)rd32(e + 4) != DLT_DIRECTORY) return;
+    if (old && hd_lock_port(old)) hd_pkt(hd_lock_port(old), ACTION_FREE_LOCK, old, 0, 0, 0, NULL);
+    free(mounts[i].handler);
+    free(mounts[i].image);
+    mounts[i] = mounts[--nmounts];
+    if (rd32(e + 40) == MKBADDR(e + DOL_SIZE)) mem_free(e, DOE_SIZE);
+}
+
 /* AssignLock() to a lock of a handler */
 static int hd_assign_lock(const char *name, uint32_t lock)
 {
@@ -970,6 +984,7 @@ static int hd_assign_lock(const char *name, uint32_t lock)
         if ((int32_t)rd32(mounts[i].dn + 4) != DLT_DIRECTORY) return 1;
         uint32_t old = rd32(mounts[i].dn + 12);
         if (old) hd_pkt(hd_lock_port(old), ACTION_FREE_LOCK, old, 0, 0, 0, NULL);
+        wr32(mounts[i].dn + 8, rd32(BADDR(lock) + 12));   /* perhaps on another disk now (FONTS: from the hard disk to a floppy) */
         wr32(mounts[i].dn + 12, lock);
         return 1;
     }

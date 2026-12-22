@@ -304,7 +304,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.35)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.36)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -503,6 +503,29 @@ Three defects, found by clicking at random in the programs of MUI 3.8:
 
 New tests in `tastiera.c` (with guard bytes around the structure), `finestra.c`
 and `sfondi.c`; with MUI extracted, `run_gui.sh` tries the click too.
+
+### 7.14 Deluxe Paint IV from its floppy (v0.2.36)
+
+Three defects, depending on how it is opened:
+
+- **Double click on the ADF**: the floppy boots with the `LoadWB` of 1.2, which
+  looks for the ROM's module `workbench.task` with `FindResident`, takes the
+  segment that follows the RomTag (`(RomTag + 42) >> 2`), gives it to
+  `CreateProc` and sends it a message (the path at 20, `-debug` at 24).
+  `FindResident` (`os_exec.c`) now has that module: a small 68k program of ours
+  that calls `StartWorkbench(flags, path)` (-42) and replies. Any other name
+  gets 0.
+- **From the hard disk's Workbench**: "Can't open font dpaint.font 8". DPaint
+  runs `assign FONTS: "DPaintIV:fonts"`, but `hd_assign_lock`
+  (`dos_handler.inc`) changed the lock and not the port (`dol_Task`): requests
+  still went to the other disk. Also fixed: an assign moved from a disk to a
+  host directory, and `AssignLock(name, 0)`, which did nothing.
+- **"Not enough memory to animate"**: the limit of `-a 30` now holds by itself
+  for the programs with that name (`is_dpaint`, `os_exec.c`).
+
+Tests: `processi.c` (a small 1.3 LoadWB), `sudisco.c` (assigns between two
+disks) and `vista` copied as `dpaint`. The tests' folder already has a disk
+named "Prova", mounted by itself: do not use `PROVA:` as an assign.
 
 ## 8. Useful technical notes
 

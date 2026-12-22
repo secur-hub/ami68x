@@ -188,12 +188,34 @@ NATIVE(ex_FreeMem)  { mem_free(A(1), D(0)); return 0; }
 /* -a: what AvailMem tells is at most g_avail_cap bytes (not the MEMF_TOTAL
  * size): programs of the early 1990s multiply the free memory in 32 bits and
  * go negative with more than about 32 MB (Deluxe Paint IV: "Not enough
- * memory to animate"), as on an Amiga expanded that far */
+ * memory to animate"), as on an Amiga expanded that far. Deluxe Paint gets
+ * 30 MB without the option too: started from its icon there is no option */
 uint32_t g_avail_cap;
+
+/* the running program is Deluxe Paint: the process' name (from the
+ * Workbench) or the CLI's command */
+static int is_dpaint(void)
+{
+    char s[2][64] = { "", "" };
+    uint32_t t = g_this_task, n = t ? rd32(t + LN_NAME) : 0;
+    for (uint32_t i = 0; n && i < 63 && mem_valid(n + i, 1) && rd8(n + i); i++) s[0][i] = (char)rd8(n + i);
+    uint32_t cli = t && rd8(t + LN_TYPE) == NT_PROCESS ? BADDR(rd32(t + PR_CLI)) : 0;
+    uint32_t b = cli && mem_valid(cli, 64) ? BADDR(rd32(cli + 16)) : 0;     /* cli_CommandName */
+    for (uint32_t i = 0; b && mem_valid(b, 64) && i < rd8(b) && i < 62; i++) s[1][i] = (char)rd8(b + 1 + i);
+    for (int k = 0; k < 2; k++) {
+        const char *p = strrchr(s[k], '/');
+        if (!p) p = strrchr(s[k], ':');
+        p = p ? p + 1 : s[k];
+        if (!strncasecmp(p, "dpaint", 6) || !strncasecmp(p, "deluxepaint", 11) || !strncasecmp(p, "deluxe paint", 12)) return 1;
+    }
+    return 0;
+}
+
 NATIVE(ex_AvailMem)
 {
     uint32_t v = mem_avail(D(1));
-    if (g_avail_cap && !(D(1) & 0x80000) && v > g_avail_cap) v = g_avail_cap;
+    uint32_t cap = g_avail_cap ? g_avail_cap : 30u << 20;
+    if (!(D(1) & 0x80000) && v > cap && (g_avail_cap || is_dpaint())) v = cap;
     D(0) = v;
     return 0;
 }
@@ -727,6 +749,61 @@ static uint32_t init_resident(cpu_t *c, uint32_t rt, uint32_t seg)
 
 NATIVE(ex_InitResident) { D(0) = init_resident(c, A(1), D(1)); return 0; }
 
+/* FindResident: of the ROM's modules only "workbench.task", which the LoadWB
+ * of 1.2 and 1.3 looks for (the bootable program floppies of those years:
+ * Deluxe Paint IV). It does not use its rt_Init: the module's program is a
+ * segment right after the RomTag, which it finds at (RomTag + 42) >> 2 and
+ * gives to CreateProc; then it sends the process a message, the path's BPTR
+ * at 20 and the -debug flag at 24, and waits for its reply. Here the process
+ * hands both to workbench.library's StartWorkbench(flags, path), as the
+ * LoadWB of 2.0 and later does by itself. */
+NATIVE(ex_FindResident)
+{
+    static const uint16_t code[] = {
+        0x2C78, 0x0004,                 /*  0 move.l 4.w,a6 */
+        0x93C9, 0x4EAE, 0xFEDA,         /*  4 FindTask(0) */
+        0x2440, 0x45EA, 0x005C,         /* 10 a2 = its pr_MsgPort */
+        0x204A, 0x4EAE, 0xFE80,         /* 16 WaitPort */
+        0x204A, 0x4EAE, 0xFE8C,         /* 22 GetMsg */
+        0x2640,                         /* 28 a3 = the message */
+        0x43FA, 0x0030,                 /* 30 lea name(pc),a1 */
+        0x7000, 0x4EAE, 0xFDD8,         /* 34 OpenLibrary */
+        0x4A80, 0x671A,                 /* 40 none: only reply */
+        0x2C40, 0x2440,                 /* 44 a6 = a2 = the library */
+        0x202B, 0x0018, 0x222B, 0x0014, /* 48 the flag, the path */
+        0x4EAE, 0xFFD6,                 /* 56 StartWorkbench */
+        0x2C78, 0x0004,                 /* 60 move.l 4.w,a6 */
+        0x224A, 0x4EAE, 0xFE62,         /* 64 CloseLibrary */
+        0x224B, 0x4EAE, 0xFE86,         /* 70 ReplyMsg(a3) */
+        0x4E75, 0x4E71                  /* 76 rts */
+    };                                  /* 80 name */
+    static const char lib[] = "workbench.library";
+    static uint32_t rt;
+    char *name = A(1) ? host_str(A(1)) : strdup("");
+    int wb = !strcmp(name, "workbench.task");
+    free(name);
+    if (wb && !rt) {
+        uint32_t len = 8 + sizeof code + ((sizeof lib + 3) & ~3u);   /* the segment, its length first */
+        uint32_t m = mem_alloc(40 + len, MEMF_PUBLIC | MEMF_CLEAR);
+        if (m) {
+            uint32_t r = m + 2, seg = m + 44;        /* (r + 42) is on a longword */
+            wr16(r + RT_MATCHWORD, 0x4AFC);
+            wr32(r + RT_MATCHTAG, r);
+            wr32(r + 6, m + 40 + len);               /* rt_EndSkip */
+            wr8(r + RT_VERSION, 40);
+            wr8(r + RT_TYPE, 1);                     /* NT_TASK */
+            wr32(r + RT_NAME, guest_strdup("workbench.task"));
+            wr32(r + RT_IDSTRING, guest_strdup("workbench.task 40.1 (ami68x)\r\n"));
+            wr32(seg - 4, len);
+            for (uint32_t i = 0; i < sizeof code / 2; i++) wr16(seg + 4 + i * 2, code[i]);
+            for (uint32_t i = 0; i < sizeof lib; i++) wr8(seg + 4 + sizeof code + i, (uint8_t)lib[i]);
+            rt = r;
+        }
+    }
+    D(0) = wb ? rt : 0;
+    return 0;
+}
+
 static uint32_t find_romtag(uint32_t seglist)
 {
     for (uint32_t s = seglist; s; s = rd32(BADDR(s))) {
@@ -1077,6 +1154,7 @@ static const native_def_t exec_natives[] = {
     { "CachePreDMA", ex_Zero }, { "CachePostDMA", ex_Nop }, { "AddMemHandler", ex_Nop }, { "RemMemHandler", ex_Nop },
     { "MakeFunctions", ex_MakeFunctions }, { "MakeLibrary", ex_MakeLibrary },
     { "InitStruct", ex_InitStruct }, { "InitResident", ex_InitResident },
+    { "FindResident", ex_FindResident },
     { 0, 0 }
 };
 

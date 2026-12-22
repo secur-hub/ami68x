@@ -114,7 +114,8 @@ Cosa succede:
   ami68x chiede se estrarlo in una cartella accanto all'archivio, e poi la
   apre;
 * un **disco con il Workbench** (un `.adf` o `.hdf` con `C/LoadWB`) parte
-  come Workbench;
+  come Workbench; anche i dischetti dei programmi con il `LoadWB` della 1.2 o
+  della 1.3 (Deluxe Paint IV);
 * un **altro disco** (dati, programmi) entra nel Workbench delle
   impostazioni, in `DF1:` (o `DF0:` se il Workbench è un HDF) o in `DH1:`;
   più file insieme entrano tutti; senza un Workbench scelto si apre la
@@ -1139,11 +1140,13 @@ blitter da sé, tra `OwnBlitter()` e `DisownBlitter()`. ami68x ora li serve
 
 Deluxe Paint IV è del 1991 e moltiplica la memoria libera a 32 bit: con più
 di circa 32 MB il conto va in negativo e dice "Not enough memory to animate",
-come su un Amiga espanso così. `-a 30` fa dire ad `AvailMem` al massimo
-30 MB (la memoria resta tutta, `MEMF_TOTAL` dice il vero):
+come su un Amiga espanso così. Ai programmi che si chiamano `DPaint...` o
+`DeluxePaint...` ami68x fa quindi dire da `AvailMem` al massimo 30 MB (la
+memoria resta tutta, `MEMF_TOTAL` dice il vero). Per un altro programma con lo
+stesso difetto, o per un altro limite, c'è l'opzione `-a`:
 
 ```sh
-ami68x -a 30 DPaint
+ami68x -a 30 programma
 ```
 
 `AMI68X_CHIPLOG=1` scrive su stderr ogni accesso ai registri e ogni blit.
@@ -1293,7 +1296,7 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
   -s           fermati alla prima funzione di libreria non implementata
   -m <MB>      fast RAM (default 64)
   -a <MB>      AvailMem dice al massimo tanta memoria libera: per i programmi
-               vecchi che sbagliano i conti con di più (Deluxe Paint IV: -a 30)
+               vecchi che sbagliano i conti con di più (Deluxe Paint: 30 da solo)
   -S <KB>      stack (default 256)
   -A NOME=dir  aggiungi un assign (anche verso un disco montato: -A C=DF0:C)
   -L nome      usa la libreria nome da disco (LIBS:), non quella di ami68x,

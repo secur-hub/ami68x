@@ -3,6 +3,7 @@
 #include <exec/types.h>
 #include <exec/ports.h>
 #include <exec/tasks.h>
+#include <exec/resident.h>
 #include <devices/timer.h>
 #include <dos/dos.h>
 #include <dos/dostags.h>
@@ -47,6 +48,40 @@ static void figlio(void)
     DeleteMsgPort(mia);
     PutStr("figlio: fine\n");
     Exit(7);
+}
+
+/* the LoadWB of 1.2 and 1.3: the ROM's workbench.task, its segment right
+ * after the RomTag, and a message with the path and the -debug flag */
+static volatile LONG wbflag = -1, wbpath = -1;
+static LONG avvia_wb(__reg("d0") LONG flag, __reg("d1") LONG path) { wbflag = flag; wbpath = path; return -1; }
+struct wbmsg { struct Message msg; LONG path; LONG flag; };
+
+static void loadwb13(void)
+{
+    struct Resident *r = FindResident("workbench.task");
+    struct Library *wb = OpenLibrary("workbench.library", 0);
+    struct MsgPort *porta, *mia = CreateMsgPort();
+    struct wbmsg m;
+    APTR prima;
+
+    printf("FindResident: niente %d, workbench.task %d\n", FindResident("non.esiste") == 0,
+           r && r->rt_MatchWord == RTC_MATCHWORD && r->rt_MatchTag == r && !strcmp(r->rt_Name, "workbench.task"));
+    if (!r || !wb || !mia) return;
+    prima = SetFunction(wb, -42, (APTR)avvia_wb);
+    porta = CreateProc("workbench.task", 1, (BPTR)(((ULONG)r + 42) >> 2), 5000);
+    memset(&m, 0, sizeof m);
+    m.msg.mn_ReplyPort = mia;
+    m.msg.mn_Length = sizeof m;
+    m.path = 1234;
+    m.flag = 1;
+    if (porta) {
+        PutMsg(porta, &m.msg);
+        WaitPort(mia);
+        printf("LoadWB 1.3: risposta %d, StartWorkbench(%ld,%ld)\n", GetMsg(mia) == &m.msg, wbflag, wbpath);
+    }
+    SetFunction(wb, -42, prima);
+    CloseLibrary(wb);
+    DeleteMsgPort(mia);
 }
 
 static void pong(void)
@@ -129,6 +164,7 @@ int main(int argc, char **argv)
     }
     DeleteIORequest((struct IORequest *)tr);
     DeleteMsgPort(tport);
+    loadwb13();
     /* a command in a process of its own */
     DeleteFile("T:ami68x_eco.txt");
     i = SystemTags("processi eco asincrono", SYS_Asynch, TRUE, SYS_Input, Open("NIL:", MODE_OLDFILE),

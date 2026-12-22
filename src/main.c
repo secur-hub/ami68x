@@ -217,7 +217,7 @@ static void usage(void)
         "                the program and the files that follow as WBArgs\n"
         "  -m <MB>       fast RAM size (default 64)\n"
         "  -a <MB>       AvailMem tells programs at most this much free memory: for\n"
-        "                old programs that miscount with more (Deluxe Paint IV: -a 30)\n"
+        "                old programs that miscount with more (Deluxe Paint: 30 by itself)\n"
         "  -S <KB>       stack size (default 256)\n"
         "  -A NAME=dir   add an assign, e.g. -A Work=/home/me/amiga or -A C=DF0:C\n"
         "  -L name       use the library name from disk (LIBS:), not ami68x's own,\n"

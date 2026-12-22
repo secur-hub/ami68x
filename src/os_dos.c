@@ -660,6 +660,7 @@ static uint32_t hd_duplock(uint32_t lock);
 static int32_t hd_pkt(uint32_t port, uint32_t type, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, int32_t *res2);
 static int32_t hd_pkt5(uint32_t port, uint32_t type, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, int32_t *res2);
 static int hd_assign_lock(const char *name, uint32_t lock);
+static void hd_unassign(const char *name);
 static int32_t builtin_mount(const char *args, uint32_t out);
 static int hd_Lock(cpu_t *c), hd_UnLock(cpu_t *c), hd_DupLock(cpu_t *c), hd_ParentDir(cpu_t *c), hd_SameLock(cpu_t *c),
     hd_Examine(cpu_t *c), hd_ExNext(cpu_t *c), hd_ExAll(cpu_t *c), hd_ExAllEnd(cpu_t *c), hd_Info(cpu_t *c),
@@ -4473,11 +4474,30 @@ NATIVE(dos_FindDosEntry)
     return 0;
 }
 
+static void multi_clear(const char *name);
+
+/* AssignLock(name, lock): instead of the directories it had; no lock: the
+ * assign goes (what a program needs to work stays: SYS:, PROGDIR:...) */
 NATIVE(dos_AssignLock)
 {
     char *name = host_str(D(1));
+    multi_clear(name);
     if (D(2) && hd_assign_lock(name, D(2))) { free(name); D(0) = DOSTRUE; return 0; }
-    if (D(2)) { hlock_t *l = lk_get(D(2)); if (l) dos_add_assign(name, l->path); lk_free(D(2)); }
+    if (D(2)) {
+        hlock_t *l = lk_get(D(2));
+        if (l) { dos_add_assign(name, l->path); hd_unassign(name); }
+        lk_free(D(2));
+    } else {
+        hd_unassign(name);
+        for (int i = 0; i < nassigns; i++) {
+            if (strcasecmp(assigns[i].name, name) || !strcasecmp(name, "SYS") || !strcasecmp(name, "PROGDIR") ||
+                !strcasecmp(name, "HOST") || !strcasecmp(name, "RAM")) continue;
+            free(assigns[i].host);
+            memmove(&assigns[i], &assigns[i + 1], (size_t)(nassigns - i - 1) * sizeof assigns[0]);
+            nassigns--;
+            break;
+        }
+    }
     free(name);
     D(0) = DOSTRUE;
     return 0;
@@ -4497,6 +4517,14 @@ NATIVE(dos_AssignPath)
 typedef struct { char name[32]; char *dir[8]; int n; } multi_t;
 static multi_t multis[16];
 static int nmultis;
+
+static void multi_clear(const char *name)
+{
+    for (int i = 0; i < nmultis; i++) {
+        if (strcasecmp(multis[i].name, name)) continue;
+        while (multis[i].n) free(multis[i].dir[--multis[i].n]);
+    }
+}
 
 static void multi_add(const char *name, const char *dir)
 {

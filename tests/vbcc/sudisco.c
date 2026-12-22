@@ -4,6 +4,7 @@
 #include <exec/libraries.h>
 #include <dos/dos.h>
 #include <dos/dostags.h>
+#include <dos/dosextens.h>
 #include <workbench/workbench.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -44,6 +45,26 @@ int main(void)
     prova = OpenLibrary("prova.library", 2);
     printf("prova.library dal disco: %s\n", prova ? "si" : "no");
     if (prova) { printf("versione %d.%d\n", (int)prova->lib_Version, (int)prova->lib_Revision); CloseLibrary(prova); }
+
+    /* an assign from a disk to another, to a host directory, and away */
+    ((struct Process *)FindTask(NULL))->pr_WindowPtr = (APTR)-1;
+    AssignLock("SPOSTA", Lock("Programmi:c", SHARED_LOCK));
+    AssignLock("SPOSTA", Lock("Secondo:", SHARED_LOCK));
+    f = Open("SPOSTA:altro", MODE_OLDFILE);
+    riga[0] = 0;
+    if (f) { FGets(f, riga, sizeof riga); Close(f); }
+    printf("SPOSTA: sul secondo disco: %s", riga[0] ? riga : (char *)"niente\n");
+    AssignLock("SPOSTA", Lock("T:", SHARED_LOCK));
+    l = Lock("SPOSTA:altro", SHARED_LOCK);
+    printf("SPOSTA: su T:: altro %s", l ? "c'e'" : "non c'e'");
+    if (l) UnLock(l);
+    l = Lock("SPOSTA:", SHARED_LOCK);
+    printf(", assegnato %s\n", l ? "si" : "no");
+    if (l) UnLock(l);
+    AssignLock("SPOSTA", 0);
+    l = Lock("SPOSTA:", SHARED_LOCK);
+    printf("SPOSTA: tolto: %s\n", l ? "no" : "si");
+    if (l) UnLock(l);
 
     IconBase = OpenLibrary("icon.library", 37);
     dob = IconBase ? GetDefDiskObject(WBTOOL) : NULL;

@@ -2,6 +2,28 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.36
+
+### Italiano
+
+Correzioni:
+- **Deluxe Paint IV si apre dal suo dischetto**. Il doppio clic sull'ADF si fermava con un errore; ora parte il Workbench del dischetto. Vale per i dischetti dei programmi di quegli anni che si avviano con il `LoadWB` di AmigaOS 1.2 o 1.3.
+- Deluxe Paint IV aperto dal Workbench dell'hard disk: **niente più «Non posso aprire il carattere dpaint.font 8»**. Il programma sposta `FONTS:` sul suo dischetto, ma ami68x continuava a cercare i caratteri sull'hard disk. Vale per ogni assegnamento spostato da un disco a un altro.
+- Deluxe Paint IV: **le animazioni si creano** anche avviandolo dalla sua icona, senza «Memoria Insufficiente per l'animazione» (prima serviva l'opzione `-a 30`).
+- `Assign NOME:` senza cartella ora toglie davvero l'assegnamento.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- **Deluxe Paint IV opens from its floppy**. A double click on the ADF stopped with an error; now the floppy's Workbench starts. This holds for the program floppies of those years that boot with the `LoadWB` of AmigaOS 1.2 or 1.3.
+- Deluxe Paint IV opened from the hard disk's Workbench: **no more "Can't open font dpaint.font 8"**. The program moves `FONTS:` to its floppy, but ami68x went on looking for the fonts on the hard disk. This holds for any assign moved from a disk to another.
+- Deluxe Paint IV: **animations can be made** when it is started from its icon too, without "Not enough memory to animate" (it used to need the option `-a 30`).
+- `Assign NAME:` with no directory now really removes the assign.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.35
 
 ### Italiano

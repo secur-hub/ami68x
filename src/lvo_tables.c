@@ -972,7 +972,7 @@ static const lvo_fn_t fn_icon_library[] = {
 static const lvo_fn_t fn_workbench_library[] = {
     { "UpdateWorkbench", "name/A0,lock/A1,action/D0" },
     { "", "" },
-    { "", "" },
+    { "StartWorkbench", "flags/D0,path/D1" },
     { "AddAppWindowA", "id/D0,userdata/D1,window/A0,msgport/A1,taglist/A2" },
     { "RemoveAppWindow", "appWindow/A0" },
     { "AddAppIconA", "id/D0,userdata/D1,text/A0,msgport/A1,lock/A2,diskobj/A3,taglist/A4" },
