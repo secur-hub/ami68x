@@ -7,9 +7,8 @@ person or another assistant) that gets **only Git access**. It gathers the
 rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
-Last update: 22 December 2026, after commit `eec5a52`. Every version up to
-v0.2.34 is published, with its zips attached; the v0.2.35 section of
-`RELEASES.md` is waiting.
+Last update: 22 December 2026, after commit `f7059a0`. Every version up to
+v0.2.35 is published, with its zips attached.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -161,9 +160,8 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.34** (Windows and macOS zips
-  attached). The **v0.2.35** section of `RELEASES.md` is open, not published
-  yet: the next fixes go there.
+- Current state: published up to **v0.2.35** (Windows and macOS zips
+  attached). The next fixes go in a new **v0.2.36** section of `RELEASES.md`.
 - If a release is left without zips, look at the workflows in Actions: the
   likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
   failed jobs") is for the user, as it attaches files to the release.
