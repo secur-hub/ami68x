@@ -27,13 +27,19 @@ struct GfxBase *GfxBase;
 struct BFMsg { struct Layer *layer; struct Rectangle bounds; LONG offx, offy; };
 
 static struct BitMap *tile;
-static int chiamate, senza_layer;
+static int chiamate, senza_layer, copia;
 
 static ULONG riempi(__reg("a0") struct Hook *h, __reg("a2") struct RastPort *rp, __reg("a1") struct BFMsg *m)
 {
     LONG x, y;
     chiamate++;
     if (!rp->Layer) senza_layer++;
+    if (copia) {                       /* as MUI's: it draws through a copy of the RastPort */
+        struct RastPort mio = *rp;
+        SetAPen(&mio, 3);
+        RectFill(&mio, m->bounds.MinX, m->bounds.MinY, m->bounds.MaxX, m->bounds.MaxY);
+        return 0;
+    }
     for (y = m->bounds.MinY & ~15; y <= m->bounds.MaxY; y += 16)
         for (x = m->bounds.MinX & ~15; x <= m->bounds.MaxX; x += 16) {
             LONG x0 = x < m->bounds.MinX ? m->bounds.MinX : x, y0 = y < m->bounds.MinY ? m->bounds.MinY : y;
@@ -197,6 +203,11 @@ int main(int argc, char **argv)
     chiamate = 0;
     EraseRect(w->RPort, bl + 10, bt + 10, bl + 60, bt + 40);
     printf("dopo EraseRect: %ld (hook %s)\n", (long)ReadPixel(w->RPort, x + 17, y + 17), chiamate ? "chiamato" : "non chiamato");
+    copia = 1;
+    EraseRect(w->RPort, bl + 10, bt + 10, bl + 60, bt + 40);
+    printf("con una copia del RastPort: %ld %ld, fuori %ld\n", (long)ReadPixel(w->RPort, bl + 10, bt + 10),
+           (long)ReadPixel(w->RPort, bl + 60, bt + 40), (long)ReadPixel(w->RPort, bl + 61, bt + 41));
+    copia = 0;
     CloseWindow(w);
     FreeBitMap(tile);
 

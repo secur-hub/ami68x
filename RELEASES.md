@@ -2,6 +2,26 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.35
+
+### Italiano
+
+Correzioni:
+- MUI: **niente più Guru cliccando nelle preferenze**. Il clic sull'immagine sotto la lista bloccava ami68x; ora apre la sua finestra, come su un Amiga.
+- MUI: **le pagine delle preferenze si aprono tutte** (System, Windows, Groups, Listviews, Navigation, MagicWB...). Prima quasi tutte lasciavano sullo schermo la pagina «Info»; ora la finestra si allarga quanto serve e si ridisegna pulita.
+- L'ultima correzione vale per ogni programma che cambia i limiti della sua finestra (`WindowLimits`) o ne disegna lo sfondo da sé (`WA_BackFill`).
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- MUI: **no more Guru when clicking in the preferences**. A click on the image below the list stopped ami68x; now it opens its window, as on an Amiga.
+- MUI: **every page of the preferences opens** (System, Windows, Groups, Listviews, Navigation, MagicWB...). Most of them used to leave the "Info" page on the screen; now the window grows as needed and is redrawn cleanly.
+- The last fix holds for any program that changes its window's limits (`WindowLimits`) or draws its background itself (`WA_BackFill`).
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.34
 
 ### Italiano

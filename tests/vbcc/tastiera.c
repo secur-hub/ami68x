@@ -8,11 +8,14 @@
 #include <proto/console.h>
 #include <proto/layers.h>
 #include <proto/locale.h>
+#include <proto/commodities.h>
+#include <libraries/commodities.h>
 #include <stdio.h>
 
 struct Device *ConsoleDevice;
 struct Library *LayersBase;
 struct LocaleBase *LocaleBase;
+struct Library *CxBase;
 
 static void prova(UWORD code, UWORD qual)
 {
@@ -24,6 +27,20 @@ static void prova(UWORD code, UWORD qual)
     printf("tasto $%02x qual $%x ->", code, qual);
     for (i = 0; i < n; i++) printf(buf[i] >= 32 && buf[i] < 127 ? " '%c'" : " $%02x", buf[i]);
     printf(" (%ld)\n", n);
+}
+
+/* ParseIX: the 12 bytes of the IX and nothing after them (MUI's is on its stack) */
+static void espr(char *d, UWORD code, UWORD qual)
+{
+    struct { UWORD prima; IX ix; ULONG dopo; } z;
+    struct InputEvent ie = { 0 };
+    LONG r;
+    z.prima = 0x1234; z.dopo = 0x56789ABC; z.ix.ix_Version = IX_VERSION;
+    r = ParseIX(d, &z.ix);
+    ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = code; ie.ie_Qualifier = qual;
+    printf("ix '%s': %ld, %d %02x/%04x %04x/%04x %d, %s, bordi %s\n", d, r, z.ix.ix_Class, z.ix.ix_Code, z.ix.ix_CodeMask,
+           z.ix.ix_Qualifier, z.ix.ix_QualMask, z.ix.ix_QualSame, MatchIX(&ie, &z.ix) ? "si" : "no",
+           z.prima == 0x1234 && z.dopo == 0x56789ABC && z.ix.ix_Version == IX_VERSION ? "ok" : "ROTTI");
 }
 
 int main(void)
@@ -42,5 +59,12 @@ int main(void)
     LocaleBase = (struct LocaleBase *)OpenLibrary("locale.library", 38);
     printf("layers %s, locale %s\n", LayersBase ? "ok" : "no", LocaleBase ? "ok" : "no");
     if (LocaleBase) printf("IsDigit('7') %s, GetCatalogStr: %s\n", IsDigit(NULL, '7') ? "si" : "no", GetCatalogStr(NULL, 1, "predefinita"));
+    CxBase = OpenLibrary("commodities.library", 37);
+    espr("control", 0x20, 0);
+    espr("control", 0x20, IEQUALIFIER_CONTROL);
+    espr("-repeat shift up", 0x4C, IEQUALIFIER_RSHIFT | IEQUALIFIER_REPEAT);
+    espr("rawkey lalt f10", 0xD9, IEQUALIFIER_LALT);
+    espr("-upstroke ralt A", 0xA0, IEQUALIFIER_RALT | IEQUALIFIER_LSHIFT);
+    espr("alt boh", 0x20, 0);
     return 0;
 }

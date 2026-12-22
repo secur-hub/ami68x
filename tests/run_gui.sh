@@ -35,6 +35,7 @@ check() {   # program, expected output line, events
 }
 EV1="300:click:60:125;500:key:x;700:click:45:146;900:click:45:146;1100:close"
 check finestra "clic in 60,125" "$EV1"
+check finestra "limiti: 1 0 0, minimo 10,50 massimo 0" "$EV1"
 check finestra "tasto 'x'" "$EV1"
 check finestra "bottone premuto (2)" "$EV1"
 check finestra "fine" "$EV1"
@@ -120,7 +121,10 @@ done
 # console.device as a library (RawKeyConvert), layers.library, locale.library
 for e in "tasto \$20 qual \$0 -> 'a' (1)" "tasto \$20 qual \$1 -> 'A' (1)" "tasto \$01 qual \$2 -> '!' (1)" \
          "tasto \$20 qual \$8 -> \$01 (1)" "tasto \$4c qual \$0 -> \$9b 'A' (2)" "tasto \$50 qual \$0 -> \$9b '0' '~' (3)" \
-         "tasto \$a0 qual \$0 -> (0)" "layers ok, locale ok" "IsDigit('7') si, GetCatalogStr: predefinita"; do
+         "tasto \$a0 qual \$0 -> (0)" "layers ok, locale ok" "IsDigit('7') si, GetCatalogStr: predefinita" \
+         "ix 'control': 0, 1 00/0000 0008/7fff 0, no, bordi ok" "ix 'control': 0, 1 00/0000 0008/7fff 0, si, bordi ok" \
+         "ix '-repeat shift up': 0, 1 4c/ffff 0003/7dff 1, si, bordi ok" "ix 'rawkey lalt f10': 0, 1 59/ffff 0010/7fff 0, no, bordi ok" \
+         "ix '-upstroke ralt A': 0, 1 20/ff7f 0023/7fff 1, si, bordi ok" "ix 'alt boh': -1,"; do
     check tastiera "$e" ""
 done
 # multitasking: CreateNewProc, messages, FindTask, NP_ExitCode, CreateTask
@@ -228,6 +232,7 @@ done
 out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="400:down:40:30;900:up:40:30" timeout 30 "$A" sfondi 2>/dev/null)
 for e in "cli_Module: il comando stesso" "gadget premuto: 4" "gadget rilasciato: 3" "schermi pubblici: Workbench trovato" "hook chiamato: si, RastPort senza layer: si" \
          "sfondo: 2, punto della piastrella: 3" "cornice intatta: si" "dopo RectFill: 1" "dopo EraseRect: 2 (hook chiamato)" \
+         "con una copia del RastPort: 3 3, fuori 2" \
          "StartNotify (segnale): si" "segnale senza modifiche: no" "segnale dopo la scrittura: si" "StartNotify (messaggio): si" \
          "messaggio iniziale: classe 40000000, codice 1234, richiesta giusta" "messaggio dopo DeleteFile: si" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    sfondi: $e"; else echo "FAIL  sfondi: expected \"$e\""; echo "$out"; status=1; fi
@@ -480,6 +485,10 @@ print(100 * sum(p != bg for p in px) // max(len(px), 1))" "$W/muisnap/$d.bmp" 2>
     SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/muisnap" AMI68X_EVENTS="3000:click:135:155;5000:snap:lv;5500:close;6500:close" \
         timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" "$MUI/Demos/MUI-Demo" >/dev/null 2>&1
     if [ -f "$W/muisnap/lv.bmp" ]; then echo "ok    mui: MUI-Demo apre la finestra Listviews"; else echo "FAIL  mui: niente finestra Listviews"; status=1; fi
+    # the preferences: a click on the image below the list (ParseIX wrote past its IX: a Guru)
+    SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_EVENTS="2500:click:18:134;4000:close;4500:close;5000:close" \
+        timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" "$MUI/MUI" >/dev/null 2>&1; r=$?
+    if [ $r = 0 ]; then echo "ok    mui: preferenze, clic sull'immagine"; else echo "FAIL  mui: preferenze, clic sull'immagine: exit $r"; status=1; fi
     # BoopsiDoor: a colorwheel.gadget inside MUI; a click on it moves the Hue and Saturation gauges
     SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_SNAPDIR="$W/muisnap" AMI68X_EVENTS="2000:snap:bd0;2300:click:30:75;2800:snap:bd1;3000:close;3500:close" \
         timeout 30 "$A" -A MUI="$MUI" -A LIBS="$MUI/Libs" -A ENV="$W/muienv" -A T="$W/muit" -A RAM="$W/muiram" "$MUI/Demos/BoopsiDoor" >/dev/null 2>&1

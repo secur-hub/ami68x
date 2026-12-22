@@ -635,6 +635,32 @@ static int view_tgt(uint32_t bm, tgt_t *t, uint8_t mask, int any)
     return 1;
 }
 
+/* a BitMap that stands for part of a canvas: what a backfill hook draws or
+   blits to its RastPort's BitMap (the screen's, on the Amiga) lands in the
+   window */
+typedef struct { uint32_t bm; canvas_t *cv; int ox, oy, x0, y0, x1, y1; } proxy_t;
+static proxy_t proxies[4];
+
+static int proxy_tgt(uint32_t bm, tgt_t *t)
+{
+    for (int i = 0; i < 4; i++)
+        if (proxies[i].bm && proxies[i].bm == bm) {
+            proxy_t *p = &proxies[i];
+            t->cv = p->cv;
+            t->ox = p->ox; t->oy = p->oy;
+            t->x0 = p->x0 < 0 ? 0 : p->x0;
+            t->y0 = p->y0 < 0 ? 0 : p->y0;
+            t->x1 = p->x1 >= p->cv->w ? p->cv->w - 1 : p->x1;
+            t->y1 = p->y1 >= p->cv->h ? p->cv->h - 1 : p->y1;
+            t->mask = 0xFF;
+            t->depth = p->cv->scr ? p->cv->scr->depth : 8;
+            t->tc = p->cv->rgb != NULL;
+            t->pal = p->cv->scr ? p->cv->scr->pal : default_pal();
+            return 1;
+        }
+    return 0;
+}
+
 static int tgt_get(uint32_t rp, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
@@ -680,6 +706,10 @@ static int tgt_get(uint32_t rp, tgt_t *t)
     }
     uint32_t bm = rd32(rp + RP_BITMAP);
     if (!bm || !mem_valid(bm, 40)) return 0;
+    if (!lay && proxy_tgt(bm, t)) {                     /* a backfill hook's own copy of the RastPort it got (MUI) */
+        t->mask = (uint8_t)(rd8(rp + RP_MASK) & ((1u << (t->depth > 8 ? 8 : t->depth)) - 1));
+        return 1;
+    }
     rtgbm_t *rb = rtg_bm(bm);
     if (rb) {
         t->tc = 1;
@@ -2334,11 +2364,6 @@ NATIVE(g_BltClear)
 }
 
 /* a planar BitMap as a read source */
-/* a BitMap that stands for part of a canvas: what a backfill hook blits to
-   its RastPort's BitMap (the screen's, on the Amiga) lands in the window */
-typedef struct { uint32_t bm; canvas_t *cv; int ox, oy, x0, y0, x1, y1; } proxy_t;
-static proxy_t proxies[4];
-
 void gfx_proxy_bitmap(uint32_t bm, canvas_t *cv, int ox, int oy, int cx0, int cy0, int cx1, int cy1)
 {
     proxy_t *p = NULL;
@@ -2355,21 +2380,7 @@ static void bm_tgt(uint32_t bm, tgt_t *t)
 {
     memset(t, 0, sizeof *t);
     if (view_tgt(bm, t, 0xFF, 0)) return;
-    for (int i = 0; i < 4; i++)
-        if (proxies[i].bm && proxies[i].bm == bm) {
-            proxy_t *p = &proxies[i];
-            t->cv = p->cv;
-            t->ox = p->ox; t->oy = p->oy;
-            t->x0 = p->x0 < 0 ? 0 : p->x0;
-            t->y0 = p->y0 < 0 ? 0 : p->y0;
-            t->x1 = p->x1 >= p->cv->w ? p->cv->w - 1 : p->x1;
-            t->y1 = p->y1 >= p->cv->h ? p->cv->h - 1 : p->y1;
-            t->mask = 0xFF;
-            t->depth = p->cv->scr ? p->cv->scr->depth : 8;
-            t->tc = p->cv->rgb != NULL;
-            t->pal = p->cv->scr ? p->cv->scr->pal : default_pal();
-            return;
-        }
+    if (proxy_tgt(bm, t)) return;
     rtgbm_t *rb = rtg_bm(bm);
     if (rb) {
         t->tc = 1;

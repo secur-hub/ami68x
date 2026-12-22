@@ -9,7 +9,8 @@ proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
 Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `eec5a52`. Tutte le
-versioni fino alla v0.2.34 sono pubblicate, con gli zip allegati.
+versioni fino alla v0.2.34 sono pubblicate, con gli zip allegati; la sezione
+v0.2.35 di `RELEASES.md` è in attesa.
 
 **Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
 
@@ -161,8 +162,8 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   ```
 
 - Stato attuale: pubblicate fino alla **v0.2.34** (zip Windows e macOS
-  allegati). Le prossime correzioni vanno in una nuova sezione **v0.2.35** di
-  `RELEASES.md`.
+  allegati). La sezione **v0.2.35** di `RELEASES.md` è aperta, non ancora
+  pubblicata: le prossime correzioni vanno lì.
 - Se una release resta senza zip, guarda i workflow in Actions: la causa
   più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
   jobs») lo fa l'utente, perché allega file alla release.
@@ -308,7 +309,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.34)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.35)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -490,6 +491,27 @@ con immagini e audio di quei giochi e di Zool AGA. Chi tocca `render_line`
 rifaccia lo stesso confronto con la versione precedente: `tests/linefuzz.c`
 (i comandi sono all'inizio del file; non è in `make check`).
 
+### 7.13 MUI: Guru e pagine delle preferenze (v0.2.35)
+
+Tre difetti, trovati cliccando a caso nei programmi di MUI 3.8:
+
+- **Guru** cliccando l'immagine sotto la lista delle preferenze: `ParseIX`
+  scriveva 16 byte in una `InputXpression` che ne misura 12. MUI la tiene
+  sullo stack, e i 4 byte in più cancellavano l'indirizzo di ritorno. Ora
+  `ParseIX` e `MatchIX` (`os_misc.c`) sono veri (classe, qualificatori con i
+  sinonimi, `upstroke`, tasti); gli hotkey delle Commodities restano assenti.
+- **Pagine che non si aprivano** (tutte tranne Info, Buttons e Scrollbars):
+  `WindowLimits` rispondeva sempre TRUE. Un minimo più grande della finestra, o
+  un massimo più piccolo, va ignorato con risposta FALSE: è così che MUI capisce
+  di dover allargare la finestra.
+- **Il disegno di prima restava sotto** dopo l'allargamento: un hook
+  `WA_BackFill` che disegna con una *copia* del RastPort ricevuto (senza Layer)
+  finiva fuori dalla finestra. Ora `tgt_get` (`gfx.c`) riconosce il BitMap
+  sostitutivo, come già facevano i blit.
+
+Test nuovi in `tastiera.c` (con byte di guardia attorno alla struttura),
+`finestra.c` e `sfondi.c`; con MUI estratto, `run_gui.sh` prova anche il clic.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -526,9 +548,9 @@ rifaccia lo stesso confronto con la versione precedente: `tests/linefuzz.c`
 - Saltare le intro (Flashback, Another World, The Settlers con `Custom1=1`):
   l'utente ha detto che ci pensa lui. Non farlo senza richiesta.
 - Pacchetto `.app` per macOS.
-- MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest e Guru cliccando.
-- Colori delle icone MagicWB (ReadMe di MUI) e immagini sbiadite nelle
-  preferenze di MUI.
+- Colori delle icone MagicWB (ReadMe di MUI). Le immagini sbiadite nelle
+  preferenze di MUI non sembrano un difetto: MUI non registrato disattiva quasi
+  tutte le impostazioni, come dice la sua pagina «Info».
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
@@ -559,7 +581,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 21:48 | B | MUI: Guru cliccando nelle preferenze (`ParseIX` scrive oltre la struttura) e altri difetti trovati cliccando nei programmi MUI. Prove sul ramo temporaneo `mui-guru` | `src/os_misc.c`, `src/intuition.c` (`WindowLimits`), `src/gfx.c` (`tgt_get`), `tests/` |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 
@@ -598,3 +620,5 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **B → A, 22/12**: finito anche il disegno delle righe (§7.12), su `master`.
   `src/whd_display.c` è libero. L'utente l'ha provato e ha
   pubblicato la v0.2.34: le prossime correzioni vanno nella v0.2.35.
+- **B → A, 22/12**: finito il Guru di MUI (§7.13), su `master`. `os_misc.c`,
+  `intuition.c` e `gfx.c` sono liberi. La v0.2.35 è pronta da pubblicare.

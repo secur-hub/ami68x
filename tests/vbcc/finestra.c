@@ -84,6 +84,12 @@ int main(void)
     if (!w) { printf("OpenWindow fallita\n"); return 20; }
     printf("finestra aperta: %dx%d, bordi %d/%d/%d/%d\n", w->Width, w->Height,
            w->BorderLeft, w->BorderTop, w->BorderRight, w->BorderBottom);
+    {   /* WindowLimits: a minimum over the size now, or a maximum under it, is ignored */
+        int a = WindowLimits(w, w->Width - 10, w->Height - 10, w->Width, ~0) != 0;
+        int b = WindowLimits(w, w->Width + 10, 50, 0, 0) != 0;
+        int c = WindowLimits(w, 0, 0, w->Width - 1, 0) != 0;
+        printf("limiti: %d %d %d, minimo %d,%d massimo %d\n", a, b, c, w->Width - w->MinWidth, w->MinHeight, w->Width - w->MaxWidth);
+    }
 
     InitArea(&areainfo, areabuf, 20);
     w->RPort->AreaInfo = &areainfo;

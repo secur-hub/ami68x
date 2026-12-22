@@ -830,7 +830,7 @@ NATIVE(km_MapANSI)
 
 /* ------------------------------------------------------------------ */
 /* commodities.library: objects exist and can be linked, but no input  */
-/* reaches them (no hotkeys); InvertKeyMap and ParseIX work.           */
+/* reaches them (no hotkeys); InvertKeyMap, ParseIX and MatchIX work.  */
 
 #define CXO_SIZE 32                    /* Node, type, error, pri, the head of a child list */
 
@@ -888,12 +888,102 @@ NATIVE(cx_InvertKeyMap)
     return 0;
 }
 
-/* ParseIX(description, ix): accept any description; an IX that matches raw keys */
+/* Input expressions: "[class] {[-]qualifier} [[-]upstroke] [key]", as in
+ * "control f1" or "-repeat shift up". A qualifier not named must be up, one
+ * after a dash does not matter. The IX is 12 bytes, often on the caller's
+ * stack: version (the caller's), class, code, code mask, qualifiers, their
+ * mask, and the synonyms (either Shift, either Alt...) */
+enum { IXSYM_SHIFT = 1, IXSYM_CAPS = 2, IXSYM_ALT = 4 };
+typedef struct { const char *name; uint16_t v; uint8_t same; } ixword_t;
+
+static const ixword_t ix_classes[] = {
+    { "rawkey", 1, 0 }, { "rawmouse", 2, 0 }, { "event", 3, 0 }, { "pointerpos", 4, 0 }, { "timer", 6, 0 },
+    { "newprefs", 14, 0 }, { "diskremoved", 15, 0 }, { "diskinserted", 16, 0 }, { 0, 0, 0 }
+};
+static const ixword_t ix_quals[] = {
+    { "lshift", 1, 0 }, { "rshift", 2, 0 }, { "capslock", 4, 0 }, { "control", 8, 0 }, { "ctrl", 8, 0 },
+    { "lalt", 0x10, 0 }, { "ralt", 0x20, 0 }, { "lcommand", 0x40, 0 }, { "rcommand", 0x80, 0 },
+    { "lamiga", 0x40, 0 }, { "ramiga", 0x80, 0 }, { "numericpad", 0x100, 0 }, { "repeat", 0x200, 0 },
+    { "midbutton", 0x1000, 0 }, { "rbutton", 0x2000, 0 }, { "leftbutton", 0x4000, 0 }, { "relativemouse", 0x8000, 0 },
+    { "shift", 3, IXSYM_SHIFT }, { "caps", 7, IXSYM_CAPS }, { "alt", 0x30, IXSYM_ALT }, { 0, 0, 0 }
+};
+static const ixword_t ix_keys[] = {
+    { "space", 0x40, 0 }, { "backspace", 0x41, 0 }, { "tab", 0x42, 0 }, { "enter", 0x43, 0 }, { "return", 0x44, 0 },
+    { "esc", 0x45, 0 }, { "escape", 0x45, 0 }, { "del", 0x46, 0 }, { "delete", 0x46, 0 }, { "help", 0x5F, 0 },
+    { "up", 0x4C, 0 }, { "down", 0x4D, 0 }, { "right", 0x4E, 0 }, { "left", 0x4F, 0 },
+    { "cursor_up", 0x4C, 0 }, { "cursor_down", 0x4D, 0 }, { "cursor_right", 0x4E, 0 }, { "cursor_left", 0x4F, 0 },
+    { "f1", 0x50, 0 }, { "f2", 0x51, 0 }, { "f3", 0x52, 0 }, { "f4", 0x53, 0 }, { "f5", 0x54, 0 },
+    { "f6", 0x55, 0 }, { "f7", 0x56, 0 }, { "f8", 0x57, 0 }, { "f9", 0x58, 0 }, { "f10", 0x59, 0 },
+    { "comma", 0x38, 0 }, { 0, 0, 0 }
+};
+
+static const ixword_t *ix_find(const ixword_t *t, const char *w)
+{
+    for (; t->name; t++) if (!strcmp(t->name, w)) return t;
+    return NULL;
+}
+
+/* ParseIX(description, ix): 0, or -1 for a word that is none of those, -2 without a description */
 NATIVE(cx_ParseIX)
 {
-    uint32_t ix = A(1);
-    if (ix) { for (uint32_t i = 0; i < 16; i += 2) wr16(ix + i, 0); wr8(ix + 1, 1); }  /* ix_Class = RAWKEY */
+    uint32_t s = A(0), ix = A(1);
+    int cls = 1, code = 0, cmask = 0, qual = 0, qmask = 0x7FFF, same = 0, key = 0, updown = 0, err = 0;
+    if (!s || !ix) { D(0) = (uint32_t)-2; return 0; }
+    for (int first = 1; !err; first = 0) {
+        int ch, dash = 0, n = 0;
+        char raw[32], w[32];
+        while ((ch = rd8(s)) == ' ' || ch == 9) s++;
+        if (!ch) break;
+        if (ch == '-' && rd8(s + 1) && rd8(s + 1) != ' ') { dash = 1; s++; }
+        while ((ch = rd8(s)) && ch != ' ' && ch != 9) { if (n < 31) { raw[n] = (char)ch; w[n++] = (char)tolower(ch); } s++; }
+        raw[n] = w[n] = 0;
+        const ixword_t *k;
+        if (key) err = -1;                                     /* words after the key */
+        else if (first && !dash && (k = ix_find(ix_classes, w))) cls = k->v;
+        else if ((k = ix_find(ix_quals, w))) {
+            if (dash) qmask &= ~k->v;
+            else { qual |= k->v; qmask |= k->v; same |= k->same; }
+        } else if (!strcmp(w, "upstroke")) {
+            if (dash) updown = 1; else code |= 0x80;
+        } else if (!dash && (k = ix_find(ix_keys, w))) { code |= k->v; key = 1; }
+        else if (!dash && n == 1) {                            /* the key that types it */
+            static const char pad[] = "0123456789.-()/*+";
+            static const uint8_t padc[] = { 0x0F, 0x1D, 0x1E, 0x1F, 0x2D, 0x2E, 0x2F, 0x3D, 0x3E, 0x3F, 0x3C, 0x4A, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E };
+            const char *p = qual & 0x100 ? strchr(pad, raw[0]) : NULL;
+            int c0 = p ? padc[p - pad] : -1;
+            for (int i = 0; i < 0x40 && c0 < 0; i++) {
+                if (key_lo[i] == raw[0]) c0 = i;
+                else if (key_hi[i] == raw[0]) { c0 = i; if (!(qual & 3)) { qual |= 3; qmask |= 3; same |= IXSYM_SHIFT; } }
+            }
+            if (c0 < 0) err = -1;
+            else { code |= c0; key = 1; }
+        } else err = -1;
+    }
+    if (key) cmask = 0xFF7F;                                   /* without a key, any one */
+    if ((key && !updown) || (code & 0x80)) cmask |= 0x80;      /* "-upstroke": pressed or let go */
+    wr8(ix + 1, (uint32_t)cls);
+    wr16(ix + 2, (uint32_t)code);
+    wr16(ix + 4, (uint32_t)cmask);
+    wr16(ix + 6, (uint32_t)qual);
+    wr16(ix + 8, (uint32_t)qmask);
+    wr16(ix + 10, (uint32_t)same);
+    D(0) = (uint32_t)err;
+    return 0;
+}
+
+/* MatchIX(event, ix) */
+NATIVE(cx_MatchIX)
+{
+    uint32_t ie = A(0), ix = A(1);
     D(0) = 0;
+    if (!ie || !ix || rd8(ie + 4) != rd8(ix + 1)) return 0;
+    uint32_t q = rd16(ie + 8), same = rd16(ix + 10);
+    if ((same & IXSYM_SHIFT) && (q & 3)) q |= 3;
+    if ((same & IXSYM_CAPS) && (q & 7)) q |= 7;
+    if ((same & IXSYM_ALT) && (q & 0x30)) q |= 0x30;
+    if ((rd16(ie + 6) ^ rd16(ix + 2)) & rd16(ix + 4)) return 0;
+    if ((q ^ rd16(ix + 6)) & rd16(ix + 8)) return 0;
+    D(0) = 1;
     return 0;
 }
 
@@ -905,7 +995,7 @@ static const native_def_t cx_natives[] = {
     { "RemoveCxObj", cx_RemoveCxObj }, { "SetTranslate", cx_Zero }, { "SetFilter", cx_Zero }, { "SetFilterIX", cx_Zero },
     { "ParseIX", cx_ParseIX }, { "CxMsgType", cx_Zero }, { "CxMsgData", cx_Zero }, { "CxMsgID", cx_Zero },
     { "DivertCxMsg", cx_Zero }, { "RouteCxMsg", cx_Zero }, { "DisposeCxMsg", cx_Zero },
-    { "InvertKeyMap", cx_InvertKeyMap }, { "AddIEvents", cx_Zero }, { "MatchIX", cx_Zero },
+    { "InvertKeyMap", cx_InvertKeyMap }, { "AddIEvents", cx_Zero }, { "MatchIX", cx_MatchIX },
     { 0, 0 }
 };
 

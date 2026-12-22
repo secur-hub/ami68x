@@ -8,7 +8,8 @@ rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
 Last update: 22 December 2026, after commit `eec5a52`. Every version up to
-v0.2.34 is published, with its zips attached.
+v0.2.34 is published, with its zips attached; the v0.2.35 section of
+`RELEASES.md` is waiting.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -161,7 +162,8 @@ system's language (`host_italian()` in `src/util.c`).
   ```
 
 - Current state: published up to **v0.2.34** (Windows and macOS zips
-  attached). The next fixes go in a new **v0.2.35** section of `RELEASES.md`.
+  attached). The **v0.2.35** section of `RELEASES.md` is open, not published
+  yet: the next fixes go there.
 - If a release is left without zips, look at the workflows in Actions: the
   likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
   failed jobs") is for the user, as it attaches files to the release.
@@ -304,7 +306,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.34)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.35)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -483,6 +485,27 @@ and sound of those games and of Zool AGA. Whoever touches `render_line` should
 make the same comparison with the version before: `tests/linefuzz.c` (the
 commands are at the top of the file; it is not in `make check`).
 
+### 7.13 MUI: the Guru and the pages of the preferences (v0.2.35)
+
+Three defects, found by clicking at random in the programs of MUI 3.8:
+
+- **Guru** on a click on the image below the list of the preferences:
+  `ParseIX` wrote 16 bytes into an `InputXpression`, which is 12. MUI keeps it
+  on the stack, and the 4 extra bytes wiped the return address. `ParseIX` and
+  `MatchIX` (`os_misc.c`) are now real (class, qualifiers with the synonyms,
+  `upstroke`, keys); there are still no Commodities hotkeys.
+- **Pages that did not open** (all but Info, Buttons and Scrollbars):
+  `WindowLimits` always answered TRUE. A minimum larger than the window, or a
+  maximum smaller than it, is to be ignored with the answer FALSE: that is how
+  MUI knows it has to make the window larger.
+- **The old drawing stayed underneath** once the window was larger: a
+  `WA_BackFill` hook that draws with a *copy* of the RastPort it got (no Layer)
+  ended up outside the window. `tgt_get` (`gfx.c`) now knows the stand-in
+  BitMap, as the blits already did.
+
+New tests in `tastiera.c` (with guard bytes around the structure), `finestra.c`
+and `sfondi.c`; with MUI extracted, `run_gui.sh` tries the click too.
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -519,8 +542,9 @@ commands are at the top of the file; it is not in `make check`).
 - Skipping intros (Flashback, Another World, The Settlers with `Custom1=1`):
   the user said they will handle it. Don't do it unasked.
 - A macOS `.app` bundle.
-- MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest and the Guru on click.
-- MagicWB icon colours (MUI's ReadMe) and faded images in MUI's preferences.
+- MagicWB icon colours (MUI's ReadMe). The faded images in MUI's preferences do
+  not look like a defect: an unregistered MUI disables most settings, as its
+  "Info" page says.
 - The `g_chip_polls` count, always zero for the registers (§7.11).
 
 ## 10. How to close every job (checklist)

@@ -1976,14 +1976,19 @@ static void zip_window(iwin_t *iw)
 
 NATIVE(i_ZipWindow) { iwin_t *iw = find_win(A(0)); if (iw && iw->has_zoom) zip_window(iw); return 0; }
 
+/* WindowLimits: 0 leaves a limit as it is; a minimum over the window's size
+ * now, or a maximum under it, is ignored, and the answer is FALSE (MUI then
+ * makes the window larger itself) */
 NATIVE(i_WindowLimits)
 {
-    uint32_t w = A(0);
-    if (D(0)) wr16(w + W_MINWIDTH, D(0));
-    if (D(1)) wr16(w + W_MINHEIGHT, D(1));
-    if (D(2)) wr16(w + W_MAXWIDTH, D(2));
-    if (D(3)) wr16(w + W_MAXHEIGHT, D(3));
-    D(0) = DOSTRUE;
+    uint32_t w = A(0), v[4] = { D(0) & 0xFFFF, D(1) & 0xFFFF, D(2) & 0xFFFF, D(3) & 0xFFFF };
+    uint32_t cw = rd16(w + W_WIDTH), ch = rd16(w + W_HEIGHT);
+    int ok = 1;
+    if (v[0]) { if (v[0] <= cw) wr16(w + W_MINWIDTH, v[0]); else ok = 0; }
+    if (v[1]) { if (v[1] <= ch) wr16(w + W_MINHEIGHT, v[1]); else ok = 0; }
+    if (v[2]) { if (v[2] >= cw) wr16(w + W_MAXWIDTH, v[2]); else ok = 0; }
+    if (v[3]) { if (v[3] >= ch) wr16(w + W_MAXHEIGHT, v[3]); else ok = 0; }
+    D(0) = ok ? DOSTRUE : 0;
     return 0;
 }
 
