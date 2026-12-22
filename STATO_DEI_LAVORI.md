@@ -505,7 +505,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 18:50 | B | JIT: chiamata diretta per i registri custom e le CIA al posto della trappola (§7.7). Prove sul ramo temporaneo `jit-registri` | `src/jit_x64.c`, `src/chip_custom.c`, `src/chip.h`, `src/main.c`, `src/translate.c`, `src/cpu.h` |
+| 22/12 18:50 | B | Accessi ai registri custom e alle CIA senza trappola, **nell'interprete**: nei giochi WHDLoad il JIT è spento (`whd_resload.c`, `g_use_jit = 0`), quindi il JIT non si tocca. Prove sul ramo temporaneo `registri-diretti` | `src/cpu.c`, `src/mem.c`, `src/mem.h`, `src/chip_custom.c`, `src/chip.h`, `src/main.c` |
 
 ### 11.2 Regole
 
