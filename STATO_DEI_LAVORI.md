@@ -580,7 +580,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 22/12 22:26 | B | I dischetti con il LoadWB della 1.2/1.3 (Deluxe Paint IV) partono con il doppio clic | src/os_exec.c, src/lvo_tables.c, tests, README, STATO, RELEASES |
 
 ### 11.2 Regole
 
