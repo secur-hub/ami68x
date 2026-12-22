@@ -8,8 +8,9 @@ Raccoglie le regole, il metodo, la storia e i lavori in sospeso, come se il
 proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
-Ultimo aggiornamento: dicembre 2026, dopo il commit `2b6dda8` (v0.2.31 in
-preparazione, non ancora pubblicata).
+Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `4b0f28a`. Tutte le
+versioni fino alla v0.2.33 sono pubblicate, con gli zip allegati; non c'è
+nessuna sezione di `RELEASES.md` in attesa.
 
 ---
 
@@ -158,8 +159,11 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Stato attuale: pubblicate fino alla **v0.2.32**. La **v0.2.33** è in
-  `RELEASES.md` (tasto Menu = pulsante destro) ma **non ancora pubblicata**.
+- Stato attuale: pubblicate fino alla **v0.2.33** (zip Windows e macOS
+  allegati). La prossima correzione va in una nuova sezione **v0.2.34**.
+- Se una release resta senza zip, guarda i workflow in Actions: la causa
+  più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
+  jobs») lo fa l'utente, perché allega file alla release.
 
 ## 3. Cos'è ami68x
 
@@ -302,7 +306,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.31)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.33)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -397,6 +401,40 @@ picco da 15 a 7,9 ms. Possibile miglioramento futuro più radicale: far
 emettere al JIT una chiamata diretta per gli accessi ai registri custom
 invece della trappola.
 
+### 7.8 Release v0.2.32 senza zip: Aminet giù durante la build
+
+I workflow scaricano NewIcons46.lha da Aminet; quel giorno Aminet rispondeva
+503 e interrompeva il download, e la build si fermava (il codice compilava).
+Ora `tools/fetch-newicons.sh` prova 5 mirror (anche http: l'archivio è
+controllato con lo SHA-256) in 4 giri a un minuto di distanza, e i workflow
+tengono l'archivio nella cache di Actions (`actions/cache`, chiave
+`newicons46-143250aa`). L'utente ha rilanciato a mano la build fallita e la
+v0.2.32 ha avuto i suoi zip.
+
+### 7.9 Amiga Unix (AMIX): non si può (risposta data all'utente)
+
+L'utente ha provato un HDF di avvio di AMIX 1.1.4 per la scheda Z3660 (RDB
+con una partizione AMIXBOOT, la Startup-Sequence lancia `BOOT/amix-cdboot`,
+che carica il kernel da `BOOT/K30` o `BOOT/K46`). AMIX prende il controllo
+della macchina: servono la MMU del 68030/68040, l'hardware completo (SCSI,
+grafica della Z3660) e nessun AmigaOS sotto. ami68x non emula né la MMU né
+una macchina intera, quindi non è fattibile senza scrivere un altro
+emulatore. Consigliato WinUAE (A3000 con MMU e SCSI, AMIX 2.1) o la Z3660
+vera. AMIX è software Commodore: non va nel repository. Non riaprire la
+questione a meno che l'utente lo chieda esplicitamente.
+
+### 7.10 The Settlers: geologi con il touchpad (v0.2.33)
+
+Per i geologi il gioco vuole il destro tenuto premuto sulla bandierina e poi
+il sinistro. Il clic destro del touchpad (due dita) si rilascia subito, quindi
+la combinazione è impossibile. Nelle finestre dei giochi il **tasto Menu**
+(fra Alt Gr e Ctrl destro), finché è premuto, manda gli eventi del pulsante
+destro (`display_sdl.c`, `SDL_SCANCODE_APPLICATION` → `DE_BUTTON` 3). Provato:
+con Menu premuto e il mouse in movimento la mappa scorre. La procedura
+completa dei geologi non è stata provata nei test automatici. Se il
+portatile dell'utente non ha il tasto Menu, si sceglie un altro tasto con
+lui (proposto il Ctrl destro, che però con JoyKeys fa da fire).
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip dal JIT**: la memoria dei registri custom
@@ -424,9 +462,10 @@ invece della trappola.
 
 ## 9. Lavori in sospeso e idee
 
-- **Da confermare con l'utente** sulla v0.2.31: pulsante destro in The
-  Settlers, risoluzione del Workbench (anche «Riavvia ora»), musica
-  dell'intro di Superfrog sul suo PC, filtro HD in The Settlers.
+- **Da confermare con l'utente**: geologi in The Settlers con il tasto Menu
+  (v0.2.33) e se il suo portatile ha quel tasto; risoluzione del Workbench
+  con «Normale» (v0.2.32) e il pulsante «Riavvia ora»; musica dell'intro di
+  Superfrog e filtro HD in The Settlers sul suo PC (v0.2.31).
 - Filtro HD come predefinito: solo se l'utente lo chiede (ora è super).
 - Saltare le intro (Flashback, Another World, The Settlers con `Custom1=1`):
   l'utente ha detto che ci pensa lui. Non farlo senza richiesta.

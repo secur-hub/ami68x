@@ -7,8 +7,9 @@ person or another assistant) that gets **only Git access**. It gathers the
 rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
-Last update: December 2026, after commit `2b6dda8` (v0.2.31 in preparation,
-not published yet).
+Last update: 22 December 2026, after commit `4b0f28a`. Every version up to
+v0.2.33 is published, with its zips attached; no section of `RELEASES.md` is
+waiting.
 
 ---
 
@@ -158,8 +159,11 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.32**. **v0.2.33** is in
-  `RELEASES.md` (Menu key = right button) but **not published yet**.
+- Current state: published up to **v0.2.33** (Windows and macOS zips
+  attached). The next fix goes into a new **v0.2.34** section.
+- If a release is left without zips, look at the workflows in Actions: the
+  likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
+  failed jobs") is for the user, as it attaches files to the release.
 
 ## 3. What ami68x is
 
@@ -299,7 +303,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.31)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.33)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -390,6 +394,39 @@ eighth of a line (`whd_idle(cyc + g_whd_line_cc / 4)`). Result over the first
 radical improvement for later: have the JIT emit a direct call for custom
 register accesses instead of the trap.
 
+### 7.8 Release v0.2.32 without zips: Aminet down during the build
+
+The workflows download NewIcons46.lha from Aminet; that day Aminet answered
+503 and cut the download off, and the build stopped (the code compiled). Now
+`tools/fetch-newicons.sh` tries 5 mirrors (http too: the archive is checked
+with its SHA-256) in 4 rounds a minute apart, and the workflows keep the
+archive in the Actions cache (`actions/cache`, key `newicons46-143250aa`).
+The user re-ran the failed build by hand and v0.2.32 got its zips.
+
+### 7.9 Amiga Unix (AMIX): not possible (the answer given to the user)
+
+The user tried an AMIX 1.1.4 boot HDF for the Z3660 board (an RDB with an
+AMIXBOOT partition, the Startup-Sequence runs `BOOT/amix-cdboot`, which loads
+the kernel from `BOOT/K30` or `BOOT/K46`). AMIX takes the machine over: it
+needs the 68030/68040's MMU, the whole hardware (SCSI, the Z3660's graphics)
+and no AmigaOS underneath. ami68x emulates neither the MMU nor a whole
+machine, so it cannot be done without writing another emulator. Advised:
+WinUAE (A3000 with MMU and SCSI, AMIX 2.1) or a real Z3660. AMIX is Commodore
+software: it does not go into the repository. Don't reopen the matter unless
+the user explicitly asks.
+
+### 7.10 The Settlers: geologists with a touchpad (v0.2.33)
+
+For the geologists the game wants the right button held on the flag and then
+the left one. A touchpad's right click (two fingers) is released at once, so
+the combination is impossible. In game windows the **Menu key** (between Alt
+Gr and the right Ctrl), while held, sends the right button's events
+(`display_sdl.c`, `SDL_SCANCODE_APPLICATION` → `DE_BUTTON` 3). Tried: with
+Menu held and the mouse moving, the map scrolls. The whole geologist
+procedure was not tried in the automatic tests. If the user's laptop has no
+Menu key, another key is chosen with them (the right Ctrl was suggested, but
+with JoyKeys it is fire).
+
 ## 8. Useful technical notes
 
 1. **Chip accesses from the JIT**: the memory of the custom registers
@@ -416,9 +453,11 @@ register accesses instead of the trap.
 
 ## 9. Pending work and ideas
 
-- **To confirm with the user** about v0.2.31: the right button in The
-  Settlers, the Workbench resolution (and "Restart now"), Superfrog's intro
-  music on their PC, the HD filter in The Settlers.
+- **To confirm with the user**: the geologists in The Settlers with the Menu
+  key (v0.2.33) and whether their laptop has that key; the Workbench
+  resolution with "Default" (v0.2.32) and the "Restart now" button;
+  Superfrog's intro music and the HD filter in The Settlers on their PC
+  (v0.2.31).
 - HD filter as the default: only if the user asks (it is super now).
 - Skipping intros (Flashback, Another World, The Settlers with `Custom1=1`):
   the user said they will handle it. Don't do it unasked.
