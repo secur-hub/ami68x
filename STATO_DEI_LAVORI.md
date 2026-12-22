@@ -505,7 +505,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 22/12 18:50 | B | JIT: chiamata diretta per i registri custom e le CIA al posto della trappola (§7.7). Prove sul ramo temporaneo `jit-registri` | `src/jit_x64.c`, `src/chip_custom.c`, `src/chip.h`, `src/main.c`, `src/translate.c`, `src/cpu.h` |
 
 ### 11.2 Regole
 
