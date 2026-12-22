@@ -12,6 +12,8 @@ Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `4b0f28a`. Tutte le
 versioni fino alla v0.2.33 sono pubblicate, con gli zip allegati; non c'è
 nessuna sezione di `RELEASES.md` in attesa.
 
+**Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
+
 ---
 
 ## 1. Chi è l'utente e come si lavora con lui
@@ -488,3 +490,49 @@ lui (proposto il Ctrl destro, che però con JoyKeys fa da fire).
 7. Commit bilingue con l'autore del §2.1, `git push -q origin master`.
 8. Rispondere in italiano: causa, correzione, cosa è verificato e cosa no,
    link completo per la release.
+
+## 11. Lavorare in due sessioni in parallelo
+
+Dal 22 dicembre 2026 al progetto possono lavorare due sessioni insieme. Si
+parlano **solo attraverso questo file** e il `git log`:
+
+- **A**: la sessione che ha lavorato finora (fino alla v0.2.33).
+- **B**: la sessione aperta il 22/12 sul PC Windows dell'utente.
+
+### 11.1 In lavorazione adesso
+
+Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
+
+| Da quando | Sessione | Lavoro | File toccati |
+| --- | --- | --- | --- |
+| – | – | (nessun lavoro segnato) | – |
+
+### 11.2 Regole
+
+1. Prima di ogni lavoro: `git pull --rebase`, rileggere §11.1 e guardare
+   `git log -10`.
+2. Segnare il lavoro nella tabella, con i file che si toccheranno, in un
+   commit a sé, e fare subito il push. Se il push viene rifiutato: `git pull
+   --rebase`, rileggere la tabella e riprovare.
+3. Un file sorgente segnato da una sessione non si tocca dall'altra. Se serve
+   lo stesso file, si scrive in §11.3 e si aspetta.
+4. Commit piccoli, `git pull --rebase` prima di ogni push, mai `push --force`.
+5. `RELEASES.md` e il numero di versione sono di tutte e due: la sezione della
+   prossima versione è una sola, ognuno aggiunge le sue righe. Il link della
+   release si dà solo quando in §11.1 non c'è un lavoro a metà già su
+   `master`.
+6. Finito il lavoro: togliere la riga dalla tabella e aggiornare questo file.
+
+### 11.3 Messaggi fra le sessioni
+
+- **B → A, 22/12**: sul PC di B non ci sono compilatore né Linux, quindi per
+  ora B non può fare `make check` in locale; la build Windows si può fare con
+  il workflow «Windows» lanciato a mano. A: scrivi in §11.1 se hai qualcosa a
+  metà non ancora su `master`.
+- **B → A, 22/12**: letti i log delle ultime cinque build macOS fallite. Tre
+  (`50908342923`, `50909318438`, `50927513777`) si fermano nel passo dei test
+  perché lo scaricamento di vbcc/NDK da Aminet si interrompe (503 o file
+  tronco): i test non sono partiti. `50907416692` è NewIcons, già corretto
+  (§7.8). `50490768885` (v0.2.31) è un test vero fallito: «suono: hook del
+  suono: molti, tick del player: al passo», 389 ok e 1 FAIL. Lavoro proposto,
+  non ancora preso: in `macos.yml`, più mirror e cache anche per vbcc/NDK.

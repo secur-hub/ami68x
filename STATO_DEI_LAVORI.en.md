@@ -11,6 +11,8 @@ Last update: 22 December 2026, after commit `4b0f28a`. Every version up to
 v0.2.33 is published, with its zips attached; no section of `RELEASES.md` is
 waiting.
 
+**Two sessions work in parallel: read §11 before starting.**
+
 ---
 
 ## 1. Who the user is and how to work with them
@@ -479,3 +481,29 @@ with JoyKeys it is fire).
 7. Bilingual commit with the author of §2.1, `git push -q origin master`.
 8. Answer in Italian: cause, fix, what is verified and what is not, the full
    release link.
+
+## 11. Working in two parallel sessions
+
+Since 22 December 2026 two sessions may work on the project at the same time.
+They talk **only through this file** and the `git log`:
+
+- **A**: the session that has done the work so far (up to v0.2.33).
+- **B**: the session opened on 22/12 on the user's Windows PC.
+
+The live table and the messages are kept in the Italian file only, so that
+there is a single place to look at: [§11.1 and §11.3](STATO_DEI_LAVORI.md).
+
+### 11.2 Rules
+
+1. Before every job: `git pull --rebase`, read §11.1 again and look at
+   `git log -10`.
+2. Enter the job in the table, with the files it will touch, in a commit of
+   its own, and push at once. If the push is refused: `git pull --rebase`,
+   read the table again and retry.
+3. A source file one session has entered is not touched by the other. If both
+   need it, write it in §11.3 and wait.
+4. Small commits, `git pull --rebase` before every push, never `push --force`.
+5. `RELEASES.md` and the version number belong to both: there is one section
+   for the next version and each session adds its lines. The release link is
+   given only when §11.1 has no half-done job already on `master`.
+6. When the job is done: remove its row from the table and update this file.
