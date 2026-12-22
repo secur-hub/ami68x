@@ -456,12 +456,40 @@ WHDLoad) e per le pagine di `resload_Protect*`.
 - Immagini e audio identici byte per byte alla v0.2.33 in quei giochi e in
   Zool AGA (primi quadri, senza comandi del giocatore).
 - **Dove va il tempo adesso**: campionando Oscar e The Settlers, circa il 75%
-  è in `whd_display_line` (`whd_display.c`). È lì il prossimo guadagno.
+  era in `whd_display_line` (`whd_display.c`): vedi §7.12.
 - **Visto e non toccato**: `chip_read16` conta le letture d'attesa
   (`g_chip_polls`, per il Turbo automatico) solo con `g_in_insn` acceso, ma
   chi la chiama (`on_mmio`, e ora `mmio_direct`) lo spegne prima: per registri
   e CIA il conteggio è sempre stato zero. Correggerlo cambia il comportamento del
   Turbo automatico, quindi va provato a parte.
+
+### 7.12 Il disegno delle righe più leggero (v0.2.34)
+
+`render_line` in `whd_display.c` guardava ogni pixel uno per uno: un bit alla
+volta per ogni bitplane, poi tutte le condizioni (modo, bordo, sprite,
+scritture del copper) a ogni pixel. Ora:
+
+- i bitplane si decodificano 8 pixel alla volta con tabelle (`px_tables`,
+  `plane_word`), e solo le parole che toccano l'immagine;
+- la riga si disegna **a tratti**: fino alla prossima scrittura del copper o al
+  bordo della finestra cambiano solo i pixel, quindi c'è un ciclo semplice per
+  ogni modo (dual playfield, HAM8, HAM6, half-brite, normale);
+- gli sprite si sovrappongono dopo, solo dove ce ne sono;
+- in `cop_line`, un WAIT per una riga più in basso non fa più scorrere tutta
+  la riga corrente.
+
+Misure sul PC dell'utente (come nel §7.11, v0.2.33 → solo registri → ora, ms
+per quadro): Superfrog 5,05 → 2,76 → 1,43; la sua intro 3,49 → 3,31 → 1,59; The
+Settlers 3,33 → 3,02 → 1,35; Cannon Fodder CD32 3,96 → 3,49 → 1,59; Oscar AGA
+3,49 → 3,54 → 1,90. I valori ballano da una serie all'altra (la v0.2.33 in
+Superfrog ha dato anche 3,46): vale il confronto dentro la stessa serie.
+
+L'immagine deve restare **identica**, stranezze comprese. Verificato con
+12.000 quadri casuali (registri, copper, sprite, scritture della CPU a metà
+quadro, ECS e AGA, 15 e 31 kHz) disegnati dal vecchio e dal nuovo codice, e
+con immagini e audio di quei giochi e di Zool AGA. Chi tocca `render_line`
+rifaccia lo stesso confronto con la versione precedente: `tests/linefuzz.c`
+(i comandi sono all'inizio del file; non è in `make check`).
 
 ## 8. Note tecniche utili
 
@@ -502,7 +530,6 @@ WHDLoad) e per le pagine di `resload_Protect*`.
 - MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest e Guru cliccando.
 - Colori delle icone MagicWB (ReadMe di MUI) e immagini sbiadite nelle
   preferenze di MUI.
-- Alleggerire `whd_display_line`, circa il 75% del tempo nei giochi (§7.11).
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
@@ -533,7 +560,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 22/12 19:20 | B | WHDLoad: disegno delle righe più leggero (`render_line`, §7.11), stessa immagine. Prove sul ramo temporaneo `righe-schermo` | `src/whd_display.c` |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 
@@ -569,3 +596,5 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   `tools/mkadf.py` rifiuta i file scritti dopo `-n`/`--size` e i test con i
   dischi falliscono. `tests/difftest.py` segnala differenze nelle eccezioni
   anche sul codice di prima: è il test a essere rimasto indietro.
+- **B → A, 22/12**: finito anche il disegno delle righe (§7.12), su `master`.
+  `src/whd_display.c` è libero. La v0.2.34 è pronta da pubblicare.

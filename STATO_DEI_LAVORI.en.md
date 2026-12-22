@@ -449,13 +449,41 @@ WHDLoad) and for the pages of `resload_Protect*`.
   (3.5).
 - Pictures and sound byte for byte those of v0.2.33 in those games and in Zool
   AGA (the first frames, with no input from the player).
-- **Where the time goes now**: sampling Oscar and The Settlers, about 75% is in
-  `whd_display_line` (`whd_display.c`). That is where the next gain is.
+- **Where the time goes now**: sampling Oscar and The Settlers, about 75% was
+  in `whd_display_line` (`whd_display.c`): see §7.12.
 - **Seen, not touched**: `chip_read16` counts the reads of a wait
   (`g_chip_polls`, for the automatic Turbo) only with `g_in_insn` on, but its
   callers (`on_mmio`, and now `mmio_direct`) turn that off first: for registers
   and CIAs the count has always been zero. Fixing it changes what the automatic
   Turbo does, so it needs trying on its own.
+
+### 7.12 Lighter drawing of the lines (v0.2.34)
+
+`render_line` in `whd_display.c` looked at every pixel one by one: a bit at a
+time for each bitplane, then every condition (mode, border, sprites, copper
+writes) at each pixel. Now:
+
+- the bitplanes are decoded 8 pixels at a time with tables (`px_tables`,
+  `plane_word`), and only the words that touch the picture;
+- the line is drawn **in stretches**: up to the next copper write or the
+  window's edge only the pixels change, so there is a simple loop for each
+  mode (dual playfield, HAM8, HAM6, half-brite, plain);
+- the sprites go on top afterwards, only where there are any;
+- in `cop_line`, a WAIT for a line further down no longer runs along the whole
+  current line.
+
+Measured on the user's PC (as in §7.11, v0.2.33 → registers only → now, ms a
+frame): Superfrog 5.05 → 2.76 → 1.43; its intro 3.49 → 3.31 → 1.59; The Settlers
+3.33 → 3.02 → 1.35; Cannon Fodder CD32 3.96 → 3.49 → 1.59; Oscar AGA 3.49 → 3.54
+→ 1.90. The figures vary from one series to another (v0.2.33 also gave 3.46 in
+Superfrog): what counts is the comparison within a series.
+
+The picture must stay **identical**, oddities included. Checked with 12,000
+random frames (registers, copper, sprites, CPU writes in mid-frame, ECS and
+AGA, 15 and 31 kHz) drawn by the old and the new code, and with the pictures
+and sound of those games and of Zool AGA. Whoever touches `render_line` should
+make the same comparison with the version before: `tests/linefuzz.c` (the
+commands are at the top of the file; it is not in `make check`).
 
 ## 8. Useful technical notes
 
@@ -495,7 +523,6 @@ WHDLoad) and for the pages of `resload_Protect*`.
 - A macOS `.app` bundle.
 - MUI: BuildEasyRequest/SysReqHandler/FreeSysRequest and the Guru on click.
 - MagicWB icon colours (MUI's ReadMe) and faded images in MUI's preferences.
-- Make `whd_display_line` lighter, about 75% of the time in games (§7.11).
 - The `g_chip_polls` count, always zero for the registers (§7.11).
 
 ## 10. How to close every job (checklist)

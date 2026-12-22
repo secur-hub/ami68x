@@ -263,6 +263,8 @@ static void cop_line(int line)
     while (cop_run && h < hend) {
         if (!(dmacon() & DMACON_EN) || !(dmacon() & COPEN)) break;
         if (cop_wait) {
+            int ve = ((cop_ir2 >> 8) & 0x7F) | 0x80;
+            if ((line & ve) < ((cop_ir1 >> 8) & ve)) break;   /* a line further down: not on this one, wherever the beam is */
             int t = cop_slot(h);
             while (t < hend && !beam_ge(line, t, cop_ir1, cop_ir2)) t = cop_slot(t + 2);
             if (t >= hend) break;                      /* on the next line */
@@ -506,10 +508,49 @@ static void pal_write(int n, uint16_t v)
     if (i < 32 && !(c3 & 0x200)) pal12[i] = v;
 }
 
-static uint8_t pix[FWMAX];                     /* playfield colour index by picture pixel */
+#define PIXM 64                                /* room for a word of a plane across either edge (64 pixels at most) */
+static uint8_t pixbuf[PIXM + FWMAX + PIXM];
+static uint8_t *const pix = pixbuf + PIXM;     /* playfield colour index by picture pixel */
 static uint8_t pf1v[FWMAX], pf2v[FWMAX];       /* dual playfield: each one's index */
 static uint8_t spc[FWMAX];                     /* sprite colour index (0: none) */
 static int8_t spp[FWMAX];                      /* its pair (priority), -1: none */
+
+/* eight pixels of a plane as bytes 0 or 1, in the picture's order: each one
+ * picture pixel wide, 2 or 4, or (super hires at 15 kHz) every other one */
+static uint64_t px1[256], px2[256][2], px4[256][4];
+static uint32_t px0[256];
+static uint8_t dpf1[256], dpf2[256];           /* dual playfield: a pixel's index in each playfield */
+
+static void px_tables(void)
+{
+    for (int d = 0; d < 256; d++) {
+        uint8_t b[32];
+        for (int w = 0; w < 3; w++) {
+            for (int i = 0; i < 8 << w; i++) b[i] = (uint8_t)((d >> (7 - (i >> w))) & 1);
+            memcpy(w == 0 ? (void *)&px1[d] : w == 1 ? (void *)px2[d] : (void *)px4[d], b, (size_t)8 << w);
+        }
+        for (int i = 0; i < 4; i++) b[i] = (uint8_t)((d >> (7 - 2 * i)) & 1);
+        memcpy(&px0[d], b, 4);
+        dpf1[d] = (uint8_t)((d & 1) | ((d >> 1) & 2) | ((d >> 2) & 4) | ((d >> 3) & 8));
+        dpf2[d] = (uint8_t)(((d >> 1) & 1) | ((d >> 2) & 2) | ((d >> 3) & 4) | ((d >> 4) & 8));
+    }
+}
+
+static inline void or64(uint8_t *at, uint64_t v) { uint64_t o; memcpy(&o, at, 8); o |= v; memcpy(at, &o, 8); }
+
+/* a word of plane p at picture pixel 'at': its set pixels' bit p */
+static inline void plane_word(uint8_t *at, uint16_t d, int p, int pw)
+{
+    int hi = d >> 8, lo = d & 0xFF;                /* the bytes are 0 or 1: << p stays inside each */
+    if (pw == 2) {
+        or64(at, px2[hi][0] << p); or64(at + 8, px2[hi][1] << p);
+        or64(at + 16, px2[lo][0] << p); or64(at + 24, px2[lo][1] << p);
+    } else if (pw == 1) {
+        or64(at, px1[hi] << p); or64(at + 8, px1[lo] << p);
+    } else if (pw == 4) {
+        for (int k = 0; k < 4; k++) { or64(at + 8 * k, px4[hi][k] << p); or64(at + 32 + 8 * k, px4[lo][k] << p); }
+    } else or64(at, ((uint64_t)px0[lo] << 32 | px0[hi]) << p);
+}
 
 static void render_line(int line)
 {
@@ -530,9 +571,7 @@ static void render_line(int line)
         hstart = (diwstrt & 0xFF) | ((dh >> 5) & 1) << 8; hstop = (diwstop & 0xFF) | ((dh >> 13) & 1) << 8;
     }
     int inwin = line >= vstart && line < vstop;
-    memset(pix, 0, sizeof pix);
-    memset(pf1v, 0, sizeof pf1v);
-    memset(pf2v, 0, sizeof pf2v);
+    memset(pixbuf, 0, sizeof pixbuf);
     /* bitplane DMA: from DDFSTRT, a block at a time; a fetch is 1, 2 or 4
      * words a plane (AGA FMODE) */
     if (inwin && bpu && (dmacon() & (DMACON_EN | BPLEN)) == (DMACON_EN | BPLEN)) {
@@ -559,17 +598,10 @@ static void render_line(int line)
             }
             int x = (first + scroll - vx0) * lpx;                           /* picture position */
             int pw = lpx >> res;                       /* picture pixels a pixel: 0 = one in two (super hires at 15 kHz) */
-            for (int w = 0; w < words; w++) {
+            int wpx = pw ? 16 * pw : 8;                /* picture pixels a word; only the words that touch the picture */
+            for (int w = x <= -wpx ? -x / wpx : 0; w < words && x + w * wpx < FW; w++) {
                 uint16_t d = pt + (uint32_t)w * 2 < CHIP_SIZE ? (uint16_t)rd16(pt + (uint32_t)w * 2) : 0;
-                if (!d) continue;
-                for (int b = 0; b < 16; b++) {
-                    if (!(d & (0x8000 >> b))) continue;
-                    int i = w * 16 + b;
-                    if (!pw && (i & 1)) continue;
-                    int hx = x + ((i * lpx) >> res);
-                    for (int q = 0; q < (pw ? pw : 1); q++)
-                        if (hx + q >= 0 && hx + q < FW) pix[hx + q] |= (uint8_t)(1 << p);
-                }
+                if (d) plane_word(pix + x + w * wpx, d, p, pw);
             }
             int16_t mod = (int16_t)REG((p & 1) ? 0x10A : 0x108);
             if (bscan2) mod = (int16_t)REG(((diwstrt >> 8) ^ line) & 1 ? 0x10A : 0x108);   /* scan doubling: by line */
@@ -581,14 +613,12 @@ static void render_line(int line)
     /* the window: outside it, the background */
     int wl = (hstart - vx0) * lpx, wr = (hstop - vx0) * lpx;
     if (!inwin) { wl = 0; wr = 0; }
-    for (int x = 0; x < FW; x++) if (x < wl || x >= wr) pix[x] = 0;
-    if (dpf) for (int x = 0; x < FW; x++) {
-        uint8_t v = pix[x];
-        pf1v[x] = (uint8_t)((v & 1) | ((v >> 1) & 2) | ((v >> 2) & 4) | ((v >> 3) & 8));
-        pf2v[x] = (uint8_t)(((v >> 1) & 1) | ((v >> 2) & 2) | ((v >> 3) & 4) | ((v >> 4) & 8));
-    }
+    int il = wl < 0 ? 0 : wl > FW ? FW : wl, ir = wr < il ? il : wr > FW ? FW : wr;   /* the same, in the picture: [il, ir) */
+    memset(pix, 0, (size_t)il);
+    memset(pix + ir, 0, (size_t)(FW - ir));
+    if (dpf) for (int x = 0; x < FW; x++) { pf1v[x] = dpf1[pix[x]]; pf2v[x] = dpf2[pix[x]]; }
     /* sprites: even ones' colours from BPLCON4 ESPRM, odd and attached ones' from OSPRM (16 and 16 but on AGA) */
-    memset(spc, 0, sizeof spc);
+    int sa = FW, sb = 0;                               /* where there are sprites */
     memset(spp, -1, sizeof spp);
     int pf1p = con2 & 7, pf2p = (con2 >> 3) & 7;
     int ebank = ((con4 >> 4) & 15) * 16, obank = (con4 & 15) * 16;
@@ -614,7 +644,11 @@ static void render_line(int line)
                 }
                 int hx = (t->hstart + 1 - vx0) * lpx + t->hfine * lpx / 2 + b * sw;
                 for (int q = 0; q < sw; q++)
-                    if (hx + q >= 0 && hx + q < FW) { spc[hx + q] = (uint8_t)col; spp[hx + q] = (int8_t)pair; }
+                    if (hx + q >= 0 && hx + q < FW) {
+                        spc[hx + q] = (uint8_t)col; spp[hx + q] = (int8_t)pair;
+                        if (hx + q < sa) sa = hx + q;
+                        if (hx + q >= sb) sb = hx + q + 1;
+                    }
             }
         }
     }
@@ -636,55 +670,77 @@ static void render_line(int line)
         static const int off[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
         pf2of = off[(con3 >> 10) & 7]; bplam = con4 >> 8; killehb = (con2 >> 9) & 1;
     }
-    for (int x = 0; x < FW; x++) {
-        int hpos = (vx0 * lpx + x) / (2 * lpx);         /* colour clock of this pixel */
-        while (e < nev && ev[e].h <= hpos) { ev_apply(e); e++; }
-        if (!out) continue;
-        uint8_t v = pix[x];
-        uint32_t c;
-        int front_pf = 0;                              /* the playfield's priority code (where sprites go) */
-        int border = x < wl || x >= wr;
-        if (dpf) {
-            int a = pf1v[x], b = pf2v[x];
-            int pf2first = (con2 >> 6) & 1;
-            if (a && (!b || !pf2first)) { c = aga ? cpal[a] : pfpal[a & 31]; front_pf = pf1p; }
-            else if (b) { c = aga ? cpal[(b + pf2of) & 255] : pfpal[(b + pf2of) & 31]; front_pf = pf2p; }
-            else c = cpal[0];
-            if (!a && !b) front_pf = 8;
-        } else if (ham && bpu == 8 && aga) {           /* HAM8: planes 1-2 the control, 3-8 six bits */
-            int ctl = v & 3, d = v >> 2;
-            if (border) hold = cpal[0];
-            if (ctl == 0) hold = cpal[d];
-            else if (ctl == 1) hold = (hold & 0xFFFF03) | (uint32_t)(d << 2);
-            else if (ctl == 2) hold = (hold & 0x03FFFF) | (uint32_t)(d << 2) << 16;
-            else hold = (hold & 0xFF03FF) | (uint32_t)(d << 2) << 8;
-            c = hold;
-            front_pf = v ? pf2p : 8;
-        } else if (ham && bpu >= 5) {
-            int ctl = (v >> 4) & 3, d = v & 15;
-            if (border) hold = cpal[0];
-            if (ctl == 0) hold = cpal[d];
-            else if (ctl == 1) hold = (hold & 0xFFFF00) | (uint32_t)(d * 0x11);
-            else if (ctl == 2) hold = (hold & 0x00FFFF) | (uint32_t)(d * 0x11) << 16;
-            else hold = (hold & 0xFF00FF) | (uint32_t)(d * 0x11) << 8;
-            c = hold;
-            front_pf = v ? pf2p : 8;
-        } else if (bpu == 6 && v >= 32 && !killehb) {
-            c = aga ? (cpal[(v ^ bplam) & 31] >> 1) & 0x7F7F7F
-                    : rgb12((uint16_t)((pf12[v - 32] >> 1) & 0x777));    /* extra half-brite: each level halved */
-            front_pf = pf2p;
-        } else {
-            c = aga ? cpal[(v ^ bplam) & 255] : pfpal[v & 31];
-            front_pf = v ? pf2p : 8;
+    /* a stretch at a time: up to the next copper write or the window's edge
+     * nothing changes but the pixels */
+    int pf2first = (con2 >> 6) & 1;
+    enum { M_DPF, M_HAM8, M_HAM6, M_EHB, M_PLAIN } mode =
+        dpf ? M_DPF : ham && bpu == 8 && aga ? M_HAM8 : ham && bpu >= 5 ? M_HAM6 : bpu == 6 && !killehb ? M_EHB : M_PLAIN;
+    for (int x = 0, end; out && x < FW; x = end) {
+        /* the writes up to this pixel's colour clock, (vx0 * lpx + x) / (2 * lpx) */
+        while (e < nev && (2 * ev[e].h - vx0) * lpx <= x) { ev_apply(e); e++; }
+        end = FW;
+        if (e < nev && (2 * ev[e].h - vx0) * lpx < end) end = (2 * ev[e].h - vx0) * lpx;
+        int border = x < il || x >= ir;
+        if (x < il) { if (end > il) end = il; }
+        else if (x < ir && end > ir) end = ir;
+        if (border) {                                  /* COLOR00 (no BPLAM there, but with HAM and under 5 planes) */
+            uint32_t c = mode == M_PLAIN && ham && aga ? cpal[bplam] : cpal[0];
+            hold = cpal[0];
+            if (ecsena && (con3 & 0x20)) c = 0;        /* BRDRBLNK: the border black */
+            for (int i = x; i < end; i++) out[i] = c;
+        } else switch (mode) {
+        case M_DPF: {
+            const uint32_t *pal = aga ? cpal : pfpal;
+            int m = aga ? 255 : 31;
+            for (int i = x; i < end; i++) {
+                int a = pf1v[i], b = pf2v[i];
+                out[i] = a && (!b || !pf2first) ? pal[a] : b ? pal[(b + pf2of) & m] : cpal[0];
+            }
+            break;
         }
-        if (border && !ham) c = cpal[0];               /* the border: COLOR00 (no BPLAM there) */
-        if (border && ecsena && (con3 & 0x20)) c = 0;  /* BRDRBLNK: the border black */
+        case M_HAM8:                                   /* planes 1-2 the control, 3-8 six bits */
+            for (int i = x; i < end; i++) {
+                int ctl = pix[i] & 3, d = pix[i] >> 2;
+                if (ctl == 0) hold = cpal[d];
+                else if (ctl == 1) hold = (hold & 0xFFFF03) | (uint32_t)(d << 2);
+                else if (ctl == 2) hold = (hold & 0x03FFFF) | (uint32_t)(d << 2) << 16;
+                else hold = (hold & 0xFF03FF) | (uint32_t)(d << 2) << 8;
+                out[i] = hold;
+            }
+            break;
+        case M_HAM6:
+            for (int i = x; i < end; i++) {
+                int ctl = (pix[i] >> 4) & 3, d = pix[i] & 15;
+                if (ctl == 0) hold = cpal[d];
+                else if (ctl == 1) hold = (hold & 0xFFFF00) | (uint32_t)(d * 0x11);
+                else if (ctl == 2) hold = (hold & 0x00FFFF) | (uint32_t)(d * 0x11) << 16;
+                else hold = (hold & 0xFF00FF) | (uint32_t)(d * 0x11) << 8;
+                out[i] = hold;
+            }
+            break;
+        case M_EHB:                                    /* extra half-brite: each level halved */
+            for (int i = x; i < end; i++) {
+                int v = pix[i];
+                if (v < 32) out[i] = aga ? cpal[v ^ bplam] : pfpal[v];
+                else out[i] = aga ? (cpal[(v ^ bplam) & 31] >> 1) & 0x7F7F7F : (pfpal[v - 32] >> 1) & 0x777777;
+            }
+            break;
+        case M_PLAIN:
+            if (aga) for (int i = x; i < end; i++) out[i] = cpal[pix[i] ^ bplam];
+            else for (int i = x; i < end; i++) out[i] = pfpal[pix[i] & 31];
+            break;
+        }
         /* sprites: in the border only with BRDSPRT (and ECSENA), as the copper has them now */
-        if (spp[x] >= 0 && (!border || ((R[0x100 / 2] & 1) && (R[0x106 / 2] & 2))) && (front_pf == 8 || spp[x] < front_pf))
-            c = cpal[spc[x]];
-        out[x] = c;
-        if (rows == 2) out[x + FW] = c;
+        if (sa < sb && (!border || ((R[0x100 / 2] & 1) && (R[0x106 / 2] & 2))))
+            for (int i = x > sa ? x : sa; i < end && i < sb; i++) {
+                if (spp[i] < 0) continue;
+                int pf;                                /* the playfield's priority code (where sprites go) */
+                if (dpf) pf = pf1v[i] && (!pf2v[i] || !pf2first) ? pf1p : pf2v[i] ? pf2p : 8;
+                else pf = pix[i] ? pf2p : 8;
+                if (pf == 8 || spp[i] < pf) out[i] = cpal[spc[i]];
+            }
     }
+    if (out && rows == 2) memcpy(out + FW, out, (size_t)FW * 4);
     while (e < nev) { ev_apply(e); e++; }
 }
 
@@ -1055,6 +1111,7 @@ void whd_display_frame(void)
 void whd_display_setup(void)
 {
     R = chip_latch();
+    px_tables();
     g_chip_wr_hook = on_write;
     view();
     const char *s = getenv("AMI68X_WHDSHOT");
