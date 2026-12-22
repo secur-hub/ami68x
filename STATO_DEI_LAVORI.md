@@ -634,7 +634,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 23/12 00:30 | B | Prova: avviare NetBSD (68030 con MMU, modalità separata) | src/cpu.c, src/fpu.inc, src/unix_*.c (nuovi), src/main.c, Makefile |
 
 ### 11.2 Regole
 
