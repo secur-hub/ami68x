@@ -758,6 +758,9 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
+| 23/12 12:00 | C | Risoluzione del Workbench da ScreenMode: Usa e Salva non la cambiano (§7.3) | src/intuition.c, src/main.c, src/gfx.c |
+| 23/12 12:00 | C | MagicMenu attivo non cambia i menu del Workbench | src/intuition.c (menu), src/os_misc.c |
+| 23/12 12:00 | C | Giochi WHDLoad: più slot di stato, conferme, ripresa all'avvio | src/whd_state.c, src/whd_display.c, src/display_sdl.c, src/display.h, src/launcher.c, src/whd.h, src/whd_resload.c |
 
 ### 11.2 Regole
 
