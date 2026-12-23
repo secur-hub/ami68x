@@ -21,6 +21,7 @@
 #include "launcher.h"
 #include "util.h"
 #include "whd.h"
+#include "display.h"
 #include "os.h"
 #include "lha.h"
 #include <dirent.h>
@@ -51,6 +52,7 @@ typedef struct {
     char kick[PATH_MAX];                          /* the Kickstart ROMs; empty = the usual places */
     int icons;                                    /* 0 the disk's own, 1 NewIcons, 2 GlowIcons */
     int filter, fit, fs;                          /* the games' picture (whd.h's numbers), full screen */
+    int resume;                                   /* a game starts and it has a saved state: WHD_RESUME_* */
     int autostart;                                /* the next start opens the Workbench at once */
 } lprefs_t;
 
@@ -122,7 +124,7 @@ static int prefs_load(lprefs_t *p)
 {
     memset(p, 0, sizeof *p);
     p->autostart = 1;
-    whd_video_prefs_read(&p->filter, &p->fit, &p->fs);
+    whd_video_prefs_read(&p->filter, &p->fit, &p->fs, &p->resume);
     char path[4096], line[PATH_MAX + 32];
     FILE *f = prefs_path(path, sizeof path, 0) ? fopen(path, "r") : NULL;
     if (!f) return 0;
@@ -151,7 +153,7 @@ static int prefs_save(const lprefs_t *p)
     fprintf(f, "Workbench=%s\nWork=%s\nKickstarts=%s\nIcons=%s\nAutoStart=%s\n",
             p->wb, p->work, p->kick, icon_keys[p->icons % 3], p->autostart ? "Yes" : "No");
     if (fclose(f)) return -1;
-    return whd_video_prefs_write(p->filter, p->fit, p->fs);
+    return whd_video_prefs_write(p->filter, p->fit, p->fs, p->resume);
 }
 
 /* the command line to run, kept here: main() goes on with it */
@@ -802,17 +804,16 @@ static void assoc_update(void)
 /* ---- the window ---- */
 
 void *disp_logo_surface(void);                    /* display_sdl.c */
-extern const uint8_t font8x8[95][8];
 
 #ifdef _WIN32
 #define ASSOC_ROW 1                               /* the row of the file types */
 #else
 #define ASSOC_ROW 0
 #endif
-enum { WW = 1000, WH = 650 + 40 * ASSOC_ROW, S = 2, CH = 8 * S };   /* the window; letters 16 pixels */
+enum { WW = 1000, WH = 654 + 36 * ASSOC_ROW, S = 2, CH = 8 * S };   /* the window; letters 16 pixels */
 
 enum { H_NONE = -1, H_WB, H_WORK, H_KICK, H_CLR_WB, H_CLR_WORK, H_CLR_KICK, H_PICK_WB, H_PICK_WORK, H_PICK_KICK,
-       H_ICONS, H_FILTER, H_FIT, H_FS, H_AUTO, H_START, H_GAME, H_SAVE, H_QUIT, H_ASSOC, H_COUNT };
+       H_ICONS, H_FILTER, H_FIT, H_FS, H_RESUME, H_AUTO, H_START, H_GAME, H_SAVE, H_QUIT, H_ASSOC, H_COUNT };
 
 static SDL_Window *win;
 static SDL_Renderer *ren;
@@ -827,34 +828,10 @@ static char msg[PATH_MAX + 512];
 static int msg_err;
 static Uint32 msg_until;
 
-/* the Latin-1 letters Italian needs, over the font's vowels: à è é ì ò ù */
-static const unsigned char accented[6] = { 0xE0, 0xE8, 0xE9, 0xEC, 0xF2, 0xF9 };
-
-static int glyph(unsigned char c)
-{
-    if (c >= 32 && c < 127) return c - 32;
-    for (int k = 0; k < 6; k++) if (c == accented[k]) return 95 + k;
-    return '?' - 32;
-}
-
 static void make_font(void)
 {
-    uint8_t g[101][8];
-    memcpy(g, font8x8, sizeof font8x8);
-    static const char base[6] = { 'a', 'e', 'e', 'i', 'o', 'u' };
-    for (int k = 0; k < 6; k++) {
-        memcpy(g[95 + k], font8x8[base[k] - 32], 8);
-        int acute = k == 2;
-        g[95 + k][0] = acute ? 0x04 : 0x10;
-        g[95 + k][1] = 0x08;
-    }
-    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, 101 * 8, 8, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface *s = disp_font_surface();         /* the toolbar's letters (display_sdl.c) */
     if (!s) return;
-    for (int c = 0; c < 101; c++)
-        for (int row = 0; row < 8; row++)
-            for (int col = 0; col < 8; col++)
-                ((uint32_t *)((uint8_t *)s->pixels + row * s->pitch))[c * 8 + col] =
-                    (g[c][row] >> (7 - col)) & 1 ? 0xFFFFFFFFu : 0x00FFFFFFu;
     font = SDL_CreateTextureFromSurface(ren, s);
     SDL_FreeSurface(s);
     if (font) SDL_SetTextureBlendMode(font, SDL_BLENDMODE_BLEND);
@@ -882,7 +859,7 @@ static void text(const char *t, int x, int y, int s, uint32_t rgb)
     if (!font) return;
     SDL_SetTextureColorMod(font, rgb >> 16, (rgb >> 8) & 255, rgb & 255);
     for (const unsigned char *p = (const unsigned char *)t; *p; p++, x += 8 * s) {
-        SDL_Rect src = { glyph(*p) * 8, 0, 8, 8 }, dst = { x, y, 8 * s, 8 * s };
+        SDL_Rect src = { disp_glyph(*p) * 8, 0, 8, 8 }, dst = { x, y, 8 * s, 8 * s };
         SDL_RenderCopy(ren, font, &src, &dst);
     }
 }
@@ -962,6 +939,8 @@ static const char *help(int id)
     case H_FIT: return T("Pieno: su tutto lo schermo; originale: con il bordo; zoom: con le proporzioni",
                          "Stretch: over the whole screen; frame: with the border; zoom: with the proportions");
     case H_FS: return T("I giochi partono a schermo intero (F12 cambia mentre giochi)", "The games start in full screen (F12 changes it while playing)");
+    case H_RESUME: return T("Quando un gioco ha uno stato salvato: chiedere, riprendere dall'ultimo o cominciare dall'inizio",
+                            "When a game has a saved state: ask, resume from the last one or start from the beginning");
     case H_AUTO:
 #if defined(_WIN32) || defined(__APPLE__)
         return T("Tieni premuto Maiusc mentre avvii ami68x per tornare a questa finestra",
@@ -1020,19 +999,24 @@ static void draw(const lprefs_t *p)
     static const char *const filter_en[6] = { "soft", "sharp", "CRT", "smooth", "super", "HD" };
     static const char *const fit_it[3] = { "originale", "zoom", "pieno" };
     static const char *const fit_en[3] = { "frame", "zoom", "stretch" };
-    int lx = 24, cx = 460, cw = 300, y = 300;
+    static const char *const resume_it[3] = { "chiedi", "riprendi", "dall'inizio" };
+    static const char *const resume_en[3] = { "ask", "resume", "from the start" };
+    int lx = 24, cx = 460, cw = 300, y = 296;
     text(T("Icone del Workbench", "Workbench icons"), lx, y + 7, S, C_TEXT);
     cycle(H_ICONS, cx, y, cw, (it ? icons_it : icons_en)[p->icons % 3]);
-    y += 40;
+    y += 36;
     text(T("Filtro dei giochi", "Games' filter"), lx, y + 7, S, C_TEXT);
     cycle(H_FILTER, cx, y, cw, (it ? filter_it : filter_en)[p->filter % 6]);
-    y += 40;
+    y += 36;
     text(T("Formato dei giochi", "Games' format"), lx, y + 7, S, C_TEXT);
     cycle(H_FIT, cx, y, cw, (it ? fit_it : fit_en)[p->fit % 3]);
-    y += 40;
+    y += 36;
     text(T("Giochi a schermo intero", "Games in full screen"), lx, y + 7, S, C_TEXT);
     cycle(H_FS, cx, y, cw, p->fs ? T("s\xEC", "yes") : "no");
-    y += 40;
+    y += 36;
+    text(T("Stato salvato all'avvio", "Saved state at the start"), lx, y + 7, S, C_TEXT);
+    cycle(H_RESUME, cx, y, cw, (it ? resume_it : resume_en)[p->resume % 3]);
+    y += 36;
 #ifdef _WIN32
     text(".adf .hdf .slave .lha", lx, y + 7, S, C_TEXT);
     {
@@ -1040,9 +1024,9 @@ static void draw(const lprefs_t *p)
         int bw = text_w(l, S) + 24 > cw ? text_w(l, S) + 24 : cw;
         button(H_ASSOC, cx, y, bw, 30, l, 0);
     }
-    y += 40;
+    y += 36;
 #endif
-    y += 12;
+    y += 8;
 
     hot[H_AUTO] = (SDL_Rect){ lx, y, WW - 48, 44 };
     fill(lx, y + 2, 22, 22, C_PANEL);
@@ -1085,6 +1069,12 @@ static void draw(const lprefs_t *p)
             fit_path(line + cut + 1, rest, sizeof rest, room);
             text(rest, 24, y + 22, S, mc);
         } else text(line, 24, y, S, mc);
+    }
+    const char *shot = getenv("AMI68X_SETTINGSSHOT");   /* tests: the window saved as it is, and closed */
+    if (shot && *shot) {
+        SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, WW, WH, 32, SDL_PIXELFORMAT_XRGB8888);
+        int r = !s || SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_XRGB8888, s->pixels, s->pitch) || SDL_SaveBMP(s, shot);
+        exit(r ? 20 : 0);
     }
     SDL_RenderPresent(ren);
 }
@@ -1305,6 +1295,7 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
         case H_FILTER: p->filter = step(filter_order, 6, p->filter, back ? -1 : 1); break;
         case H_FIT: p->fit = step(fit_order, 3, p->fit, back ? -1 : 1); break;
         case H_FS: p->fs = !p->fs; break;
+        case H_RESUME: p->resume = (p->resume + (back ? 2 : 1)) % 3; break;
         case H_AUTO: p->autostart = !p->autostart; break;
         case H_SAVE:
             if (prefs_save(p)) say(1, T("Non riesco a salvare le impostazioni", "Cannot save the settings"), NULL);

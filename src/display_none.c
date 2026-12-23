@@ -53,3 +53,12 @@ void disp_video(disp_t *d, int filter, int fit, int cx, int cy, int cw, int ch, 
 { (void)d; (void)filter; (void)fit; (void)cx; (void)cy; (void)cw; (void)ch; (void)rpl; }
 void disp_toolbar(disp_t *d, const char *const *labels, int n) { (void)d; (void)labels; (void)n; }
 void disp_toolbar_msg(disp_t *d, const char *text, int ms) { (void)d; (void)text; (void)ms; }
+void disp_ui(disp_t *d, disp_ui_fn fn, void *ud) { (void)d; (void)fn; (void)ud; }
+void disp_ui_fill(disp_t *d, int x, int y, int w, int h, uint32_t c) { (void)d; (void)x; (void)y; (void)w; (void)h; (void)c; }
+void disp_ui_text(disp_t *d, const char *t, int x, int y, int px, uint32_t c) { (void)d; (void)t; (void)x; (void)y; (void)px; (void)c; }
+void disp_ui_picture(disp_t *d, int i, const uint32_t *p, int w, int h) { (void)d; (void)i; (void)p; (void)w; (void)h; }
+void disp_ui_image(disp_t *d, int i, int x, int y, int w, int h) { (void)d; (void)i; (void)x; (void)y; (void)w; (void)h; }
+int disp_ui_tool(disp_t *d, int i, int *x, int *y) { (void)d; (void)i; (void)x; (void)y; return 0; }
+int disp_ui_tool_at(disp_t *d, int x, int y) { (void)d; (void)x; (void)y; return -1; }
+int disp_dummy(void) { return 1; }
+void disp_test(disp_t *d, const char *step) { (void)d; (void)step; }

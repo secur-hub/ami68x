@@ -155,6 +155,8 @@ typedef struct {
     int      turbo;                  /* the CPU: 1 an A500's 68000 (the default), 2..8 that many times faster, 0 automatic */
     int      turbo_opt;              /* the option Turbo or NoTurbo was given: the game's .ami68x file does not count */
     int      turbo_fast;             /* the speed of Turbo when it is on: the option's, else 4 */
+    int      resume;                 /* Resume=, a state saved and the game starts: WHD_RESUME_* */
+    int      resume_opt;             /* the option Resume= was given: whdload.prefs does not count */
     int      steady;                 /* SteadyColors: the picture does not take a sprite colour's cycle (whd_display.c) */
     int      steady_opt;             /* the option SteadyColors or NoSteadyColors was given: the .ami68x file does not count */
     int      filter;                 /* the picture's filter: 0 soft, 1 sharp, 2 CRT, 3 smooth, 4 super (the default), 5 HD (DISP_SOFT..) */
@@ -192,7 +194,9 @@ uint32_t whd_kick_base(uint32_t size);                       /* $FC0000, $F80000
 #define KICK_EXP     0x00200000u                              /* kickemu's ExpMem: Zorro II fast RAM, below 16 MB */
 #define KICK_EXP_MAX 0x00800000u                              /* up to $A00000 */
 uint32_t whd_kick_exp(uint32_t expsize);                     /* KICK_EXP; 0: too big, at the ROM's address */
-void whd_kick_remirror(void);                                /* the image in ExpMem copied to the ROM's address again */
+uint32_t whd_kick_mirrored(void);                            /* the size of the image kept at the ROM's address too, 0 none */
+void whd_kick_state(uint32_t size);                          /* a state loaded: the image of its ExpMem there (0: none) */
+uint32_t whd_kick_guess(void);                               /* the size of the image in ExpMem, for a state that does not say it */
 int whd_kick_rom(uint32_t a, uint32_t *start, uint32_t *end); /* 1: a is in the image's copy at the ROM's address */
 void whd_kick_setup(void);
 void whd_kick_init(void);                                    /* at the start: AMI68X_KICKTMP removed at the end */
@@ -268,12 +272,41 @@ void whd_display_state(whd_sio_t *s);                        /* copper, sprites,
 void whd_paula_state(whd_sio_t *s);
 void whd_input_state(whd_sio_t *s);
 int  whd_prot_active(void);                                  /* resload_Protect areas: no state then */
-void whd_state_request(int op);                              /* 1 save, 2 load: before the next block */
+void whd_state_request(int op, int slot);                    /* 1 save, 2 load: before the next block */
 void whd_state_run(struct cpu *c);                           /* whd_cpu.c, before each block */
-/* the file's Filter=, Fit= (whd.filter/fit numbers) and FullScreen=, the defaults
- * where it has none; and written (0 = done): for the settings window */
-void whd_video_prefs_read(int *filter, int *fit, int *fs);
-int  whd_video_prefs_write(int filter, int fit, int fs);
+void whd_state_resume(void);                                 /* before the first one: Resume= */
+const char *whd_state_refused(void);                         /* why no state can be saved now; NULL: it can */
+/* the slots: slot 1 is <Slave>.state, slot n <Slave>.n.state */
+#define WHD_SLOTS 6
+enum { WHD_SLOT_EMPTY, WHD_SLOT_OK, WHD_SLOT_VERSION, WHD_SLOT_GAME, WHD_SLOT_BAD };   /* of another ami68x, another game, damaged */
+typedef struct {
+    int      st;                     /* WHD_SLOT_* */
+    int64_t  when;                   /* saved then: ms from 1970 */
+    uint32_t *thumb;                 /* its picture, tw x th, 0x00RRGGBB; NULL none */
+    int      tw, th;
+} whd_slot_t;
+void whd_state_slot(int n, whd_slot_t *o, int full);         /* what slot n holds (full: all the file checked) */
+int  whd_state_last(const whd_slot_t s[WHD_SLOTS + 1]);      /* the last one used, 0 none */
+enum { WHD_RESUME_ASK, WHD_RESUME_YES, WHD_RESUME_NO };
+int  whd_display_asks(void);                                 /* there is a window, to ask in */
+int  whd_display_ask(int n, whd_slot_t *s, int *always);     /* 1: resume from slot n; always: for every game */
+uint32_t *whd_display_thumb(int mw, int mh, int *tw, int *th);   /* the picture shown, made smaller; malloc'd */
+/* the slots' panel (whd_panel.c): what is drawn and what the events do */
+enum { WHD_PANEL_SAVE = 1, WHD_PANEL_LOAD, WHD_PANEL_ASK };
+void whd_panel_open(int op);
+void whd_panel_ask(int n, const whd_slot_t *s);
+int  whd_panel_done(void);
+struct disp;
+void whd_panel_draw(struct disp *d, int w, int h, int top, void *ud);   /* a disp_ui_fn */
+void whd_panel_event(struct disp *d, const void *disp_event);
+void whd_panel_cancel(void);
+int  whd_panel_close(int *always);                           /* the slot chosen, 0 none */
+void whd_input_hold(void);                                   /* the game goes on: what is held now is not for it */
+/* the file's Filter=, Fit= (whd.filter/fit numbers), FullScreen= and Resume=, the
+ * defaults where it has none; and written (0 = done): for the settings window */
+void whd_video_prefs_read(int *filter, int *fit, int *fs, int *resume);
+int  whd_video_prefs_write(int filter, int fit, int fs, int resume);
+void whd_resume_pref_write(int resume);                      /* Resume= alone, the rest as it was */
 void whd_game_prefs_save(void);                             /* the game's .ami68x file: the CPU button's choice */
 void whd_display_turbo(void);                               /* the CPU's speed changed: the toolbar's button */
 int  whd_turbo_now(void);                                   /* the speed in effect: 1 an A500's (whd_chips.c) */

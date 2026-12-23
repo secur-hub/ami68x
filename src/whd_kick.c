@@ -246,6 +246,8 @@ static void mark(uint32_t a, uint32_t n)
 }
 
 /* the image is in ExpMem: its copy at the ROM's address, kept the same */
+static void kick_remirror(void);
+
 static void mirror_setup(uint32_t size)
 {
     whd_t *w = &g_whd;
@@ -256,7 +258,29 @@ static void mirror_setup(uint32_t size)
     mark(mir_exp, size);
     mark(mir_rom, size);
     g_mirror_hook = kick_mirror;
-    whd_kick_remirror();
+    kick_remirror();
+}
+
+/* a state (whd_state.c): it may have been saved after a resload_LoadKick
+ * this run has not come to yet (a game resumed at its start), or before one
+ * that is done */
+uint32_t whd_kick_mirrored(void) { return mir_len; }
+
+void whd_kick_state(uint32_t size)
+{
+    if (size) mirror_setup(size);
+    else mir_len = 0;
+}
+
+/* an old state does not say the image's size: a Kickstart does, 20 bytes
+ * before its end */
+uint32_t whd_kick_guess(void)
+{
+    const whd_t *w = &g_whd;
+    if (w->s.nkick) return mir_len;
+    for (uint32_t n = 0x80000; n >= 0x40000; n >>= 1)
+        if (w->expsize >= n && rd32(w->exp + n - 20) == n) return n;
+    return mir_len;
 }
 
 int whd_kick_rom(uint32_t a, uint32_t *start, uint32_t *end)
@@ -266,7 +290,8 @@ int whd_kick_rom(uint32_t a, uint32_t *start, uint32_t *end)
     return 1;
 }
 
-void whd_kick_remirror(void)
+/* the image in ExpMem copied to the ROM's address again */
+static void kick_remirror(void)
 {
     if (!mir_len) return;
     mir_busy = 1;

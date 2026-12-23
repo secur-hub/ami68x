@@ -49,6 +49,8 @@ solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
   una raccolta di molti autori e il suo readme non ne permette la
   ridistribuzione; scegliendolo, se manca, la finestra chiede di scaricarlo
   da Aminet e lo mette accanto ad ami68x;
+* che cosa fare quando un gioco parte e ha uno **stato salvato**: chiedere,
+  riprendere da lì o cominciare dall'inizio;
 * come si vedono i **giochi WHDLoad**: filtro, formato e schermo intero, nello
   file `whdload.prefs` (`FullScreen=Yes` fa partire i giochi a schermo
   intero, come l'opzione `FullScreen`). È la scelta di base di tutti i
@@ -181,13 +183,29 @@ bordo) e *zoom* (solo l'immagine del gioco, con le sue proporzioni). I due
 pulsanti cambiano solo il gioco che stai giocando; la scelta di base di
 tutti i giochi (*super* e *pieno*, se non la cambi) sta nella finestra
 delle impostazioni (`~/.ami68x/whdload.prefs`). Si sceglie nella
-finestra, poi `F12` per lo schermo intero ([WHDLOAD.md](WHDLOAD.md), §28). Lo stato
-(memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo Slave
-(`OscarAGA.state`), uno per gioco, e resta fra una partita e l'altra; un
+finestra, poi `F12` per lo schermo intero ([WHDLOAD.md](WHDLOAD.md), §28). A schermo intero la barra sparisce.
+
+**Gli stati salvati.** Ogni gioco ha **sei slot**. **Salva stato** e
+**Carica stato** mettono il gioco in pausa e aprono sotto il pulsante un
+pannello con l'immagine, la data e l'ora di ogni stato. Si sceglie con il
+mouse, con le frecce e `Invio`, con i tasti `1`-`6` o con il joypad; `Esc`
+o un clic fuori chiude. In uno slot vuoto si salva subito; per sostituire
+uno stato o per caricarne uno il pannello chiede conferma. A schermo intero,
+o quando il gioco ha il mouse, si apre con `Maiusc+F12` (salva) e
+`Maiusc+F11` (carica).
+
+Quando un gioco che ha uno stato salvato riparte, ami68x chiede se
+**riprendere dall'ultimo stato** o cominciare dall'inizio. Con la casella
+«Fai sempre così per tutti i giochi» non lo chiede più; si cambia idea nella
+finestra delle impostazioni («Stato salvato all'avvio») o, per un gioco
+solo, con l'opzione `Resume=Ask`, `Resume=Yes` o `Resume=No`.
+
+Lo stato (memoria, CPU, chip, CIA, copper, audio) va in un file accanto allo
+Slave (`OscarAGA.state`, poi `OscarAGA.2.state` ... `OscarAGA.6.state`); un
 gioco lanciato da un'immagine disco lo riporta sull'immagine alla fine. I
-file che il gioco scrive da sé (punteggi, salvataggi) restano a parte; uno
+file che il gioco scrive da sé (punteggi, salvataggi) restano a parte. Uno
 stato di un altro gioco o di un'altra versione di ami68x viene rifiutato, e
-il gioco continua. A schermo intero la barra sparisce.
+il gioco continua.
 
 ![I quattro filtri su Cannon Fodder CD32, a 1920 x 1080: nitido, CRT, liscio, morbido](docs/whd-filtri.png)
 
@@ -205,7 +223,7 @@ il gioco continua. A schermo intero la barra sparisce.
 **Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
 `ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
 `PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `Turbo` o `Turbo=2`...`8`
-(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` e
+(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `Resume=Ask|Yes|No` (lo stato salvato all'avvio), `JoyKeys` e
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
 un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
 
@@ -1648,7 +1666,8 @@ src/whd_chips.c      WHDLoad: orologio, VBL, CIA, tastiera
 src/whd_display.c    WHDLoad: copper, bitplane, sprite, finestra, AGA
 src/whd_paula.c      WHDLoad: audio DMA della Paula, ADKCON, filtro
 src/whd_input.c      WHDLoad: joystick, gamepad e mouse
-src/whd_state.c      WHDLoad: lo stato del gioco salvato e caricato
+src/whd_state.c      WHDLoad: lo stato del gioco salvato e caricato, i sei slot
+src/whd_panel.c      WHDLoad: il pannello degli stati e la domanda all'avvio
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)
 src/whd_kick.c       WHDLoad: kickemu, il Kickstart dell'utente all'indirizzo della ROM

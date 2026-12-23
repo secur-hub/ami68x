@@ -28,6 +28,8 @@
 #     tests/whd/steady.s for SteadyColors (a sprite colour the game cycles, kept still in the picture),
 #     and again for Filter= and Fit= (the options, ~/.ami68x/whdload.prefs; the frame stays the same),
 #     tests/whd/vga.s for the 31 kHz modes (productivity),
+#     tests/whd/state.s for the saved states: the six slots, Resume=, the slots' panel (AMI68X_WHDUI, on SDL's dummy display),
+#     tests/whd/statekick.s for a state of a Slave that calls resload_LoadKick,
 #     tests/whd/cd32pad.s for the CD32 pad,
 #     built with vasm from Aminet's vbcc (under tests/aminet, like run_gui.sh).
 cd "$(dirname "$0")/.."
@@ -557,6 +559,111 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $r = 0 ] && [ $m = 1 ] && cmp -s "$W/st-n.bmp" "$W/st-x.bmp"; then echo "ok   whd state.s: $f refused ($msg)"
             else echo "FAIL whd state.s: $f (exit $r)"; echo "$o"; status=1; fi
         done
+        # the slots: 1 from a run with Custom1=0, 2 from one with Custom1=1; each gives its own run back
+        st() { if [ $1 = 0 ]; then echo "ok   whd state.s: $2"; else echo "FAIL whd state.s: $2"; echo "$o"; status=1; fi; }
+        same() { cmp -s "$W/st-$1.bmp" "$W/st-$2.bmp"; }
+        o=$(AMI68X_WHDSTATE=30:s2 sr Custom1=1); r=$?
+        [ $r = 0 ] && [ -f "$W/state.2.state" ] && case "$o" in *"State 2 saved"*) true ;; *) false ;; esac; a=$?
+        o=$(AMI68X_WHDSTATE=10:l2 AMI68X_WHDSHOT=60:st-x.bmp sr Custom1=0); r=$?
+        [ $a$r = 00 ] && same x n; a=$?
+        o=$(AMI68X_WHDSTATE=10:l1 AMI68X_WHDSHOT=60:st-x.bmp sr Custom1=1); r=$?
+        [ $a$r = 00 ] && same x a; st $? "two slots, each its own state"
+        o=$(AMI68X_WHDSTATE=10:l3 AMI68X_WHDSHOT=60:st-x.bmp sr Custom1=1); r=$?
+        [ $r = 0 ] && same x n && case "$o" in *"no state saved in slot 3"*) true ;; *) false ;; esac; st $? "an empty slot"
+        # a state of before the slots: no picture and no date after it; and the picture of a new one
+        o=$(python3 -I - "$W" 2>&1 <<'PY'
+import struct, sys
+w = sys.argv[1]
+b = open(w + "/state.state", "rb").read()
+when, tw, th, body, s, kick, z, m = struct.unpack("<qIIIIII8s", b[-40:])
+assert m == b"AMI68XT1" and tw == 210 and th == 192 or tw <= 256 and th <= 192 and max(tw, th) >= 192, (m, tw, th)
+assert body + tw * th * 3 + 40 == len(b) and len(set(b[body:-40])) > 1
+open(w + "/st0.state", "wb").write(b[:body])
+PY
+); a=$?
+        o=$o$(AMI68X_WHDSTATEFILE=st0.state AMI68X_WHDSTATE=10:l AMI68X_WHDSHOT=60:st-x.bmp sr Custom1=1); r=$?
+        [ $a$r = 00 ] && same x a; st $? "a state of before the slots, without a picture"
+        # Resume=: the newest state that is whole (now slot 2, Custom1=1), from the first frame
+        mkdir -p "$W/hst/.ami68x"
+        rs() { AMI68X_WHDSHOT=60:st-x.bmp HOME="$W/hst" sr "$@"; }
+        o=$(rs Custom1=0 Resume=Yes); r=$?
+        [ $r = 0 ] && same x n; st $? "Resume=Yes: on from the last state"
+        o=$(rs Custom1=1); r=$?; a=$( [ $r = 0 ] && same x n; echo $?)
+        o=$(AMI68X_WHDSTATE=40:s rs Custom1=0 Resume=No); r=$?; same x a; b=$?
+        [ $r$a$b = 000 ]; st $? "Resume=No, and Ask without a window: from the start"
+        printf 'Filter=Sharp\nFit=Zoom\nResume=Yes\n' > "$W/hst/.ami68x/whdload.prefs"
+        o=$(rs Custom1=1); r=$?; a=$( [ $r = 0 ] && same x a; echo $?)
+        o=$(rs Custom1=1 Resume=No); r=$?
+        [ $r$a = 00 ] && same x n; st $? "Resume=Yes in whdload.prefs, the option over it"
+        # the newest one damaged in the middle: the one before it
+        python3 -I -c "
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read()); b[2000] ^= 255
+open(sys.argv[1], 'wb').write(b)" "$W/state.state"
+        o=$(rs Custom1=0 Resume=Yes); r=$?
+        [ $r = 0 ] && same x n && case "$o" in *"State 2 loaded"*) true ;; *) false ;; esac; st $? "a damaged state is not resumed"
+        rm -f "$W/hst/.ami68x/whdload.prefs" "$W"/state*.state
+
+        # the panel, on SDL's dummy display with simulated events: saved to an empty slot at once,
+        # over a state only after the question; the game's frames as if it had not been there
+        ui() { (cd "$W" && AMI68X_WHDUI=$1 && export AMI68X_WHDUI && shift && HOME="$W/hst" SDL_VIDEODRIVER=dummy AMI68X_WHDFAST=1 AMI68X_AUDIO=none \
+                AMI68X_WHDSHOT=60:st-x.bmp AMI68X_WHDKEYS=62:59 AMI68X_LANG=en timeout 60 "$OLDPWD/ami68x" --whdload state.slave "$@" 2>&1); }
+        says() { case "$o" in *"$1"*) true ;; *) false ;; esac; }
+        # colour R,G,B in at least n pixels of a picture of the window
+        has() { python3 -I -c "
+import struct, sys
+b = open(sys.argv[1], 'rb').read(); o, = struct.unpack_from('<I', b, 10); bpp, = struct.unpack_from('<H', b, 28)
+r, g, bl = (int(x, 16) for x in sys.argv[2].split(',')); k = bpp // 8
+n = sum(1 for i in range(o, len(b) - 2, k) if b[i] == bl and b[i + 1] == g and b[i + 2] == r)
+sys.exit(n < int(sys.argv[3]))" "$W/$1" "$2" "$3"; }
+        o=$(ui 20:tool=0,shot=ui-save.bmp,key=3 Custom1=1 Resume=No); r=$?
+        [ $r = 0 ] && [ -f "$W/state.3.state" ] && same x n && says "State 3 saved" && has ui-save.bmp 16,18,1D 20000; st $? "the panel: saved in an empty slot, no question"
+        s0=$(cksum < "$W/state.3.state")
+        o=$(ui 25:tool=0,key=3,shot=ui-over.bmp,key=Escape,key=Escape,30:key=F10 Custom1=0 Resume=No)
+        s1=$(cksum < "$W/state.3.state")
+        ! says "saved" && [ "$s0" = "$s1" ] && has ui-over.bmp 3A,5C,9C 500; a=$?
+        o=$(ui 25:tool=0,key=3,key=Return Custom1=0 Resume=No)
+        [ $a = 0 ] && says "State 3 saved" && [ "$(cksum < "$W/state.3.state")" != "$s0" ]; st $? "the panel: over a state only after the question"
+        o=$(ui "10:key=Shift+F11,key=F10,key=3,key=Return" Custom1=1 Resume=No); r=$?
+        [ $r = 0 ] && same x a && says "State 3 loaded"; st $? "the panel: a state loaded, from the keyboard; its keys not the game's"
+        o=$(ui 10:tool=1,key=5,click=2/300,20:shot=ui-none.bmp Custom1=1 Resume=No); r=$?
+        [ $r = 0 ] && same x n && ! says loaded; st $? "the panel: an empty slot cannot be loaded, a click outside closes it"
+        o=$(ui size=300x330,20:tool=0,shot=ui-list.bmp,key=Down,key=Return Custom1=1 Resume=No); r=$?
+        [ $r = 0 ] && has ui-list.bmp 3A,5C,9C 500 && [ -f "$W/state.4.state" ]; st $? "the panel in a small window: a list"
+        rm -f "$W/state.4.state"
+        # the question at the start
+        o=$(ui shot=ui-ask.bmp,key=Return Custom1=1); r=$?
+        [ $r = 0 ] && same x a && has ui-ask.bmp 3A,5C,9C 500 && [ ! -f "$W/hst/.ami68x/whdload.prefs" ]; st $? "Resume=Ask: yes"
+        o=$(ui key=Escape Custom1=1); r=$?
+        [ $r = 0 ] && same x n && ! says loaded; st $? "Resume=Ask: from the start"
+        printf 'Filter=CRT\nFit=Zoom\nFullScreen=Yes\n' > "$W/hst/.ami68x/whdload.prefs"
+        o=$(ui key=Space,key=Return Custom1=1); r=$?; a=$( [ $r = 0 ] && same x a; echo $?)
+        o=$(ui 50:shot=ui-none.bmp Custom1=1); r=$?         # not asked: the panel would be cancelled
+        [ $r$a = 00 ] && same x a && [ "$(tr '\n' ' ' < "$W/hst/.ami68x/whdload.prefs")" = "Filter=CRT Fit=Zoom FullScreen=Yes Resume=Yes " ]
+        st $? "Resume=Ask: always, remembered for every game"
+        rm -f "$W/hst/.ami68x/whdload.prefs"
+        printf x > "$W/state.3.state"
+        o=$(ui shot=ui-none.bmp Custom1=1); r=$?
+        [ $r = 0 ] && same x n && ! says loaded && ! has ui-none.bmp 3A,5C,9C 500; st $? "Resume=Ask: nothing asked about a damaged state"
+        rm -f "$W"/state*.state
+    fi
+    # a state of a Slave that calls resload_LoadKick, resumed before it has (and with no image there)
+    cp tests/whd/statekick.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o statekick.slave statekick.s >/dev/null); then
+        echo "FAIL whd statekick.s: vasm"; status=1
+    else
+        rm -rf "$W/ks" "$W/ks0"; mkdir -p "$W/ks" "$W/ks0" "$W/home"
+        python3 -I tests/whdkick.py plain "$W/ks/kick34005.A500"
+        sk() { (cd "$W" && HOME="$W/home" AMI68X_WHDNODISP=1 AMI68X_WHDFAST=1 AMI68X_AUDIO=none AMI68X_WHDKEYS=60:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload statekick.slave "$@" 2>&1); }
+        o1=$(AMI68X_KICKSTARTS="$W/ks" AMI68X_WHDSTATE=30:s sk); r1=$?
+        o2=$(AMI68X_KICKSTARTS="$W/ks0" sk Resume=Yes); r2=$?
+        python3 -I -c "
+import struct, sys
+b = open(sys.argv[1], 'rb').read(); open(sys.argv[1], 'wb').write(b[:struct.unpack('<I', b[-24:-20])[0]])" "$W/statekick.state"
+        o3=$(AMI68X_KICKSTARTS="$W/ks0" sk Resume=Yes); r3=$?
+        case "$o2$o3" in *"State 1 loaded"*"State 1 loaded"*) a=0 ;; *) a=1 ;; esac
+        if [ $r1$r2$r3$a = 0000 ]; then echo "ok   whd statekick.s: a state from after resload_LoadKick, resumed at the start"
+        else echo "FAIL whd statekick.s (exit $r1 $r2 $r3)"; echo "$o1"; echo "$o2"; echo "$o3"; status=1; fi
     fi
     # the CD32 pad: its serial protocol (POTGO, CIA-A's fire line, POTGOR), resload_ReadJoyPort
     cp tests/whd/cd32pad.s "$W"/

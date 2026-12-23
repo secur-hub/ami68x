@@ -425,7 +425,7 @@ Slave; senza, si usa `ws_CurrentDir` o la cartella dello Slave), `Custom=`,
 lì e non nei dati; `T:` è la cartella temporanea dell'host) e `SaveDir=`.
 `NoReq`, `NoNetwork` e `SplashDelay` sono accettate e ignorate. Con M4 e
 M5 anche `NoVBRMove`, `FullChip` (§12) e `QuitKey=` (§13), con M7
-`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26), `SteadyColors` e `NoSteadyColors` (§27), `Filter=` e `Fit=` (§28). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
+`JoyKeys` e `NoJoyKeys` (§15), poi `AGA` ed `ECS` (§19), `FullScreen` e `Blend` (§24), `Turbo`, `Turbo=Auto` e `NoTurbo` (§26), `SteadyColors` e `NoSteadyColors` (§27), `Filter=` e `Fit=` (§28), `Resume=` (§25). Le immagini del Kickstart: `AMI68X_KICKSTARTS` (§20).
 
 **Codice d'uscita**, lo stesso usato dalla suite QA di WHDLoad: 0 per
 `TDREASON_OK`, 100 + il motivo per ogni altro `resload_Abort` (per esempio
@@ -1407,9 +1407,46 @@ In una finestra stretta la barra va su più righe. In schermo
 intero la barra non c'è: `F12` (o `Alt+Invio`) torna alla finestra. Un
 clic sulla barra non va al gioco e non prende il mouse; se il gioco ha
 già il mouse, `F11` lo libera per arrivare ai pulsanti. A destra della
-barra un messaggio dice per qualche secondo com'è andata ("Stato
-salvato", "Nessuno stato salvato"...), o in fondo all'immagine se lì non
+barra un messaggio dice per qualche secondo com'è andata ("Stato 2
+salvato", "file dello stato rovinato"...), o in fondo all'immagine se lì non
 c'è posto; lo stesso messaggio va su stderr.
+
+**I sei slot e il pannello** (`src/whd_panel.c`). «Salva stato» e «Carica
+stato» aprono sotto il pulsante un pannello con i sei slot: numero,
+miniatura, data e ora; quelli vuoti lo dicono, l'ultimo usato è segnato.
+Mouse, frecce e `Invio`, `1`-`6`, `Esc`, o il joypad (croce, rosso sì, blu
+no); un clic fuori chiude, uno sull'altro pulsante passa all'altro
+pannello. In uno slot vuoto si salva subito; sostituire uno stato e
+caricarne uno chiedono prima, nel pannello. In una finestra troppo piccola
+per le miniature gli slot diventano un elenco di righe; in una grande il
+pannello si ingrandisce di un numero intero di volte. A schermo intero, dove
+la barra non c'è, o con il mouse preso dal gioco, `Maiusc+F12` apre Salva e
+`Maiusc+F11` Carica: `F11` e `F12` sono già della finestra e su un Amiga non
+esistono, quindi ai giochi non manca nessun tasto.
+
+Mentre il pannello è aperto il gioco è fermo fra due fotogrammi
+(`panel_run` in `whd_display.c`): il tempo emulato non va avanti e
+l'immagine resta, più scura, disegnata una volta sola dal suo filtro; il
+suono tace perché non arriva più niente. Tasti e clic sono del pannello: al
+gioco arriva solo il rilascio di ciò che aveva visto premere, e un tasto
+premuto nel pannello non è suo finché non torna su. Il disegno passa da
+`disp_ui` (`display_sdl.c`), sopra l'immagine alla fine di ogni present,
+quindi vale con ogni filtro e formato.
+
+**La ripresa all'avvio.** Se il gioco ha uno stato che si può caricare,
+prima che lo Slave parta ami68x chiede «Riprendere dall'ultimo stato
+salvato?», con la miniatura e la data. La casella «Fai sempre così per tutti
+i giochi» scrive la risposta in `~/.ami68x/whdload.prefs` (`Resume=Yes` o
+`Resume=No`); si cambia nella finestra delle impostazioni (chiedi, riprendi,
+dall'inizio), e l'opzione `Resume=Ask|Yes|No` (tooltype o riga di comando)
+vale più del file. L'ultimo stato è il più recente dei sei per la data
+scritta nel file, controllato per intero: se è rovinato si prende quello
+prima. Senza finestra non chiede niente. Lo stato si carica prima della
+prima istruzione dello Slave, con la macchina già pronta. Ciò che lo Slave
+aveva fatto dal lato dell'host lo rifà il caricamento: dopo
+`resload_LoadKick` la ExpMem va al suo posto e l'immagine del Kickstart
+torna anche all'indirizzo della ROM (la misura è nel file; per gli stati di
+prima si legge nell'immagine).
 
 **Lo stato** è la macchina com'è fra due blocchi di istruzioni, dove i
 registri del 68k sono tutti in `g_cpu` e nessuna funzione resload è a
@@ -1425,7 +1462,8 @@ momento; i tasti in coda si buttano, e il ritmo dei fotogrammi riparte da
 adesso.
 
 **Il file** sta accanto allo Slave, con il suo nome e `.state`
-(`OscarAGA.Slave` → `OscarAGA.state`): resta fra una partita e l'altra.
+(`OscarAGA.Slave` → `OscarAGA.state`, lo slot 1; gli altri
+`OscarAGA.2.state` ... `OscarAGA.6.state`): resta fra una partita e l'altra.
 Un gioco lanciato da un'immagine disco gira su una copia (§17), e alla
 fine i file nuovi tornano sull'immagine, quindi anche lo stato. Le pagine
 tutte uguali si scrivono con un byte: Oscar AGA fa 1,3 MB, North & South
@@ -1435,7 +1473,12 @@ ami68x e per questo Slave: l'intestazione dice la versione, la misura dei
 campi, un hash dello Slave, BaseMem, ExpMem e la macchina (AGA, NTSC,
 FullChip); uno stato di un altro gioco, di un'altra versione o rovinato
 viene rifiutato prima di cambiare qualcosa, e il gioco va avanti. Uno
-stato salvato prima di `resload_LoadKick` sposta la ExpMem dove era.
+stato salvato prima di `resload_LoadKick` sposta la ExpMem dove era. Dopo
+lo stato, in coda, ci sono la miniatura (al massimo 256 x 192, la parte di
+quadro che si vede) e 40 byte con la data, una somma di controllo e le
+misure: il pannello legge solo l'inizio e la fine dei sei file. Gli stati di
+prima, senza questa coda, si caricano come sempre; il pannello mostra la
+data del file e «senza immagine».
 
 Non fanno parte dello stato i file che il gioco ha scritto da sé
 (punteggi, i suoi salvataggi). Mentre il gioco usa `resload_Protect*`
@@ -1444,7 +1487,17 @@ dell'host.
 
 **Per le prove**: `AMI68X_WHDSTATE=30:s,200:l` salva al fotogramma 30 e
 carica al 200 (ognuno una volta: caricando, il conto dei fotogrammi torna
-indietro); `AMI68X_WHDSTATEFILE=file` usa un altro file.
+indietro); `s2` e `l2` scelgono lo slot. `AMI68X_WHDSTATEFILE=file` usa un
+altro file (per gli slot dopo il primo, con il numero prima
+dell'estensione). `AMI68X_WHDUI=[fotogramma:]passo,...` prova pannello e
+domanda anche senza schermo (`SDL_VIDEODRIVER=dummy`): i passi, uno dopo
+l'altro, sono eventi simulati (`tool=0` un clic sul primo pulsante della
+barra, `click=x/y`, `key=Return`, `key=Shift+F12`, `size=300x330`) o
+`shot=file.bmp`, la finestra com'è con il pannello sopra. Un pannello che
+aspetterebbe per sempre si chiude come con `Esc`.
+`AMI68X_SETTINGSSHOT=file.bmp` salva la finestra delle impostazioni e
+chiude. Per esempio
+`AMI68X_WHDUI="200:tool=0,shot=salva.bmp,key=2"` salva nello slot 2.
 
 Test: `tests/run_whd.sh` lancia `tests/whd/state.s` (il VBL conta i
 fotogrammi nella ExpMem e colora lo schermo con il conto, `Custom1` e il
@@ -1453,7 +1506,13 @@ copper list): salva al fotogramma 30 con `Custom1=0`, poi in un'altra
 partita con `Custom1=1` carica al fotogramma 10, e il fotogramma 60 è
 uguale a quello della prima e diverso da quello senza stato. Uno stato
 che manca, troncato, di un'altra versione o di un altro Slave non cambia
-niente. A mano, con i giochi veri: lo stato salvato in una partita e
+niente. Poi due slot con due partite diverse, uno stato senza coda, `Resume=`
+come opzione e nel file, uno stato rovinato che non viene ripreso; e il
+pannello con eventi simulati: slot vuoto, conferma accettata e rifiutata,
+tasti che non arrivano al gioco (dopo la pausa i fotogrammi sono quelli di
+una partita senza), l'elenco nella finestra piccola, la domanda all'avvio
+con le sue tre risposte. `tests/whd/statekick.s` riprende uno stato salvato
+dopo `resload_LoadKick`. A mano, con i giochi veri: lo stato salvato in una partita e
 caricato in un'altra dà, 150 fotogrammi dopo, un'immagine identica byte
 per byte (Oscar AGA, North & South, The Addams Family).
 
@@ -1688,7 +1747,7 @@ tutti i giochi (da ami68x, dal Workbench, dalla riga di comando) sta in
 `~/.ami68x/whdload.prefs` (su Windows
 `%USERPROFILE%\.ami68x\whdload.prefs`), righe `Filter=` e `Fit=`, scritto
 dalla finestra delle impostazioni di ami68x (un doppio clic su ami68x,
-vedi il README); senza file, *super* e *pieno*. Le opzioni valgono più
+vedi il README), con `Resume=` (§25); senza file, *super* e *pieno*. Le opzioni valgono più
 del file, e con `FullScreen=Yes` i giochi partono a schermo intero, come
 con l'opzione `FullScreen`. (Prima i pulsanti scrivevano il file: un clic
 per prova cambiava tutti i giochi dopo.) In schermo intero la barra non c'è: si

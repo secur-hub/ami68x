@@ -46,6 +46,7 @@ static int mb_new, mb_up, mb_late;          /* pressed since the last frame; rel
 static int kj;                          /* JoyKeys: DJ_* bits from the keyboard */
 static int sj = -1;                     /* scripted joystick (tests), -1 none */
 static int bits;                        /* port 1 now: DJ_* */
+static int held;                        /* DJ_* bits of the controller that are not the game's until released (whd_input_hold) */
 static int pad_on;                      /* port 1's pad shifting (POTGO: pin 5 an output, low) */
 static int pad_k;                       /* bits shifted out since */
 static int pad_bits;                    /* latched: blue first, a set bit pressed */
@@ -110,7 +111,9 @@ void whd_input_frame(uint64_t frame)
         spos++;
     }
     mb &= ~mb_late; mb_late = 0;
-    bits = disp_joy() | kj | (sj > 0 ? sj : 0);
+    int j1 = disp_joy();
+    held &= j1;
+    bits = (j1 & ~held) | kj | (sj > 0 ? sj : 0);
     g_whd.fire = (uint8_t)((mb & 1 ? 0x40 : 0) | (bits & DJ_FIRE ? 0x80 : 0));
     uint32_t j = 0;
     if (bits & DJ_UP) j |= 8;
@@ -129,6 +132,15 @@ void whd_input_frame(uint64_t frame)
     g_whd.joy[0] = (mb & 1 ? RJ_RED : 0) | (mb & 2 ? RJ_BLUE : 0) | (mb & 4 ? RJ_YELLOW : 0);
     g_whd.mouse = (uint16_t)((my & 0xFF) << 8 | (mx & 0xFF));
     mb_late = mb_up; mb_up = 0; mb_new = 0;
+}
+
+/* the game goes on after a panel (whd_display.c): the buttons that worked
+ * it, still held, are not the game's, and the pointer moved without it */
+void whd_input_hold(void)
+{
+    held = disp_joy() & ~DJ_PAD;
+    lx = ly = -1;
+    fx = fy = 0;
 }
 
 static uint16_t input_rd(uint32_t reg)

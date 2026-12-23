@@ -1,5 +1,6 @@
 /* WHDLoad mode: the game's state saved to a file and loaded back (the
- * toolbar's "Save state" and "Load state").
+ * toolbar's "Save state" and "Load state"), in one of six slots
+ * (whd_panel.c shows them); and at the start, on from the last one.
  *
  * The state is taken between two blocks, where the 68k's registers are all
  * in g_cpu and no resload function is half done: the memory the Slave can
@@ -17,6 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 
 #define MAGIC   "AMI68XS1"
 #define VERSION 1u
@@ -129,25 +132,55 @@ static int mem_in(whd_sio_t *s, uint32_t a, uint32_t n, int apply)
     return 1;
 }
 
-static void state_path(char *out, size_t n)
+/* slot n's file */
+static void state_path(int n, char *out, size_t max)
 {
     const char *e = getenv("AMI68X_WHDSTATEFILE");
-    if (e && *e) { snprintf(out, n, "%s", e); return; }
-    /* next to the Slave, its name without .slave: OscarAGA.Slave -> OscarAGA.state
-       (a game copied from a disk image: back onto the image at the end) */
-    const char *slave = g_whd.slavedir;
-    char base[256];
-    snprintf(base, sizeof base, "%s", g_whd.slavefile);
-    char *dot = strrchr(base, '.');
-    if (dot && dot != base) *dot = 0;
-    snprintf(out, n, "%.3800s/%.200s.state", slave, base);
+    char base[4096], num[16] = "";
+    if (e && *e) snprintf(base, sizeof base, "%s", e);
+    /* next to the Slave, its name without .slave: OscarAGA.Slave -> OscarAGA.state,
+       the others OscarAGA.2.state to OscarAGA.6.state (a game copied from a disk
+       image: back onto the image at the end) */
+    else snprintf(base, sizeof base, "%.3800s/%.200s", g_whd.slavedir, g_whd.slavefile);
+    char *dot = strrchr(base, '.'), *sl = strrchr(base, '/'), ext[64] = "";
+    if (dot && dot > base && dot[-1] != '/' && (!sl || dot > sl) && !strchr(dot, '\\')) {
+        if (e && *e) snprintf(ext, sizeof ext, "%.60s", dot);
+        *dot = 0;
+    }
+    if (!e || !*e) snprintf(ext, sizeof ext, ".state");
+    if (n > 1) snprintf(num, sizeof num, ".%d", n);
+    snprintf(out, max, "%.3900s%s%s", base, num, ext);
 }
 
-static int save(cpu_t *c, char *err, size_t errn)
+/* after the state, for the slots' panel (older states do not have
+ * it): the picture, 3 bytes a pixel, then this. The panel reads only the
+ * first bytes of the file and these */
+typedef struct {
+    int64_t when;               /* saved then: ms from 1970 */
+    uint32_t tw, th;            /* the picture's size, 0: none */
+    uint32_t body, sum;         /* the state's bytes, and their sum */
+    uint32_t kick;              /* kickemu: the size of the image at the ROM's address */
+    uint32_t zero;
+    char magic[8];
+} tail_t;
+#define TMAGIC "AMI68XT1"
+
+static uint32_t sum(const uint8_t *p, size_t n)
+{
+    uint32_t h = 2166136261u;
+    while (n--) h = (h ^ *p++) * 16777619u;
+    return h;
+}
+
+static uint32_t *shot;                  /* the picture for the next state saved (whd_state_request) */
+static int shot_w, shot_h;
+static int used;                        /* the last slot saved or loaded in this run */
+
+static int save(cpu_t *c, int slot, char *err, size_t errn)
 {
     whd_t *w = &g_whd;
     if (whd_prot_active()) {
-        snprintf(err, errn, "%s", w->it ? "il gioco usa resload_Protect: niente stato" : "the game uses resload_Protect: no state");
+        snprintf(err, errn, "%s", whd_state_refused());
         return 0;
     }
     whd_sio_t cnt = { .mode = 2 }, s = { .mode = 0 };
@@ -164,9 +197,22 @@ static int save(cpu_t *c, char *err, size_t errn)
     int na = areas(st, len);
     put32(&s, (uint32_t)na);
     for (int i = 0; i < na; i++) { put32(&s, st[i]); put32(&s, len[i]); mem_out(&s, st[i], len[i]); }
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    tail_t t = { .when = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000, .body = (uint32_t)s.len, .kick = whd_kick_mirrored() };
+    memcpy(t.magic, TMAGIC, 8);
+    if (!s.bad) t.sum = sum(s.buf, s.len);
+    if (shot) {
+        t.tw = (uint32_t)shot_w; t.th = (uint32_t)shot_h;
+        for (int i = 0; i < shot_w * shot_h; i++) {
+            uint8_t q[3] = { (uint8_t)(shot[i] >> 16), (uint8_t)(shot[i] >> 8), (uint8_t)shot[i] };
+            whd_sio(&s, q, 3);
+        }
+    }
+    WHD_SIO(&s, t);
     if (s.bad) { free(s.buf); snprintf(err, errn, "%s", w->it ? "memoria esaurita" : "out of memory"); return 0; }
     char path[4096], tmp[4200];
-    state_path(path, sizeof path);
+    state_path(slot, path, sizeof path);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb");
     int ok = f && fwrite(s.buf, 1, s.len, f) == s.len;
@@ -185,80 +231,217 @@ static int save(cpu_t *c, char *err, size_t errn)
     return 1;
 }
 
-static int load(cpu_t *c, char *err, size_t errn)
+/* a state read from its file, looked at before anything changes */
+typedef struct {
+    whd_sio_t s;                        /* all the file; s.len the state, without what follows it */
+    int tailed;                         /* t is the file's */
+    tail_t t;
+    size_t at;                          /* where the parts begin */
+    int na;                             /* the memory areas as saved */
+    uint32_t fst[4], flen[4];
+} state_file_t;
+
+/* the file's end: 1 = t is there, and what it says fits a file of size bytes */
+static int tail_read(FILE *f, long size, tail_t *t)
+{
+    if (size < (long)sizeof *t || fseek(f, size - (long)sizeof *t, SEEK_SET) || fread(t, sizeof *t, 1, f) != 1) return 0;
+    return !memcmp(t->magic, TMAGIC, 8) && t->tw <= 1024 && t->th <= 1024
+        && (uint64_t)t->body + (uint64_t)t->tw * t->th * 3 + sizeof *t == (uint64_t)size;
+}
+
+/* the first bytes: WHD_SLOT_OK, _VERSION, _GAME, _BAD; s goes on to the parts */
+static int head_check(whd_sio_t *s, uint32_t nparts)
+{
+    char magic[8] = { 0 };
+    whd_sio(s, magic, 8);
+    uint32_t v = get32(s), n = get32(s), hash = get32(s), base = get32(s), exp = get32(s), fl = get32(s);
+    if (s->bad) return WHD_SLOT_BAD;
+    if (memcmp(magic, MAGIC, 8) || v != VERSION || n != nparts) return WHD_SLOT_VERSION;
+    if (hash != slave_hash() || base != g_whd.basemem || exp != g_whd.expsize || fl != machine_flags()) return WHD_SLOT_GAME;
+    return WHD_SLOT_OK;
+}
+
+static uint32_t parts_len(cpu_t *c)
+{
+    whd_sio_t cnt = { .mode = 2 };
+    parts(&cnt, c);
+    return (uint32_t)cnt.len;
+}
+
+/* slot n's file read and checked, all of it: WHD_SLOT_*; o->s.buf is the caller's to free */
+static int state_read(int n, state_file_t *o, cpu_t *c)
 {
     whd_t *w = &g_whd;
     char path[4096];
-    state_path(path, sizeof path);
+    memset(o, 0, sizeof *o);
+    o->s.mode = 1;
+    state_path(n, path, sizeof path);
     FILE *f = fopen(path, "rb");
-    if (!f) { snprintf(err, errn, "%s", w->it ? "nessuno stato salvato" : "no state saved"); return 0; }
-    whd_sio_t s = { .mode = 1 };
+    if (!f) return WHD_SLOT_EMPTY;
+    whd_sio_t *s = &o->s;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
+    o->tailed = tail_read(f, sz, &o->t);
     fseek(f, 0, SEEK_SET);
-    s.buf = sz > 0 ? malloc((size_t)sz) : NULL;
-    s.len = s.buf && fread(s.buf, 1, (size_t)sz, f) == (size_t)sz ? (size_t)sz : 0;
+    s->buf = sz > 0 ? malloc((size_t)sz) : NULL;
+    s->len = s->buf && fread(s->buf, 1, (size_t)sz, f) == (size_t)sz ? (size_t)sz : 0;
     fclose(f);
-    char magic[8] = { 0 };
-    whd_sio(&s, magic, 8);
-    whd_sio_t cnt = { .mode = 2 };
-    parts(&cnt, c);
-    const char *bad = NULL;
-    if (s.bad || memcmp(magic, MAGIC, 8) || get32(&s) != VERSION || get32(&s) != cnt.len)
-        bad = w->it ? "stato di un'altra versione di ami68x" : "the state is from another version of ami68x";
-    else if (get32(&s) != slave_hash() || get32(&s) != w->basemem || get32(&s) != w->expsize || get32(&s) != machine_flags())
-        bad = w->it ? "stato di un altro gioco" : "the state is of another game";
-    size_t at = s.pos;
-    uint32_t st[4], len[4], fst[4] = { 0 }, flen[4] = { 0 };
-    int na = areas(st, len), fna = 0;
-    if (!bad) {                                        /* all of it there, and the same areas, before anything changes */
-        s.pos += cnt.len;
-        fna = (int)get32(&s);
-        if (fna != na) bad = "";
-        for (int i = 0; !bad && i < na; i++) {
-            fst[i] = get32(&s); flen[i] = get32(&s);
-            if (flen[i] != len[i] || (i < 3 && fst[i] != st[i]) ||
-                (i == 3 && fst[i] != st[i] && fst[i] != KICK_EXP && fst[i] != whd_kick_base(0x80000) && fst[i] != whd_kick_base(0x40000)
-                        && fst[i] != w->slave + ((w->slave_end - w->slave + PAGE - 1) & ~(PAGE - 1)) + 0x10000))
-                bad = "";
-            else if (!mem_in(&s, fst[i], flen[i], 0)) bad = "";
-        }
-        if (bad || s.bad || s.pos != s.len) bad = w->it ? "file dello stato rovinato" : "the state file is damaged";
+    if (o->tailed && s->len) s->len = o->t.body;
+    uint32_t np = parts_len(c);
+    int r = head_check(s, np);
+    if (r != WHD_SLOT_OK) return r;
+    if (o->tailed && (sum(s->buf, s->len) != o->t.sum || o->t.kick > w->expsize || (o->t.kick && !whd_kick_base(o->t.kick)))) return WHD_SLOT_BAD;
+    o->at = s->pos;
+    uint32_t st[4], len[4], slave_n = (w->slave_end - w->slave + PAGE - 1) & ~(PAGE - 1);
+    s->pos += np;                                      /* all of it there, and the same areas */
+    o->na = areas(st, len);
+    if ((int)get32(s) != o->na) return WHD_SLOT_BAD;
+    for (int i = 0; i < o->na; i++) {
+        uint32_t a = o->fst[i] = get32(s), l = o->flen[i] = get32(s);
+        if (l != len[i] || (i < 3 && a != st[i])) return WHD_SLOT_BAD;
+        if (i == 3 && a != st[i] && a != KICK_EXP && a != whd_kick_base(0x80000) && a != whd_kick_base(0x40000)
+                   && a != w->slave + slave_n + 0x10000) return WHD_SLOT_BAD;
+        if (!mem_in(s, a, l, 0)) return WHD_SLOT_BAD;
     }
-    if (bad) { free(s.buf); snprintf(err, errn, "%s", bad); return 0; }
-    if (na == 4 && fst[3] != w->exp) whd_move_expmem(fst[3]);   /* saved before or after resload_LoadKick */
-    s.pos = at;
-    parts(&s, c);
-    get32(&s);
-    for (int i = 0; i < na; i++) { get32(&s); get32(&s); mem_in(&s, fst[i], flen[i], 1); }
-    free(s.buf);
+    return s->bad || s->pos != s->len ? WHD_SLOT_BAD : WHD_SLOT_OK;
+}
+
+static int load(cpu_t *c, int slot, char *err, size_t errn)
+{
+    whd_t *w = &g_whd;
+    state_file_t f;
+    int r = state_read(slot, &f, c);
+    if (r != WHD_SLOT_OK) {
+        free(f.s.buf);
+        if (r == WHD_SLOT_EMPTY && slot > 1) snprintf(err, errn, w->it ? "nessuno stato salvato nello slot %d" : "no state saved in slot %d", slot);
+        else snprintf(err, errn, "%s", r == WHD_SLOT_EMPTY ? (w->it ? "nessuno stato salvato" : "no state saved")
+            : r == WHD_SLOT_VERSION ? (w->it ? "stato di un'altra versione di ami68x" : "the state is from another version of ami68x")
+            : r == WHD_SLOT_GAME ? (w->it ? "stato di un altro gioco" : "the state is of another game")
+            : (w->it ? "file dello stato rovinato" : "the state file is damaged"));
+        return 0;
+    }
+    if (f.na == 4 && f.fst[3] != w->exp) whd_move_expmem(f.fst[3]);   /* saved before or after resload_LoadKick */
+    f.s.pos = f.at;
+    parts(&f.s, c);
+    get32(&f.s);
+    for (int i = 0; i < f.na; i++) { get32(&f.s); get32(&f.s); mem_in(&f.s, f.fst[i], f.flen[i], 1); }
+    free(f.s.buf);
     c->cur = NULL;
     c->last_slot = NULL;
     c->exit_req = 0;
     blocks_flush_range(0, 0xFFFFFFFFu);                 /* the code in memory is another */
-    whd_kick_remirror();                                /* kickemu: the image at the ROM's address as in ExpMem */
+    whd_kick_state(f.tailed ? f.t.kick : whd_kick_guess());   /* kickemu: the image at the ROM's address as in ExpMem */
     blocks_flush_dead();
-    if (w->trace) fprintf(stderr, "[whd] state loaded: %s\n", path);
+    if (w->trace) fprintf(stderr, "[whd] state loaded: slot %d\n", slot);
     return 1;
 }
 
-static volatile int req;
+/* what slot n holds. Its first and last bytes only, unless full (or it has
+ * no last ones): then all of it is checked. o->thumb is the caller's to free */
+void whd_state_slot(int n, whd_slot_t *o, int full)
+{
+    char path[4096];
+    struct stat st;
+    memset(o, 0, sizeof *o);
+    state_path(n, path, sizeof path);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;                                    /* WHD_SLOT_EMPTY */
+    uint8_t h[32];
+    whd_sio_t s = { .mode = 1, .buf = h, .len = fread(h, 1, sizeof h, f) };
+    tail_t t;
+    fseek(f, 0, SEEK_END);
+    int tailed = tail_read(f, ftell(f), &t);
+    o->st = head_check(&s, parts_len(&g_cpu));
+    if (tailed) o->when = t.when;
+    else if (!stat(path, &st)) o->when = (int64_t)st.st_mtime * 1000;
+    if (o->st == WHD_SLOT_OK && tailed && t.tw && t.th) {
+        size_t np = (size_t)t.tw * t.th;
+        uint8_t *q = malloc(np * 3);
+        o->thumb = malloc(np * 4);
+        if (q && o->thumb && !fseek(f, (long)t.body, SEEK_SET) && fread(q, 3, np, f) == np) {
+            for (size_t i = 0; i < np; i++) o->thumb[i] = (uint32_t)q[3 * i] << 16 | (uint32_t)q[3 * i + 1] << 8 | q[3 * i + 2];
+            o->tw = (int)t.tw; o->th = (int)t.th;
+        } else { free(o->thumb); o->thumb = NULL; }
+        free(q);
+    }
+    fclose(f);
+    if (o->st == WHD_SLOT_OK && (full || !tailed)) {
+        state_file_t sf;
+        o->st = state_read(n, &sf, &g_cpu);
+        free(sf.s.buf);
+    }
+}
 
-void whd_state_request(int op) { req = op; }
+/* the last slot used: in this run, or the newest that can be loaded; 0 none */
+int whd_state_last(const whd_slot_t s[WHD_SLOTS + 1])
+{
+    int best = 0;
+    if (used && s[used].st != WHD_SLOT_EMPTY) return used;
+    for (int n = 1; n <= WHD_SLOTS; n++)
+        if (s[n].st == WHD_SLOT_OK && (!best || s[n].when > s[best].when)) best = n;
+    return best;
+}
+
+/* why the game's state cannot be saved now, NULL: it can */
+const char *whd_state_refused(void)
+{
+    if (!whd_prot_active()) return NULL;
+    return g_whd.it ? "il gioco usa resload_Protect: niente stato" : "the game uses resload_Protect: no state";
+}
+
+static volatile int req;
+static int req_slot = 1;
+
+void whd_state_request(int op, int slot)
+{
+    if (op == 1) {
+        free(shot);                                    /* the picture on the screen now, for the slots' panel */
+        shot = whd_display_thumb(256, 192, &shot_w, &shot_h);
+    }
+    req_slot = slot;
+    req = op;
+}
+
+/* before the Slave's first instruction: on from the last state saved, with
+ * Resume=Yes or if the player says so. The machine is set up and nothing has
+ * run, so the state goes in as it would later; what the Slave had done on
+ * the host's side (resload_LoadKick) load() does again */
+void whd_state_resume(void)
+{
+    whd_t *w = &g_whd;
+    if (w->resume == WHD_RESUME_NO || (w->resume == WHD_RESUME_ASK && !whd_display_asks())) return;
+    whd_slot_t s[WHD_SLOTS + 1];
+    memset(s, 0, sizeof s);
+    for (int n = 1; n <= WHD_SLOTS; n++) whd_state_slot(n, &s[n], 0);
+    int best;
+    while ((best = whd_state_last(s))) {               /* the newest one that is whole */
+        free(s[best].thumb);
+        whd_state_slot(best, &s[best], 1);
+        if (s[best].st == WHD_SLOT_OK) break;
+    }
+    for (int n = 1; n <= WHD_SLOTS; n++) if (n != best) free(s[n].thumb);
+    if (!best) return;
+    if (w->resume == WHD_RESUME_ASK) {
+        int always, yes = whd_display_ask(best, &s[best], &always);   /* its picture freed there */
+        if (always) whd_resume_pref_write(yes ? WHD_RESUME_YES : WHD_RESUME_NO);
+        if (!yes) return;
+    } else free(s[best].thumb);
+    whd_state_request(2, best);
+}
 
 /* before a block (whd_cpu.c): a state saved or loaded, if asked */
 void whd_state_run(cpu_t *c)
 {
-    int op = req;
+    int op = req, slot = req_slot;
     req = 0;
     if (!op || c->call_depth) { req = op; return; }
     char err[4400];
     whd_t *w = &g_whd;
-    if (op == 1) {
-        if (save(c, err, sizeof err)) whd_display_msg(w->it ? "Stato salvato" : "State saved");
-        else whd_display_msg(err);
-    } else {
-        if (load(c, err, sizeof err)) whd_display_msg(w->it ? "Stato caricato" : "State loaded");
-        else whd_display_msg(err);
+    int ok = op == 1 ? save(c, slot, err, sizeof err) : load(c, slot, err, sizeof err);
+    if (ok) {
+        used = slot;
+        snprintf(err, sizeof err, op == 1 ? (w->it ? "Stato %d salvato" : "State %d saved") : (w->it ? "Stato %d caricato" : "State %d loaded"), slot);
     }
+    if (op == 1) { free(shot); shot = NULL; }
+    whd_display_msg(err);
 }

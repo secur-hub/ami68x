@@ -426,7 +426,7 @@ argument), `Data=` (relative to the Slave's directory; without it,
 the data; `T:` is the host's temporary directory) and `SaveDir=`. `NoReq`,
 `NoNetwork` and `SplashDelay` are accepted and ignored. With M4 and M5 also
 `NoVBRMove`, `FullChip` (§12) and `QuitKey=` (§13), with M7 `JoyKeys`
-and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26), `SteadyColors` and `NoSteadyColors` (§27), `Filter=` and `Fit=` (§28). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
+and `NoJoyKeys` (§15), then `AGA` and `ECS` (§19), `FullScreen` and `Blend` (§24), `Turbo`, `Turbo=Auto` and `NoTurbo` (§26), `SteadyColors` and `NoSteadyColors` (§27), `Filter=` and `Fit=` (§28), `Resume=` (§25). The Kickstart images: `AMI68X_KICKSTARTS` (§20).
 
 **Exit code**, the same as WHDLoad's QA suite uses: 0 for `TDREASON_OK`,
 100 + the reason for any other `resload_Abort` (for example 143 =
@@ -1382,9 +1382,44 @@ on more rows. In full screen
 the bar is not there: `F12` (or `Alt+Return`) goes back to the window. A
 click on the bar does not go to the game and does not take the mouse; if
 the game has the mouse already, `F11` frees it to reach the buttons. At
-the bar's right a message says for a few seconds how it went ("State
-saved", "No state saved"...), or at the bottom of the picture if there
-is no room there; the same message goes to stderr.
+the bar's right a message says for a few seconds how it went ("State 2
+saved", "the state file is damaged"...), or at the bottom of the picture if
+there is no room there; the same message goes to stderr.
+
+**The six slots and the panel** (`src/whd_panel.c`). "Save state" and "Load
+state" open a panel under the button with the six slots: number, picture,
+date and time; the empty ones say so, the last one used is marked. Mouse,
+arrows and `Enter`, `1`-`6`, `Esc`, or the joypad (cross, red yes, blue no);
+a click outside closes it, one on the other button goes to the other panel.
+An empty slot is saved to at once; replacing a state and loading one ask
+first, in the panel. In a window too small for the pictures the slots become
+a list of lines; in a big one the panel grows by a whole number of times. In
+full screen, where there is no bar, or with the mouse taken by the game,
+`Shift+F12` opens Save and `Shift+F11` Load: `F11` and `F12` are the
+window's already and an Amiga does not have them, so no game misses a key.
+
+While the panel is open the game stands still between two frames
+(`panel_run` in `whd_display.c`): the emulated time does not go on and the
+picture stays, darker, made only once by its filter; the sound goes quiet
+because nothing more comes. Keys and clicks are the panel's: the game only
+gets the release of what it had seen pressed, and a key pressed in the panel
+is not the game's until it goes up. The drawing goes through `disp_ui`
+(`display_sdl.c`), over the picture at the end of each present, so it works
+with every filter and fit.
+
+**Resuming at the start.** If the game has a state that can be loaded,
+ami68x asks "Resume from the last saved state?" before the Slave starts,
+with the picture and the date. The box "Always do this, for every game"
+writes the answer in `~/.ami68x/whdload.prefs` (`Resume=Yes` or
+`Resume=No`); the settings window changes it (ask, resume, from the start),
+and the option `Resume=Ask|Yes|No` (tool type or command line) counts over
+the file. The last state is the newest of the six by the date written in the
+file, checked whole: if it is damaged, the one before it is taken. Without a
+window nothing is asked. The state is loaded before the Slave's first
+instruction, with the machine set up. What the Slave had done on the host's
+side is done again by the loading: after `resload_LoadKick` ExpMem goes to
+its place and the Kickstart's image is at the ROM's address again (its size
+is in the file; for older states it is read in the image).
 
 **The state** is the machine as it is between two blocks of instructions,
 where the 68k's registers are all in `g_cpu` and no resload function is
@@ -1400,7 +1435,9 @@ host has them at that moment; keys waiting are dropped, and the frames'
 pace starts again from now.
 
 **The file** is next to the Slave, with its name and `.state`
-(`OscarAGA.Slave` → `OscarAGA.state`): it stays from one game to the next.
+(`OscarAGA.Slave` → `OscarAGA.state`, slot 1; the others
+`OscarAGA.2.state` ... `OscarAGA.6.state`): it stays from one game to the
+next.
 A game started from a disk image runs on a copy (§17), and at the end the
 new files go back onto the image, so the state does too. Pages that are
 all the same byte are written as that byte: Oscar AGA takes 1.3 MB, North
@@ -1410,7 +1447,11 @@ ami68x and this Slave: the header gives the version, the size of the
 fields, a hash of the Slave, BaseMem, ExpMem and the machine (AGA, NTSC,
 FullChip); a state of another game, of another version or damaged is
 refused before anything changes, and the game goes on. A state saved
-before `resload_LoadKick` moves ExpMem back where it was.
+before `resload_LoadKick` moves ExpMem back where it was. After the state,
+at the end, there are the picture (256 x 192 at most, the part of the frame
+that shows) and 40 bytes with the date, a checksum and the sizes: the panel
+reads only the beginning and the end of the six files. Older states, without
+this end, load as always; the panel shows the file's date and "no picture".
 
 Not part of the state: files the game wrote itself (high scores, its own
 saves). While the game uses `resload_Protect*` (§18) no state is saved:
@@ -1418,7 +1459,16 @@ the protected areas live in the host's pages.
 
 **For tests**: `AMI68X_WHDSTATE=30:s,200:l` saves at frame 30 and loads at
 frame 200 (each once: loading takes the frame count back);
-`AMI68X_WHDSTATEFILE=file` uses another file.
+`s2` and `l2` choose the slot. `AMI68X_WHDSTATEFILE=file` uses another file
+(for the slots after the first, with the number before the extension).
+`AMI68X_WHDUI=[frame:]step,...` tries the panel and the question without a
+display too (`SDL_VIDEODRIVER=dummy`): the steps, one after the other, are
+simulated events (`tool=0` a click on the bar's first button, `click=x/y`,
+`key=Return`, `key=Shift+F12`, `size=300x330`) or `shot=file.bmp`, the window
+as it is with the panel over it. A panel that would wait for ever closes as
+with `Esc`. `AMI68X_SETTINGSSHOT=file.bmp` saves the settings window and
+closes it. For example `AMI68X_WHDUI="200:tool=0,shot=save.bmp,key=2"` saves
+in slot 2.
 
 Test: `tests/run_whd.sh` runs `tests/whd/state.s` (the VBL counts frames
 in ExpMem and colours the screen from the count, `Custom1` and CIA-A timer
@@ -1426,7 +1476,13 @@ A; the main loop counts in D5 and writes it into a copper list): it saves
 at frame 30 with `Custom1=0`, then in another run with `Custom1=1` loads it
 at frame 10, and frame 60 is the same as in the first run and not as
 without the state. A state missing, truncated, of another version or of
-another Slave changes nothing. By hand, with real games: a state saved in
+another Slave changes nothing. Then two slots from two different runs, a
+state without its end, `Resume=` as an option and in the file, a damaged
+state that is not resumed; and the panel with simulated events: an empty
+slot, the question accepted and refused, keys that do not reach the game
+(after the pause the frames are those of a run without it), the list in a
+small window, the question at the start with its three answers.
+`tests/whd/statekick.s` resumes a state saved after `resload_LoadKick`. By hand, with real games: a state saved in
 one run and loaded in another gives, 150 frames later, a picture identical
 byte for byte (Oscar AGA, North & South, The Addams Family).
 
@@ -1655,7 +1711,7 @@ game (from ami68x, from the Workbench, from the command line) is in
 `~/.ami68x/whdload.prefs` (on Windows
 `%USERPROFILE%\.ami68x\whdload.prefs`), lines `Filter=` and `Fit=`,
 written by the ami68x settings window (a double click on ami68x, see the
-README); with no file, *super* and *stretch*. The options count more than
+README), with `Resume=` (§25); with no file, *super* and *stretch*. The options count more than
 the file, and with `FullScreen=Yes` the games start in full screen, as
 with the option `FullScreen`. (Before, the buttons wrote the file: one
 click to try changed every game after.) In full screen the bar is not there:

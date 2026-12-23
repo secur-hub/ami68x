@@ -125,6 +125,38 @@ static void video_set(void)
     else disp_video(win, g_whd.filter, g_whd.fit == 2, c.x0, c.y0, cw, ch, fb_rpl);
 }
 
+/* that picture made smaller, to fit in mw x mh (a saved state's): each pixel
+ * the average of the ones it stands for */
+uint32_t *whd_display_thumb(int mw, int mh, int *tw, int *th)
+{
+    box_t c = box_shown();
+    if (c.x0 < 0) c.x0 = 0;
+    if (c.y0 < 0) c.y0 = 0;
+    if (c.x1 > FW) c.x1 = FW;
+    if (c.y1 > FH) c.y1 = FH;
+    if (!g_whd.fit || c.x1 - c.x0 < 64 || c.y1 - c.y0 < 32) { c.x0 = c.y0 = 0; c.x1 = FW; c.y1 = FH; }
+    int w = c.x1 - c.x0, h = c.y1 - c.y0;
+    *tw = mw; *th = h * mw / w;
+    if (*th > mh) { *th = mh; *tw = w * mh / h; }
+    if (*tw < 1) *tw = 1;
+    if (*th < 1) *th = 1;
+    uint32_t *o = malloc((size_t)*tw * (size_t)*th * 4);
+    for (int y = 0; o && y < *th; y++)
+        for (int x = 0; x < *tw; x++) {
+            int x0 = x * w / *tw, x1 = (x + 1) * w / *tw, y0 = y * h / *th, y1 = (y + 1) * h / *th;
+            uint32_t r = 0, g = 0, b = 0, n = 0;
+            if (x1 <= x0) x1 = x0 + 1;
+            if (y1 <= y0) y1 = y0 + 1;
+            for (int j = y0; j < y1; j++)
+                for (int i = x0; i < x1; i++, n++) {
+                    uint32_t p = fb[(size_t)(c.y0 + j) * (size_t)FW + (size_t)(c.x0 + i)];
+                    r += (p >> 16) & 255; g += (p >> 8) & 255; b += p & 255;
+                }
+            o[y * *tw + x] = (r / n) << 16 | (g / n) << 8 | b / n;
+        }
+    return o;
+}
+
 /* the pace of the picture. The window waits for the vertical blank; its
  * refresh is measured (measure). When it is the game's frame rate, or two to
  * four times it (within 0.8%: 50 Hz for PAL, 60 Hz for NTSC, 100 Hz...), the
@@ -1127,9 +1159,128 @@ void whd_display_msg(const char *text)
 }
 
 /* AMI68X_WHDSTATE=frame:s,frame:l... (tests): a state saved or loaded at
- * those frames, each once (a state loaded takes the frame count back) */
-static struct { uint64_t frame; int op, done; } st_script[16];
+ * those frames, each once (a state loaded takes the frame count back); s2,
+ * l2: the slot (1 to 6) */
+static struct { uint64_t frame; int op, slot, done; } st_script[16];
 static int nst_script;
+
+/* AMI68X_WHDUI=[frame:]step,... (tests, also with SDL_VIDEODRIVER=dummy): the
+ * steps of disp_test, one after the other, one a frame (from that frame
+ * on), or one a picture while a panel is open; what a step with a frame
+ * would wait for never comes then, so the panel is cancelled, as at the end
+ * of the steps */
+static struct { uint64_t frame; char s[256]; } ui_script[64];
+static int nui, iui;
+
+static void ui_setup(void)
+{
+    for (const char *p = getenv("AMI68X_WHDUI"); p && *p && nui < 64; ) {
+        char *end;
+        uint64_t f = strtoull(p, &end, 10);
+        if (end != p && *end == ':') { ui_script[nui].frame = f; p = end + 1; }
+        size_t n = strcspn(p, ",");
+        snprintf(ui_script[nui++].s, sizeof ui_script[0].s, "%.*s", (int)n, p);
+        p += n;
+        if (*p == ',') p++;
+    }
+}
+
+/* 1 = a step done, 0 = nothing to do now, -1 = the panel would wait for ever */
+static int ui_step(int panel)
+{
+    if (iui >= nui) return panel && (nui || disp_dummy()) ? -1 : 0;
+    if (frame_no < ui_script[iui].frame) return panel ? -1 : 0;
+    disp_test(win, ui_script[iui++].s);
+    return 1;
+}
+
+/* the keys the game knows are down (1), and the ones pressed over a panel (2),
+ * which are not the game's until they go up */
+static uint8_t key_st[128];
+
+static void game_key(const disp_event_t *e)
+{
+    int r = e->rawkey;
+    if (r >= 0 && r < 128) {
+        if (e->down) {
+            if (key_st[r] == 2 && (e->qual & 0x0200)) return;   /* repeating */
+            key_st[r] = 1;
+        } else {
+            int was = key_st[r];
+            key_st[r] = 0;
+            if (was != 1) return;
+        }
+    }
+    if (whd_input_event(e)) return;
+    if (r >= 0) whd_key(r, e->down);
+}
+
+/* The slots' panel, or the question at the start (whd_panel.c), already
+ * open: the game waits here, between two frames, until it closes. The sound
+ * goes quiet by itself (nothing more comes), the picture stays with the
+ * panel over it, and the keys and the clicks are the panel's; only what the
+ * game knows is down is told to it when it goes up. A game controller works
+ * it too. The time spent here is not the emulation's */
+static int panel_run(int *always)
+{
+    static const struct { int bit, raw; } pad[] = { { DJ_UP, 0x4C }, { DJ_DOWN, 0x4D }, { DJ_RIGHT, 0x4E }, { DJ_LEFT, 0x4F },
+                                                    { DJ_FIRE, 0x44 }, { DJ_FIRE2, 0x45 }, { DJ_YELLOW, 0x40 } };
+    int grab = g_whd.grab, joy = disp_joy(), idle = 0;
+    int64_t t0 = whd_host_ns();
+    const uint32_t *p = fb;
+    if (grab) set_grab(0);
+    disp_ui(win, whd_panel_draw, NULL);
+    while (!whd_panel_done()) {
+        show(p, FW, FH, frame_no, 256);
+        p = NULL;
+        int st = ui_step(1);
+        idle = st < 0 ? idle + 1 : 0;
+        if (idle > 2) { whd_panel_cancel(); break; }        /* (SDL may give a simulated event a turn later) */
+        disp_event_t e;
+        for (int wait = st > 0 ? 0 : 30; !whd_panel_done() && disp_poll(&e, wait); wait = 0) {
+            if (e.type == DE_CLOSE) whd_finish(0);
+            if (e.type == DE_FULLSCREEN && !e.button) { toggle_fullscreen(); p = fb; }
+            else if (e.type == DE_EXPOSE || e.type == DE_RESIZE) p = fb;
+            else if (e.type == DE_KEY && e.rawkey >= 0 && e.rawkey < 128) {
+                if (!e.down) { if (key_st[e.rawkey] == 1) game_key(&e); key_st[e.rawkey] = 0; }
+                else if (!(e.qual & 0x0200)) { key_st[e.rawkey] = 2; whd_panel_event(win, &e); }
+            } else {
+                if (e.type == DE_BUTTON && !e.down) whd_input_event(&e);
+                whd_panel_event(win, &e);
+            }
+        }
+        int now = disp_joy();
+        for (size_t i = 0; i < sizeof pad / sizeof pad[0] && !whd_panel_done(); i++)
+            if ((now & ~joy) & pad[i].bit) {
+                disp_event_t k = { .type = DE_KEY, .down = 1, .rawkey = pad[i].raw };
+                whd_panel_event(win, &k);
+            }
+        joy = now;
+    }
+    disp_ui(win, NULL, NULL);
+    if (grab) set_grab(1);
+    whd_input_hold();
+    last_pres = whd_host_ns();
+    waited += last_pres - t0;
+    return whd_panel_close(always);
+}
+
+static void panel(int op)
+{
+    const char *no = op == WHD_PANEL_SAVE ? whd_state_refused() : NULL;
+    if (no) { whd_display_msg(no); return; }
+    whd_panel_open(op);
+    int slot = panel_run(NULL);
+    if (slot) whd_state_request(op == WHD_PANEL_SAVE ? 1 : 2, slot);
+}
+
+int whd_display_asks(void) { return win && (nui || !disp_dummy()); }
+
+int whd_display_ask(int n, whd_slot_t *s, int *always)
+{
+    whd_panel_ask(n, s);
+    return panel_run(always) != 0;
+}
 
 static void poll_host(void)
 {
@@ -1137,10 +1288,14 @@ static void poll_host(void)
     disp_event_t e;
     while (disp_poll(&e, 0)) {
         if (e.type == DE_CLOSE) whd_finish(0);
-        if (e.type == DE_FULLSCREEN) { toggle_fullscreen(); continue; }
-        if (e.type == DE_GRAB) { set_grab(!g_whd.grab); continue; }
+        if (e.type == DE_FULLSCREEN || e.type == DE_GRAB) {   /* with Shift: the slots, also in full screen, where there is no toolbar */
+            if (e.button) panel(e.type == DE_FULLSCREEN ? WHD_PANEL_SAVE : WHD_PANEL_LOAD);
+            else if (e.type == DE_FULLSCREEN) toggle_fullscreen();
+            else set_grab(!g_whd.grab);
+            continue;
+        }
         if (e.type == DE_TOOL) {                        /* the toolbar: save, load, full screen */
-            if (e.button == 0 || e.button == 1) whd_state_request(e.button + 1);
+            if (e.button == 0 || e.button == 1) panel(e.button ? WHD_PANEL_LOAD : WHD_PANEL_SAVE);
             else if (e.button == 2) toggle_fullscreen();
             else if (e.button == 3) toggle_filter();
             else if (e.button == 4) toggle_fit();
@@ -1154,8 +1309,8 @@ static void poll_host(void)
             nolock = nolock_auto = 0;
             measure();
         }
-        if (whd_input_event(&e)) continue;
-        if (e.type == DE_KEY && e.rawkey >= 0) whd_key(e.rawkey, e.down);
+        if (e.type == DE_KEY) game_key(&e);
+        else whd_input_event(&e);
     }
 }
 
@@ -1185,9 +1340,9 @@ void whd_display_frame(void)
     if (!one) box_add(&bb_win, &bb_now);
     box_clear(&bb_now);
     if (frame_no % 100 == 0) { bb_prev = bb_win; box_clear(&bb_win); }
-    if (win) poll_host();
+    if (win) { if (nui) ui_step(0); poll_host(); }
     for (int i = 0; i < nst_script; i++)
-        if (!st_script[i].done && frame_no == st_script[i].frame) { st_script[i].done = 1; whd_state_request(st_script[i].op); }
+        if (!st_script[i].done && frame_no == st_script[i].frame) { st_script[i].done = 1; whd_state_request(st_script[i].op, st_script[i].slot); }
     whd_input_frame(frame_no);
 }
 
@@ -1214,10 +1369,12 @@ void whd_display_setup(void)
         char *end;
         st_script[nst_script].frame = strtoull(p, &end, 10);
         if (*end != ':' || (end[1] != 's' && end[1] != 'l')) break;
-        st_script[nst_script++].op = end[1] == 's' ? 1 : 2;
+        st_script[nst_script].op = end[1] == 's' ? 1 : 2;
         p = end + 2;
+        st_script[nst_script++].slot = *p >= '1' && *p < '1' + WHD_SLOTS ? *p++ - '0' : 1;
         if (*p == ',') p++;
     }
+    ui_setup();
     const char *nd = getenv("AMI68X_WHDNODISP");
     g_disp_scale = 1;                                  /* the frame is already in hires pixels and doubled lines */
     headless = (nd && *nd == '1') || !disp_init();

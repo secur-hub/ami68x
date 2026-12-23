@@ -49,6 +49,8 @@ alone) ami68x opens the **ami68x settings** window, where you choose:
   it is a collection by many authors and its readme does not allow passing
   it on; choosing it, if it is missing, the window offers to download it
   from Aminet and puts it beside ami68x;
+* what to do when a game starts and has a **saved state**: ask, go on from
+  there or start from the beginning;
 * how the **WHDLoad games** look: filter, format and full screen, in the same
   file `whdload.prefs` (`FullScreen=Yes` starts the games in full screen,
   as the option `FullScreen` does). It is the default of every game,
@@ -180,14 +182,29 @@ and *zoom* (only the game's picture, with its proportions). The two
 buttons change only the game being played; the default of every game
 (*super* and *stretch*, unless you change it) is in the settings window
 (`~/.ami68x/whdload.prefs`). Choose in the window, then `F12` for full
-screen ([WHDLOAD.en.md](WHDLOAD.en.md), §28).
-The state (memory, CPU,
-chips, CIAs, copper, audio) goes to a file next to the Slave
-(`OscarAGA.state`), one per game, and stays from one game to the next; a
-game started from a disk image takes it back onto the image at the end.
-The files the game writes itself (high scores, saved games) stay apart; a
+screen ([WHDLOAD.en.md](WHDLOAD.en.md), §28). In full screen the bar goes
+away.
+
+**The saved states.** Each game has **six slots**. **Save state** and **Load
+state** pause the game and open a panel under the button with the picture,
+the date and the time of each state. Choose with the mouse, with the arrows
+and `Enter`, with the keys `1`-`6` or with the joypad; `Esc` or a click
+outside closes it. An empty slot is saved to at once; to replace a state or
+to load one the panel asks first. In full screen, or when the game has the
+mouse, `Shift+F12` (save) and `Shift+F11` (load) open it.
+
+When a game with a saved state starts again, ami68x asks whether to
+**resume from the last state** or start from the beginning. With the box
+"Always do this, for every game" it does not ask any more; to change your
+mind there is the settings window ("Saved state at the start") or, for one
+game only, the option `Resume=Ask`, `Resume=Yes` or `Resume=No`.
+
+The state (memory, CPU, chips, CIAs, copper, audio) goes to a file next to
+the Slave (`OscarAGA.state`, then `OscarAGA.2.state` ... `OscarAGA.6.state`);
+a game started from a disk image takes it back onto the image at the end.
+The files the game writes itself (high scores, saved games) stay apart. A
 state of another game or of another version of ami68x is refused, and the
-game goes on. In full screen the bar goes away.
+game goes on.
 
 ![The four filters on Cannon Fodder CD32, at 1920 x 1080: sharp, CRT, smooth, soft](docs/whd-filtri.png)
 
@@ -205,7 +222,7 @@ game goes on. In full screen the bar goes away.
 **Options**, as the icon's tool types or on the command line: `AGA` and
 `ECS` (the machine; usually the Slave or its name chooses it), `NTSC` and
 `PAL`, `FullScreen`, `Blend` (for 60 Hz displays), `Turbo` or `Turbo=2`...`8`
-(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `JoyKeys` and
+(the faster CPU, from the start), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (the picture still), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `Resume=Ask|Yes|No` (the saved state at the start), `JoyKeys` and
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (a directory or
 a LhA/Zip archive), `PreLoad`, `NoWriteCache`, `SavePath=`.
 
@@ -1649,7 +1666,8 @@ src/whd_chips.c      WHDLoad: clock, VBL, CIAs, keyboard
 src/whd_display.c    WHDLoad: copper, bitplanes, sprites, window, AGA
 src/whd_paula.c      WHDLoad: Paula's audio DMA, ADKCON, filter
 src/whd_input.c      WHDLoad: joystick, gamepad and mouse
-src/whd_state.c      WHDLoad: the game's state saved and loaded
+src/whd_state.c      WHDLoad: the game's state saved and loaded, the six slots
+src/whd_panel.c      WHDLoad: the states' panel and the question at the start
 src/decrunch.c       WHDLoad: RNC, Imploder, TPWM, Crunch-Mania decrunchers
 src/whd_vfs.c        WHDLoad: Data= as an LhA or Zip archive (deflate)
 src/whd_kick.c       WHDLoad: kickemu, the user's Kickstart at the ROM's address

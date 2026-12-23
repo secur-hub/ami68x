@@ -670,7 +670,7 @@ static void usage_whd(void)
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
         "                       [Turbo[=<1..8>|Auto]] [NoTurbo] [SteadyColors] [NoSteadyColors]\n"
-        "                       [Filter=Super|CRT|Sharp|Smooth|Soft] [Fit=Stretch|Zoom|Frame]\n"
+        "                       [Filter=Super|HD|CRT|Sharp|Smooth|Soft] [Fit=Stretch|Zoom|Frame] [Resume=Ask|Yes|No]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -770,9 +770,12 @@ void whd_game_prefs_save(void)
  * ~/.ami68x/whdload.prefs (Windows: %USERPROFILE%\.ami68x), lines of
  * Filter= and Fit=, and FullScreen=Yes for the full screen at once: the
  * settings window writes it (the toolbar's buttons change only the game
- * being played). The options Filter= and Fit= count over it */
+ * being played). Resume=Ask, Yes or No too: what to do with a state saved
+ * when a game starts (whd_state.c); the box of that question writes it. The
+ * options Filter=, Fit= and Resume= count over it */
 static const char *const filter_names[6] = { "Soft", "Sharp", "CRT", "Smooth", "Super", "HD" };
 static const char *const fit_names[3] = { "Frame", "Zoom", "Stretch" };
+static const char *const resume_names[3] = { "Ask", "Yes", "No" };
 
 static int name_index(const char *v, const char *const *names, int n)
 {
@@ -795,12 +798,13 @@ static int video_prefs_path(char *out, size_t n, int make)
 
 /* the file's values, the defaults where it says nothing: for the games and
  * for the settings window (launcher.c), which writes them too */
-void whd_video_prefs_read(int *filter, int *fit, int *fs)
+void whd_video_prefs_read(int *filter, int *fit, int *fs, int *resume)
 {
     char path[4096], line[256];
     *filter = 4;                                  /* super */
     *fit = 2;                                     /* stretch */
     *fs = 0;
+    *resume = WHD_RESUME_ASK;
     FILE *f = video_prefs_path(path, sizeof path, 0) ? fopen(path, "r") : NULL;
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -808,11 +812,12 @@ void whd_video_prefs_read(int *filter, int *fit, int *fs)
         if (!strncasecmp(line, "Filter=", 7) && (k = name_index(line + 7, filter_names, 6)) >= 0) *filter = k;
         if (!strncasecmp(line, "Fit=", 4) && (k = name_index(line + 4, fit_names, 3)) >= 0) *fit = k;
         if (!strncasecmp(line, "FullScreen=", 11)) *fs = !strcasecmp(line + 11, "Yes") || atoi(line + 11) == 1;
+        if (!strncasecmp(line, "Resume=", 7) && (k = name_index(line + 7, resume_names, 3)) >= 0) *resume = k;
     }
     if (f) fclose(f);
 }
 
-int whd_video_prefs_write(int filter, int fit, int fs)
+int whd_video_prefs_write(int filter, int fit, int fs, int resume)
 {
     char path[4096];
     if (!video_prefs_path(path, sizeof path, 1)) return -1;
@@ -820,7 +825,15 @@ int whd_video_prefs_write(int filter, int fit, int fs)
     if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return -1; }
     fprintf(f, "Filter=%s\nFit=%s\n", filter_names[filter % 6], fit_names[fit % 3]);
     if (fs) fprintf(f, "FullScreen=Yes\n");
+    if (resume != WHD_RESUME_ASK) fprintf(f, "Resume=%s\n", resume_names[resume % 3]);
     return fclose(f) ? -1 : 0;
+}
+
+void whd_resume_pref_write(int resume)
+{
+    int filter, fit, fs, was;
+    whd_video_prefs_read(&filter, &fit, &fs, &was);
+    if (resume != was) whd_video_prefs_write(filter, fit, fs, resume);
 }
 
 static int fs_pref;                               /* the file's FullScreen= */
@@ -828,8 +841,9 @@ static int fs_pref;                               /* the file's FullScreen= */
 static void video_prefs_load(void)
 {
     whd_t *w = &g_whd;
-    int filter, fit;
-    whd_video_prefs_read(&filter, &fit, &fs_pref);
+    int filter, fit, resume;
+    whd_video_prefs_read(&filter, &fit, &fs_pref, &resume);
+    if (!w->resume_opt) w->resume = resume;
     if (!w->filter_opt) w->filter = filter;
     if (!w->fit_opt) w->fit = fit;
     if (fs_pref) w->fullscreen = 1;               /* FullScreen=Yes: as the option FullScreen */
@@ -998,6 +1012,11 @@ int whd_run(int argc, char **argv)
             if (k < 0) usage_whd();
             w->fit = k; w->fit_opt = 1;
         }
+        else if (v && KEY("Resume")) {
+            int k = name_index(v, resume_names, 3);
+            if (k < 0) usage_whd();
+            w->resume = k; w->resume_opt = 1;
+        }
         else if (KEY("NTSC")) w->ntsc = 1;
         else if (KEY("PAL")) w->ntsc = 0;
         else if (v && KEY("QuitKey")) { int32_t k; if (parse_num(v, &k) || k < 0 || k > 0x7F) usage_whd(); w->quitkey = k; }
@@ -1157,6 +1176,7 @@ int whd_run(int argc, char **argv)
     if (w->trace)
         fprintf(stderr, "[whd] Slave %s: $%08X-$%08X, BaseMem $%X, ExpMem $%08X+$%X, resload $%08X, data %s%s%s\n",
                 full, w->slave, w->slave_end, w->basemem, w->exp, w->expsize, w->tower, w->data, *w->save ? ", save " : "", w->save);
+    whd_state_resume();
     cpu_run(c);
     fprintf(stderr, "ami68x: WHDLoad: the CPU stopped\n");
     return 20;

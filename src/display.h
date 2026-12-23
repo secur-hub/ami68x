@@ -8,7 +8,7 @@
 typedef struct disp disp_t;
 
 enum { DE_NONE, DE_CLOSE, DE_MOTION, DE_BUTTON, DE_KEY, DE_TEXT, DE_FOCUS, DE_RESIZE, DE_EXPOSE,
-       DE_FULLSCREEN, DE_GRAB,     /* on a window of disp_vsync: DE_FULLSCREEN F12 or Alt+Return, DE_GRAB F11 */
+       DE_FULLSCREEN, DE_GRAB,     /* on a window of disp_vsync: DE_FULLSCREEN F12 or Alt+Return, DE_GRAB F11; button 1 with Shift */
        DE_TOOL };                  /* a button of disp_toolbar clicked: its index in button */
 
 typedef struct {
@@ -80,6 +80,33 @@ void    disp_video(disp_t *d, int filter, int fit, int cx, int cy, int cw, int c
  * at the bar's right for ms milliseconds */
 void    disp_toolbar(disp_t *d, const char *const *labels, int n);
 void    disp_toolbar_msg(disp_t *d, const char *text, int ms);
+/* a window of disp_vsync: a panel over the picture. fn draws it at the end
+ * of each present, with the disp_ui_ calls: w x h the window in output
+ * pixels, top the toolbar's height (0 in full screen). While there is one
+ * (fn not NULL) the mouse events of disp_poll carry output pixels, the
+ * toolbar's buttons do not click and the Menu key is nothing. The pictures
+ * (0-7) last until the panel closes. disp_ui_tool: where the panel of the
+ * toolbar's button i goes, under it (0: no toolbar), and the button drawn
+ * pressed; disp_ui_tool_at: the button there, -1 none */
+typedef void (*disp_ui_fn)(disp_t *d, int w, int h, int top, void *ud);
+void    disp_ui(disp_t *d, disp_ui_fn fn, void *ud);
+void    disp_ui_fill(disp_t *d, int x, int y, int w, int h, uint32_t argb);
+void    disp_ui_text(disp_t *d, const char *latin1, int x, int y, int px, uint32_t rgb);   /* letters px x px */
+void    disp_ui_picture(disp_t *d, int i, const uint32_t *rgb, int w, int h);
+void    disp_ui_image(disp_t *d, int i, int x, int y, int w, int h);
+int     disp_ui_tool(disp_t *d, int i, int *x, int *y);
+int     disp_ui_tool_at(disp_t *d, int x, int y);
+/* the letters of the toolbar and the settings window: a glyph's index, and
+ * an SDL_Surface with the DISP_GLYPHS of them in a row */
+#define DISP_GLYPHS 101
+int     disp_glyph(unsigned char latin1);
+void   *disp_font_surface(void);
+/* tests: 1 = no real display (SDL_VIDEODRIVER=dummy); a simulated event on
+ * a window of disp_vsync: key=<SDL's name, Shift+ before it>, click=x/y,
+ * tool=n (a click on that button), size=WxH; shot=file.bmp, what the next
+ * present shows */
+int     disp_dummy(void);
+void    disp_test(disp_t *d, const char *step);
 int     disp_poll(disp_event_t *ev, int timeout_ms);   /* 1 = got an event */
 /* lets the host's window system run without taking input (it stays queued for
    disp_poll); 1 = some window must be drawn again (its exposures are consumed) */
