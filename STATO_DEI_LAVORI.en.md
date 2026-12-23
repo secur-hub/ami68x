@@ -9,7 +9,7 @@ would explain them in person. Read all of it before touching anything.
 
 Last update: 23 December 2026, with the resolution, the state slots
 and MagicMenu (§7.3, §7.19, §7.20). Every version up
-to v0.2.38 is published: the next fixes go into v0.2.39.
+to v0.2.39 is published: the next fixes go into v0.2.40.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -161,8 +161,8 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.38**. The next fixes go in a new
-  section, **v0.2.39**, of `RELEASES.md`.
+- Current state: published up to **v0.2.39**. The next fixes go in the
+  section **v0.2.40** of `RELEASES.md`.
 - If a release is left without zips, look at the workflows in Actions: the
   likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
   failed jobs") is for the user, as it attaches files to the release.
@@ -309,7 +309,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.39)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.40)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -720,6 +720,22 @@ held. The user tried it on 23/12: it is fine.
 Linux suite on the three jobs together (§7.3, §7.19, §7.20): whd 210 ok (17 new),
 gui 473 (33 new), 0 FAIL.
 
+### 7.21 A `RAM:` for each ami68x started from a disk (v0.2.40)
+
+The directory of `RAM:` (`<temporary>/ami68x-ram-<uid>-boot`) had a fixed name
+and is emptied at every start from a disk: a second ami68x deleted the files of
+the first one, still open. Now `ram_own` (`main.c`) holds the directory with a
+locked file next to it (`….lock`, `host_hold_file`: `flock`, on Windows a file
+opened with no sharing), which the system lets go even after a forced end; if it
+is taken, it uses `-boot-2`, `-boot-3`… Versions up to v0.2.39 know nothing of the
+lock: open together with a new one, they still empty it. Programs started without
+a disk share theirs (`ami68x-ram-<uid>`, never emptied), as before. Not touched:
+the same `.hdf` open in two ami68x at once, both writing without knowing of the
+other.
+
+Tests: `ramdue` in the suite (two disks together, then a third start); gui 481 ok,
+0 FAIL. On Windows two Workbench 3.1 together, one ended by force.
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -814,8 +830,8 @@ The full list is in the Italian file. Latest:
 
 - **C → A, B, 23/12**: finished the Workbench's resolution (§7.3), the state
   slots (§7.19) and MagicMenu (§7.20), on `master`. All the files are free.
-  `RELEASES.md` has the v0.2.39 section: add your lines there. The user has
+  `RELEASES.md` now has v0.2.40 as its open section: add your lines there. The user has
   tried MagicMenu and uses this version; they said nothing of the resolution and
-  the slots. Mind when testing: a start from a disk empties
-  `%TEMP%\ami68x-ram-0-boot`, the `RAM:` of the user's ami68x too; set `TMPDIR` to
-  a folder of yours.
+  the slots. Mind when testing with versions up to v0.2.39: a start from a disk
+  empties `%TEMP%\ami68x-ram-0-boot`, the `RAM:` of the user's ami68x too (§7.21);
+  set `TMPDIR` to a folder of yours.

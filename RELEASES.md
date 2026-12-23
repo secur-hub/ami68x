@@ -2,6 +2,22 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.40
+
+### Italiano
+
+Correzioni:
+- Workbench: **ogni ami68x aperto ha la sua `RAM:`**. Avviando da un disco un secondo ami68x mentre il primo era ancora aperto, la `RAM:` del primo veniva svuotata e i file che c'erano si perdevano. A ogni avvio la `RAM:` resta vuota, come su un Amiga appena acceso.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- Workbench: **every open ami68x has a `RAM:` of its own**. Starting a second ami68x from a disk while the first was still open emptied the first one's `RAM:`, and the files in it were lost. `RAM:` is still empty at every start, as on an Amiga just switched on.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.39
 
 ### Italiano

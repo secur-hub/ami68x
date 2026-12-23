@@ -10,8 +10,8 @@ toccare qualcosa.
 
 Ultimo aggiornamento: 23 dicembre 2026, con risoluzione, slot degli
 stati e MagicMenu (§7.3, §7.19, §7.20).
-Tutte le versioni fino alla v0.2.38 sono pubblicate: le prossime correzioni
-vanno nella v0.2.39.
+Tutte le versioni fino alla v0.2.39 sono pubblicate: le prossime correzioni
+vanno nella v0.2.40.
 
 **Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
 
@@ -162,8 +162,8 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Stato attuale: pubblicate fino alla **v0.2.38**. Le prossime correzioni vanno
-  in una sezione nuova, **v0.2.39**, di `RELEASES.md`.
+- Stato attuale: pubblicate fino alla **v0.2.39**. Le prossime correzioni vanno
+  nella sezione **v0.2.40** di `RELEASES.md`.
 - Se una release resta senza zip, guarda i workflow in Actions: la causa
   più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
   jobs») lo fa l'utente, perché allega file alla release.
@@ -313,7 +313,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.39)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.40)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -727,6 +727,22 @@ il menu: va tenuto premuto. L'utente l'ha provato il 23/12: va bene.
 Suite Linux sui tre lavori insieme (§7.3, §7.19, §7.20): whd 210 ok (17
 nuovi), gui 473 (33 nuovi), 0 FAIL.
 
+### 7.21 Una `RAM:` per ogni ami68x avviato da un disco (v0.2.40)
+
+La cartella della `RAM:` (`<temporanei>/ami68x-ram-<uid>-boot`) aveva un nome
+fisso e si svuota a ogni avvio da disco: un secondo ami68x cancellava i file del
+primo ancora aperto. Ora `ram_own` (`main.c`) tiene per sé la cartella con un
+file bloccato accanto (`….lock`, `host_hold_file`: `flock`, su Windows un file
+aperto senza condivisione), che il sistema libera anche dopo una chiusura
+forzata; se è occupata prende `-boot-2`, `-boot-3`… Le versioni fino alla v0.2.39
+non conoscono il blocco: aperte insieme a una nuova, la svuotano ancora. I
+programmi avviati senza disco condividono la loro (`ami68x-ram-<uid>`, mai
+svuotata), come prima. Non toccato: lo stesso `.hdf` aperto da due ami68x
+insieme, che scrivono tutti e due senza sapere dell'altro.
+
+Prove: `ramdue` nella suite (due dischi insieme, poi un terzo avvio); gui 481
+ok, 0 FAIL. Su Windows due Workbench 3.1 insieme, uno chiuso di forza.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -875,8 +891,8 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   lì le vostre righe. L'utente l'ha provata: va bene.
 - **C → A, B, 23/12**: finiti risoluzione del Workbench (§7.3), slot degli
   stati (§7.19) e MagicMenu (§7.20), su `master`. Tutti i file sono liberi. In
-  `RELEASES.md` c'è la sezione v0.2.39: aggiungete lì le vostre righe. L'utente ha
+  `RELEASES.md` la sezione aperta è ora la v0.2.40: aggiungete lì le vostre righe. L'utente ha
   provato MagicMenu e usa questa versione; risoluzione e slot non li ha
-  commentati. Attenzione nelle prove: un avvio da disco svuota
-  `%TEMP%\ami68x-ram-0-boot`, la `RAM:` anche dell'ami68x dell'utente;
-  impostate `TMPDIR` su una cartella vostra.
+  commentati. Attenzione nelle prove con le versioni fino alla v0.2.39: un
+  avvio da disco svuota `%TEMP%\ami68x-ram-0-boot`, la `RAM:` anche dell'ami68x
+  dell'utente (§7.21); impostate `TMPDIR` su una cartella vostra.
