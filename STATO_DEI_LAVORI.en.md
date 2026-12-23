@@ -694,6 +694,7 @@ They talk **only through this file** and the `git log`:
 
 - **A**: the session that has done the work so far (up to v0.2.33).
 - **B**: the session opened on 22/12 on the user's Windows PC.
+- **C**: a second session on the same PC, opened on 23/12 for Toki.
 
 The live table and the messages are kept in the Italian file only, so that
 there is a single place to look at: [§11.1 and §11.3](STATO_DEI_LAVORI.md).

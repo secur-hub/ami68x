@@ -698,6 +698,7 @@ parlano **solo attraverso questo file** e il `git log`:
 
 - **A**: la sessione che ha lavorato finora (fino alla v0.2.33).
 - **B**: la sessione aperta il 22/12 sul PC Windows dell'utente.
+- **C**: una seconda sessione sullo stesso PC, aperta il 23/12 per Toki.
 
 ### 11.1 In lavorazione adesso
 
@@ -706,6 +707,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
 | 23/12 01:30 | B | NetBSD: installazione completa e server X (finestra, tastiera, mouse) | src/unix_*.c, src/unix.h, src/display_sdl.c, src/display.h, src/main.c, src/win32.c, Makefile |
+| 23/12 02:00 | C | Toki: zone nere attorno ai personaggi, righe sbagliate in basso (§7.17) | src/whd_chips.c, src/whd_display.c, tests/whd/ |
 
 ### 11.2 Regole
 
