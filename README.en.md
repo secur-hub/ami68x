@@ -1219,10 +1219,37 @@ wait for "The operating system has halted"; then Ctrl+] closes ami68x.
   filled, then `miniroot.fs`.
 - `-m <MB>` memory (64 when not given), `-s` single user, `-a` asks for the
   boot disk.
-- Tried: booting, the command line, `vi`, disks formatted and filled, halting
-  and rebooting, the internal network (`lo0`). **Not tried yet**: the complete
-  installation. There is no graphics screen, no network to the outside and no
-  floppy.
+- `-g` the Amiga's screen in a window, with keyboard and mouse (below).
+
+### The complete system and the X server
+
+With the kernel `binary/kernel/netbsd-WSCONS.gz` and a disk NetBSD is
+installed on:
+
+```
+ami68x --netbsd netbsd-WSCONS.gz netbsd.img -g -m 128
+```
+
+The screen is 640×400 in 256 colours. Log in as `root`; `startx` starts the X
+server with the window manager `ctwm` and a terminal: the left button on the
+background opens the menu. To finish, `shutdown -h now`, and close the window
+when "The operating system has halted" appears.
+
+- A click takes the mouse, F11 lets it go; F12 or Alt+Return, full screen.
+- Leave the keyboard American inside NetBSD: ami68x translates the characters
+  of the real one (`@ # [ ] { } | \` too). Accented letters cannot be typed.
+- The window it is started from becomes the second port, `tty00`.
+- The machine runs as fast as the PC allows, with the right clock. On a laptop
+  with a Core i3-1005G1: about 40 seconds to `login:`, then one or two
+  minutes for `startx` to show the windows. The first boot takes some minutes more,
+  because NetBSD prepares its list of fonts.
+- **Installation**: tried with all the sets of NetBSD 11.1, compiler and X
+  included (about 820 MB on a 2 GB disk), unpacking them by hand from the
+  miniroot's command line. The guided installation program has not been tried.
+  The disk needs the Amiga's partition table (RDB).
+- Tried: booting and halting, `cc`, X with a terminal, menus, keyboard and
+  mouse, the internal network (`lo0`). There is no network to the outside, no
+  sound and no floppy.
 
 ## Why not like WinUAE
 
@@ -1618,6 +1645,7 @@ src/whd_kick.c       WHDLoad: kickemu, the user's Kickstart at the ROM's address
 src/unix_cpu.c       NetBSD: 68030 with MMU (cpu.c compiled a second time), bus errors
 src/unix_mmu.inc     NetBSD: PMOVE, PTEST, PFLUSH, MOVES
 src/unix_hw.c        NetBSD: chips, clock, serial port, IDE, kernel loader
+src/unix_disp.c      NetBSD: screen, keyboard and mouse (-g)
 src/chip_custom.c    custom chips: registers at $DFF000 (MMIO faults) and blitter
 src/chip_host.c      CIAs, JOYxDAT and POTGOR outside WHDLoad, from host input
 src/lowlevel.c       native lowlevel.library (ReadJoyPort, GetKey, ElapsedTime)

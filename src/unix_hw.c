@@ -1,17 +1,20 @@
 /* The Unix mode's machine: an Amiga 4000 as far as NetBSD/amiga asks for it.
  *
- *   ami68x --netbsd <kernel> [disk image]... [-m <MB>] [-s] [-a]
+ *   ami68x --netbsd <kernel> [disk image]... [-m <MB>] [-g] [-s] [-a]
  *
  * The kernel (an ELF file, also as the .gz it comes in) is put at the start of the fast RAM
  * with what NetBSD's own loader, loadbsd, hands over in the registers and
  * behind it, and started: no Kickstart and no AmigaOS. The console is the
- * serial port, that is ami68x's own input and output. The disk images are
- * the drives of the A4000's IDE port.
+ * serial port, that is ami68x's own input and output; with -g it is the
+ * Amiga's screen, keyboard and mouse, in a window (unix_disp.c), as the X
+ * server needs, and the serial port is a second terminal. The disk images
+ * are the drives of the A4000's IDE port.
  *
  * Time is counted in instructions, 32 for each tick of the E clock (709379
- * a second), so that a run repeats itself; the machine waits for the host's
- * clock when it is ahead, and jumps to the next event while the processor
- * is stopped.
+ * a second), and the machine jumps to the next event while the processor is
+ * stopped. It waits for the host's clock when it is ahead; the processor is
+ * then made as fast as the host allows (speed(): more instructions a tick).
+ * With AMI68X_UNIXFAST it stays at 32, so that a run repeats itself.
  *
  * Ctrl+] leaves. For tests: AMI68X_UNIXFAST=1 (as fast as it can),
  * AMI68X_UNIXSECS=n (stops after n seconds of the machine's time),
@@ -38,9 +41,13 @@ uint8_t *u_ram;
 uint32_t u_fast_size;
 
 #define ECLOCK 709379u
-#define ESHIFT 5
 #define FRAME  14188u               /* E clocks in a PAL frame */
-#define NOW()  (u_time >> ESHIFT)
+
+/* the time in E clocks: from tick0, at instruction time0, one every per */
+static uint64_t tick0, time0;
+static unsigned per = 32;
+static inline uint64_t NOW(void) { return tick0 + (u_time - time0) / per; }
+uint64_t u_eclock(void) { return NOW(); }
 
 /* ------------------------------------------------------------------ */
 /* Interrupts                                                           */
@@ -116,6 +123,19 @@ static void cia_start(cia_t *k, int i, uint64_t now) { k->zero[i] = now + k->cou
 
 static void next_event(void);
 
+/* the keyboard: a code goes out once the last one has been acknowledged
+ * (CIA-A's serial line turned round for a while) or given up */
+static uint64_t key_at;
+static void key_poll(uint64_t now)
+{
+    if (now < key_at) return;
+    int c = u_disp_key();
+    if (c < 0) return;
+    cia[0].reg[12] = (uint8_t)~(c << 1 | c >> 7);
+    cia[0].icr |= 8;
+    key_at = now + ECLOCK / 7;
+}
+
 static uint8_t cia_read(int n, int r)
 {
     cia_t *k = &cia[n];
@@ -124,7 +144,7 @@ static uint8_t cia_read(int n, int r)
     switch (r) {
     case 0: {
         /* A: no fire button, no floppy drive (RDY high). B: a terminal is there (DSR, CTS, CD low) */
-        uint8_t in = n ? 0x07 : 0xEB;
+        uint8_t in = n ? 0x07 : u_disp_buttons() & 1 ? 0xAB : 0xEB;
         return (uint8_t)((k->reg[0] & k->reg[2]) | (in & ~k->reg[2]));
     }
     case 1: return (uint8_t)((k->reg[1] & k->reg[3]) | (uint8_t)~k->reg[3]);
@@ -168,6 +188,7 @@ static void cia_write(int n, int r, uint8_t v)
     case 13: if (v & 0x80) k->mask |= v & 0x1F; else k->mask &= (uint8_t)~v; break;
     case 14: case 15: {
         int i = r - 14, was = k->reg[r] & 1;
+        if (!n && !i && (k->reg[14] & 0x40) && !(v & 0x40)) key_at = now + ECLOCK / 1000;
         if (was) k->count[i] = cia_count(k, i, now);
         if (v & 0x10) k->count[i] = k->latch[i];
         k->reg[r] = v & (uint8_t)~0x10;
@@ -418,9 +439,10 @@ static uint16_t cust_read(uint32_t r)
     case 0x002: return dmacon & 0x07FF;
     case 0x004: return (uint16_t)((e >= FRAME ? 0x8000 : 0) | 0x2300 | line >> 8);     /* PAL, AGA */
     case 0x006: return (uint16_t)(line << 8 | h);
-    case 0x00A: case 0x00C: return 0;
+    case 0x00A: return u_disp_mouse();
+    case 0x00C: return 0;
     case 0x010: return adkcon;
-    case 0x016: return 0xFF00;
+    case 0x016: return (uint16_t)(0xFF00 & ~(u_disp_buttons() & 2 ? 0x400 : 0) & ~(u_disp_buttons() & 4 ? 0x100 : 0));
     case 0x018: return (uint16_t)((intreq & I_RBF ? 0x4000 : 0) | 0x3900 | ser_data);  /* TBE, TSRE, RXD high, stop bit */
     case 0x01C: return intena & 0x7FFF;
     case 0x01E: return intreq;
@@ -434,9 +456,10 @@ static void setclr(uint16_t *r, uint16_t v) { if (v & 0x8000) *r |= v & 0x7FFF; 
 static void cust_write(uint32_t r, uint16_t v)
 {
     custom[r >> 1] = v;
+    u_disp_reg(r, v);
     switch (r) {
     case 0x030: ser_out((uint8_t)v); intreq |= I_TBE; irq_update(); break;
-    case 0x058: case 0x05E: intreq |= I_BLIT; irq_update(); break;       /* the display is not drawn yet: no blit */
+    case 0x058: case 0x05E: intreq |= I_BLIT; irq_update(); break;       /* NetBSD does not draw with it: no blit */
     case 0x096: setclr(&dmacon, v); break;
     case 0x09A: setclr(&intena, v); irq_update(); break;
     case 0x09C: setclr(&intreq, v); if (!(intreq & I_RBF)) ser_poll(); irq_update(); break;
@@ -530,16 +553,17 @@ int u_io_write(uint32_t pa, int sz, uint32_t v)
 /* ------------------------------------------------------------------ */
 /* Time                                                                 */
 
-static uint64_t vbl_at = FRAME, poll_at, limit;
+static uint64_t vbl_at = FRAME, disp_at = FRAME / 4, poll_at, limit;
 static int fast;
 
 static void next_event(void)
 {
     uint64_t n = vbl_at < poll_at ? vbl_at : poll_at;
+    if (disp_at < n) n = disp_at;
     for (int k = 0; k < 2; k++)
         for (int i = 0; i < 2; i++)
             if ((cia[k].reg[14 + i] & 1) && cia[k].zero[i] < n) n = cia[k].zero[i];
-    u_next = n << ESHIFT;
+    u_next = n > tick0 ? time0 + (n - tick0) * per : u_time;
 }
 
 static double host_now(void)
@@ -547,6 +571,23 @@ static double host_now(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+}
+
+/* the processor's speed: four fifths of what the host is seen to do in the
+ * slices between two calls in which the processor never stops. in, out: the
+ * host's time as the call starts and ends */
+static void speed(double in, double out)
+{
+    static double left = -1, used;
+    static uint64_t b0, i0, done;
+    if (left >= 0 && u_idle == i0) { done += u_time - b0; used += in - left; }
+    left = out; b0 = u_time; i0 = u_idle;
+    if (done < 4000000 || used <= 0) return;
+    double p = (double)done / used * 0.8 / ECLOCK;
+    p = p < 32 ? 32 : p > 2000 ? 2000 : p;
+    done = 0; used = 0;
+    tick0 = NOW(); time0 = u_time;
+    per = (unsigned)((per + p) / 2);
 }
 
 void u_events(void)
@@ -561,15 +602,23 @@ void u_events(void)
         cia[1].tod = (cia[1].tod + 313) & 0xFFFFFF;
         intreq |= I_VERTB;
     }
+    if (now >= disp_at) {
+        u_disp_frame(now % (2 * FRAME) >= FRAME, dmacon);
+        disp_at = vbl_at + FRAME / 4;
+    }
     if (now >= poll_at) {
         poll_at = now + ECLOCK / 1000;
         ser_poll();
+        key_poll(now);
         if (out_dirty) { fflush(stdout); out_dirty = 0; }
         if (limit && now >= limit) u_stop = 4;
         if (!fast) {
             double t = (double)now / ECLOCK, h = host_now();
             if (base < 0 || h - base > t + 0.2) base = h - t;       /* the host is slower: no race afterwards */
-            else if (t - (h - base) > 0.002) usleep((useconds_t)((t - (h - base)) * 1e6));
+            else if (t - (h - base) > 0.002) {
+                usleep((useconds_t)((t - (h - base)) * 1e6));
+                speed(h, host_now());
+            } else speed(h, h);
         }
     }
     irq_update();
@@ -657,9 +706,11 @@ static int boot(const uint8_t *k, size_t n, uint32_t howto)
     for (int i = 0; i < 2; i++) cia[i].latch[0] = cia[i].latch[1] = cia[i].count[0] = cia[i].count[1] = 0xFFFF;
     intena = intreq = dmacon = adkcon = 0;
     u_ipl = 0;
+    key_at = 0;
+    u_disp_reset();
     ide.ctl = 0;
     ide_reset();
-    uint32_t d[8] = { u_fast_size, U_CHIP, 0, 1 << 3 /* serial console */, ECLOCK,
+    uint32_t d[8] = { u_fast_size, U_CHIP, 0, u_disp_on() ? 1 /* AGA */ : 1 << 3 /* serial console */, ECLOCK,
                       4000u << 16 | 0x37 /* A4000, 68030, 68882 */, 0, howto };
     uint32_t a[8] = { U_FAST, 0, 0, 0, 0, 0, 0, U_FAST + entry };
     u_cpu_start(d, a, U_FAST + entry);
@@ -669,18 +720,19 @@ static int boot(const uint8_t *k, size_t n, uint32_t howto)
 
 static int unix_usage(void)
 {
-    fprintf(stderr, "usage: ami68x --netbsd <kernel> [<disk image> [<disk image>]] [-m <MB>] [-s] [-a]\n");
+    fprintf(stderr, "usage: ami68x --netbsd <kernel> [<disk image> [<disk image>]] [-m <MB>] [-g] [-s] [-a]\n");
     return 10;
 }
 
 int unix_run(int argc, char **argv)
 {
-    int it = host_italian(), nd = 0;
+    int it = host_italian(), nd = 0, graphic = 0;
     uint32_t mb = 64, howto = 0;
     const char *kernel = NULL, *e;
     ide.d[0].fd = ide.d[1].fd = -1;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "-m") && i + 1 < argc) mb = (uint32_t)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-g")) graphic = 1;
         else if (!strcmp(argv[i], "-s")) howto |= 2;            /* RB_SINGLE */
         else if (!strcmp(argv[i], "-a")) howto |= 1;            /* RB_ASKNAME */
         else if (argv[i][0] == '-' || (kernel && nd == 2)) return unix_usage();
@@ -710,6 +762,10 @@ int unix_run(int argc, char **argv)
     u_ram = malloc((size_t)U_CHIP + u_fast_size);
     if (!u_ram) { fprintf(stderr, "ami68x: out of memory\n"); return 20; }
     u_cpu_init();
+    if (graphic && !u_disp_open(custom)) {
+        fprintf(stderr, it ? "ami68x: non riesco ad aprire la finestra\n" : "ami68x: cannot open the window\n");
+        return 20;
+    }
     if (!k || !boot(k, n, howto)) {
         fprintf(stderr, it ? "ami68x: %s non è un kernel NetBSD/amiga (ELF per 68k)\n" : "ami68x: %s is not a NetBSD/amiga kernel (ELF for the 68k)\n", kernel);
         return 10;
@@ -736,6 +792,7 @@ int unix_run(int argc, char **argv)
     console_restore();
     if (u_trace || u_stop == 2 || getenv("AMI68X_UNIXSTATS")) {
         fprintf(stderr, "\nami68x: %.1f s of Amiga time in %.1f s\n", (double)NOW() / ECLOCK, secs);
+        fprintf(stderr, "ami68x: %.1f million instructions, %u a tick\n", (double)(u_time - u_idle) / 1e6, per);
         u_cpu_dump();
     }
     return u_stop == 2 ? 20 : 0;

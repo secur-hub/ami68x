@@ -2,7 +2,8 @@
  * emulated Amiga 4000 with a 68030, its MMU and a 68882, no AmigaOS and no
  * Kickstart. Nothing here is used by the Workbench or by WHDLoad.
  *   unix_cpu.c   the 68030: address translation, bus errors, run loop
- *   unix_hw.c    the machine: chips, clock, serial port, IDE disks, loader */
+ *   unix_hw.c    the machine: chips, clock, serial port, IDE disks, loader
+ *   unix_disp.c  its screen, keyboard and mouse, in a window (-g) */
 #ifndef AMI_UNIX_H
 #define AMI_UNIX_H
 
@@ -29,6 +30,7 @@ void u_cpu_run(void);                   /* until u_stop */
 void u_cpu_dump(void);
 extern uint64_t u_time;                 /* instructions run: the machine's clock */
 extern uint64_t u_next;                 /* u_events() is due at this time */
+extern uint64_t u_idle;                 /* the part of u_time skipped, the processor stopped */
 extern int u_ipl;                       /* the interrupt level the chips ask for */
 extern int u_stop;
 extern int u_trace;                     /* AMI68X_UNIXTRACE */
@@ -37,7 +39,18 @@ extern int u_trace;                     /* AMI68X_UNIXTRACE */
 int u_io_read(uint32_t pa, int sz, uint32_t *v);
 int u_io_write(uint32_t pa, int sz, uint32_t v);
 void u_events(void);
+uint64_t u_eclock(void);                /* the machine's time in E clocks */
 uint8_t *gunzip(const uint8_t *in, size_t n, size_t *len);      /* whd_vfs.c */
 int unix_run(int argc, char **argv);    /* ami68x --netbsd ... */
+
+/* unix_disp.c */
+int u_disp_open(uint16_t *custom);      /* the chips' registers, by word; 0 = no window */
+int u_disp_on(void);
+void u_disp_reset(void);
+void u_disp_reg(uint32_t r, uint16_t v);
+void u_disp_frame(int lof, uint16_t dmacon);
+int u_disp_key(void);
+uint16_t u_disp_mouse(void);            /* JOY0DAT */
+int u_disp_buttons(void);               /* 1 left, 2 right, 4 middle */
 
 #endif

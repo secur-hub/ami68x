@@ -2,6 +2,26 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.37
+
+### Italiano
+
+Novità sperimentale:
+- **NetBSD/amiga completo, con lo schermo e il server X**: `ami68x --netbsd netbsd-WSCONS.gz <disco> -g` apre lo schermo dell'Amiga in una finestra (640×400, 256 colori), con tastiera e mouse; `startx` avvia le finestre. F11 lascia il mouse, F12 mette a schermo intero. I tasti della tastiera vera scrivono il loro carattere, lettere accentate escluse.
+- NetBSD: provata l'installazione di tutti i set di NetBSD 11.1, compilatore C e X compresi, su un disco da 2 GB. Istruzioni e limiti nel README. I file di NetBSD vanno scaricati a parte.
+- NetBSD: la macchina va veloce quanto il PC permette, con l'orologio giusto; prima la velocità era fissa.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Experimental:
+- **The complete NetBSD/amiga, with its screen and the X server**: `ami68x --netbsd netbsd-WSCONS.gz <disk> -g` opens the Amiga's screen in a window (640×400, 256 colours), with keyboard and mouse; `startx` starts the windows. F11 lets the mouse go, F12 is full screen. The real keyboard's keys type their own character, except accented letters.
+- NetBSD: installing all the sets of NetBSD 11.1, C compiler and X included, was tried on a 2 GB disk. Instructions and limits in the README. NetBSD's files are downloaded separately.
+- NetBSD: the machine runs as fast as the PC allows, with the right clock; its speed used to be fixed.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.36
 
 ### Italiano

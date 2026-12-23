@@ -42,6 +42,7 @@ int disp_present_rgb(disp_t *d, const uint32_t *p, int w, int h) { (void)d; (voi
 int disp_save_bmp_rgb(const char *p, const uint32_t *x, int w, int h) { (void)p; (void)x; (void)w; (void)h; return 0; }
 int disp_joy(void) { return 0; }
 int disp_vsync(disp_t *d) { (void)d; return 0; }
+int disp_scaled(disp_t *d) { (void)d; return 0; }
 int disp_refresh(disp_t *d) { (void)d; return 0; }
 int disp_fullscreen(disp_t *d, int on, int hz) { (void)d; (void)on; (void)hz; return 0; }
 int disp_is_fullscreen(disp_t *d) { (void)d; return 0; }

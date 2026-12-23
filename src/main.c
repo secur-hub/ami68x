@@ -260,10 +260,11 @@ static void usage(void)
         "  checks a WHDLoad Slave and prints what it asks for (memory, keys,\n"
         "  Kickstart, configuration); nothing of it is run\n"
         "\n"
-        "       ami68x --netbsd <kernel> [disk image [disk image]] [-m <MB>] [-s] [-a]\n"
+        "       ami68x --netbsd <kernel> [disk image [disk image]] [-m <MB>] [-g] [-s] [-a]\n"
         "  starts NetBSD/amiga (experimental) on an Amiga 4000 of its own, with a\n"
         "  68030, its MMU and IDE disks; the console is this terminal, Ctrl+] leaves\n"
-        "  (-m: memory, default 64; -s: single user; -a: asks for the root disk)\n");
+        "  (-m: memory, default 64; -g: the Amiga's screen in a window, with keyboard\n"
+        "  and mouse; -s: single user; -a: asks for the root disk)\n");
     exit(10);
 }
 

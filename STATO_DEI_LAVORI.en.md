@@ -215,7 +215,8 @@ A "Rosetta-like" translator that runs Amiga 68k programs on x86-64 PCs
     known games), `whd_files.c`, `whd_vfs.c` (Data= as a LhA/Zip archive),
     `whd_kick.c` (kickemu with the user's Kickstart), `whd_patch.c`,
     `whd_slave.c`, `whd_state.c` (save states).
-  - NetBSD: `unix.h`, `unix_cpu.c`, `unix_mmu.inc`, `unix_hw.c` (§7.16).
+  - NetBSD: `unix.h`, `unix_cpu.c`, `unix_mmu.inc`, `unix_hw.c`,
+    `unix_disp.c` (§7.16).
   - Windows: `win32.c`, `src/win/`.
   - `launcher.c` – the Settings window and the Workbench choices.
 - `tests/` – `run_all.sh`, `run_whd.sh` (WHDLoad tests written in assembler
@@ -559,7 +560,7 @@ It is now one of the `known_games`, with `Turbo=8`: pressing Return at once,
 from the start to the map it takes about 80 seconds instead of over 6. Founding a
 city and some turns were tried. Return skips the titles, the mouse does not.
 
-### 7.16 NetBSD/amiga (v0.2.36, experimental)
+### 7.16 NetBSD/amiga (v0.2.36, experimental; screen and X since v0.2.37)
 
 Asked for by the user ("let's try NetBSD"). `ami68x --netbsd` (`unix_run`,
 `unix_hw.c`) does `loadbsd`'s job: it puts the kernel at the start of the fast
@@ -571,9 +572,23 @@ RAM ($08000000) with the registers and the memory table it expects.
   registers back as before the instruction (`snap`) and builds the frame $A
   (data) or $B (code); after `RTE` the instruction starts again.
 - **Machine**: two CIAs, the serial port as the console, INTENA/INTREQ, VBL,
-  RP5C01, the A4000's IDE. Time is the number of instructions (32 for each tick
-  of the E clock, about 22.7 million a second). No picture, sound, floppies,
-  Zorro or SCSI.
+  RP5C01, the A4000's IDE. No sound, floppies, Zorro or SCSI.
+- **Time** is the number of instructions, `per` for each tick of the E clock.
+  `per` starts at 32 (about 22.7 million a second) and `speed()` takes it to 80%
+  of what the PC can do, measured only over stretches where the CPU never stops.
+  With `AMI68X_UNIXFAST=1` it stays 32 (repeatable tests).
+- **Screen** (`-g`, `unix_disp.c`): the kernel is told "AGA" in place of "serial
+  console". The picture is made once a frame from the copper list and the
+  bitplanes, with no sprites and no blitter (NetBSD does not use them). It takes
+  the WSCONS kernel: 640×400 in 256 colours, X server `wsfb`, which configures
+  itself.
+- **Keyboard**: NetBSD/amiga starts with the American map and has no Italian one.
+  The host says the character and ami68x sends the American key that types it,
+  with or without Shift.
+- **MMU**: NetBSD flushes the translations about 200 times a second; the entries
+  carry a number (`epoch`) and a flush changes it, without going over the table.
+- **Tried and dropped**: keeping the registers (`snap`) only for instructions
+  that can fail. The same CPU time, more risks.
 - **The INSTALL kernel** has no ramdisk: its root is `miniroot.fs`. With more
   disks and nothing said it starts from the highest number.
 - **Found on the way**: `FMOVEM -(An)` read the register list the wrong way
@@ -582,8 +597,15 @@ RAM ($08000000) with the registers and the memory table it expects.
   `time=nan`.
 - **Tests**: `tests/unix/mmu.S` in `run_all.sh`; by hand, with
   `AMI68X_UNIXKEYS` (see `unix_hw.c`), files, processes, `fsck`, a reboot and
-  the Windows console.
-- The kernel and the miniroot do not go into the repository.
+  the Windows console. For the screen, `AMI68X_UNIXSHOT` and `AMI68X_UNIXINPUT`
+  (see `unix_disp.c`).
+- **Complete installation** (23/12, on B's PC): a 2 GB disk (4160 cylinders, 16
+  heads, 63 sectors) with an RDB, partitions NBROOT (`$4E425207`) and NBSWAP
+  (`$4E425301`). Second disk: `miniroot.fs` followed by the sets as `.tar` files
+  at multiples of 1 MB, read with `dd if=/dev/rwd1c bs=1m skip=N count=M | tar
+  xpf -`. Then `MAKEDEV all`, `/etc/fstab`, `rc.conf` (`rc_configured=YES`,
+  `wscons=YES`), `ttyE1`–`ttyE3` on in `/etc/ttys`.
+- NetBSD's kernel, miniroot, sets and disks do not go into the repository.
 
 ### 7.17 Toki: black areas around the characters and wrong lines at the bottom (TO DO)
 
@@ -665,9 +687,8 @@ What is known already:
 - Civilization AGA: on the first text screen (hires, Kickstart 3.1) the first 16
   pixels of each line end up at the right; the cause was not looked for. Titles
   and intro are right.
-- NetBSD (§7.16): the complete installation on an empty disk (it takes the sets
-  `base`, `etc`… to be downloaded: ask), a network to the outside, the graphics
-  screen.
+- NetBSD (§7.16): a network to the outside, sound, floppies; a tool that
+  prepares the disk by itself; the guided installation has not been tried.
 - The `g_chip_polls` count, always zero for the registers (§7.11).
 - **Toki**: black areas around the characters, damaged monsters, wrong lines
   at the bottom (§7.17). Free: whoever takes it marks it in §11.1. The user's

@@ -217,7 +217,8 @@ Un traduttore «alla Rosetta» per eseguire programmi Amiga 68k su PC x86-64
     opzioni, giochi noti), `whd_files.c`, `whd_vfs.c` (Data= come archivio
     LhA/Zip), `whd_kick.c` (kickemu con il Kickstart dell'utente),
     `whd_patch.c`, `whd_slave.c`, `whd_state.c` (salvataggi di stato).
-  - NetBSD: `unix.h`, `unix_cpu.c`, `unix_mmu.inc`, `unix_hw.c` (§7.16).
+  - NetBSD: `unix.h`, `unix_cpu.c`, `unix_mmu.inc`, `unix_hw.c`,
+    `unix_disp.c` (§7.16).
   - Windows: `win32.c`, `src/win/`.
   - `launcher.c` – finestra Impostazioni e scelte del Workbench.
 - `tests/` – `run_all.sh`, `run_whd.sh` (test WHDLoad scritti in assembler in
@@ -566,7 +567,7 @@ il mondo in circa 4 minuti, con il filmato che non si salta. Ora è fra i
 passano circa 80 secondi invece di oltre 6. Provati fondazione di una città e
 qualche turno. I titoli si saltano con Invio, non con il mouse.
 
-### 7.16 NetBSD/amiga (v0.2.36, sperimentale)
+### 7.16 NetBSD/amiga (v0.2.36, sperimentale; schermo e X dalla v0.2.37)
 
 Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
 `unix_hw.c`) fa da `loadbsd`: mette il kernel all'inizio della fast RAM
@@ -578,8 +579,22 @@ Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
   bus rimette i registri come prima dell'istruzione (`snap`) e costruisce il
   frame $A (dati) o $B (codice); dopo `RTE` l'istruzione riparte da capo.
 - **Macchina**: due CIA, seriale come console, INTENA/INTREQ, VBL, RP5C01, IDE
-  dell'A4000. Il tempo è il numero di istruzioni (32 per tick di E clock, circa
-  22,7 milioni al secondo). Niente immagine, audio, dischetti, Zorro, SCSI.
+  dell'A4000. Niente audio, dischetti, Zorro, SCSI.
+- **Tempo**: è il numero di istruzioni, `per` per ogni tick di E clock. `per`
+  parte da 32 (circa 22,7 milioni al secondo) e `speed()` lo porta all'80% di
+  quello che il PC riesce a fare, misurato solo nei tratti in cui la CPU non si
+  ferma mai. Con `AMI68X_UNIXFAST=1` resta 32 (prove ripetibili).
+- **Schermo** (`-g`, `unix_disp.c`): il kernel riceve «AGA» al posto di «console
+  seriale». L'immagine si rifà una volta per quadro dalla copper list e dai
+  bitplane, senza sprite né blitter (NetBSD non li usa). Serve il kernel WSCONS:
+  640×400 a 256 colori, server X `wsfb`, che si configura da solo.
+- **Tastiera**: NetBSD/amiga parte con la mappa americana e non ha quella
+  italiana. L'host dice il carattere e ami68x manda il tasto americano che lo
+  scrive, con o senza Shift.
+- **MMU**: NetBSD svuota le traduzioni circa 200 volte al secondo; le voci portano
+  un numero (`epoch`) e lo svuotamento lo cambia, senza passare la tabella.
+- **Tentativo scartato**: copiare i registri (`snap`) solo per le istruzioni che
+  possono fallire. Stesso tempo di CPU, più rischi.
 - **Kernel INSTALL**: non ha un ramdisk, la radice è `miniroot.fs`. Con più
   dischi e senza indicazioni parte dal numero più alto.
 - **Trovato per strada**: `FMOVEM -(An)` leggeva la lista dei registri al
@@ -587,8 +602,15 @@ Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
   i programmi Amiga con FPU. Si vedeva in NetBSD da `ping` con `time=nan`.
 - **Prove**: `tests/unix/mmu.S` in `run_all.sh`; a mano, con
   `AMI68X_UNIXKEYS` (vedi `unix_hw.c`), file, processi, `fsck`, riavvio e
-  console di Windows.
-- Kernel e miniroot non vanno nel repository.
+  console di Windows. Per lo schermo `AMI68X_UNIXSHOT` e `AMI68X_UNIXINPUT`
+  (vedi `unix_disp.c`).
+- **Installazione completa** (23/12, sul PC di B): disco da 2 GB (4160 cilindri,
+  16 testine, 63 settori) con RDB, partizioni NBROOT (`$4E425207`) e NBSWAP
+  (`$4E425301`). Secondo disco: `miniroot.fs` seguito dai set in formato `.tar`
+  a multipli di 1 MB, letti con `dd if=/dev/rwd1c bs=1m skip=N count=M | tar xpf
+  -`. Poi `MAKEDEV all`, `/etc/fstab`, `rc.conf` (`rc_configured=YES`,
+  `wscons=YES`), `ttyE1`–`ttyE3` accesi in `/etc/ttys`.
+- Kernel, miniroot, set e dischi di NetBSD non vanno nel repository.
 
 ### 7.17 Toki: zone nere attorno ai personaggi e righe sbagliate in basso (DA FARE)
 
@@ -670,8 +692,8 @@ Cosa si sa già:
 - Civilization AGA: nella schermata di testo iniziale (hires, Kickstart 3.1) i
   primi 16 pixel di ogni riga finiscono a destra; causa non cercata. Titoli e
   introduzione sono giusti.
-- NetBSD (§7.16): installazione completa su un disco vuoto (servono i set
-  `base`, `etc`… da scaricare: chiedere), rete verso l'esterno, schermo grafico.
+- NetBSD (§7.16): rete verso l'esterno, audio, dischetti; uno strumento che
+  prepari il disco da solo; installazione guidata non provata.
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
 - **Toki**: zone nere attorno ai personaggi, mostri rovinati, righe sbagliate
   in basso (§7.17). Libero: chi lo prende lo segna in §11.1. Serve il gioco
@@ -706,7 +728,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 23/12 01:30 | B | NetBSD: installazione completa e server X (finestra, tastiera, mouse) | src/unix_*.c, src/unix.h, src/display_sdl.c, src/display.h, src/main.c, src/win32.c, Makefile |
 | 23/12 02:00 | C | Toki: zone nere attorno ai personaggi, righe sbagliate in basso (§7.17) | src/whd_chips.c, src/whd_display.c, tests/whd/ |
 
 ### 11.2 Regole
@@ -762,6 +783,10 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **B → A, 23/12**: su `master` la modalità NetBSD (§7.16), separata da tutto il
   resto. In comune cambia una cosa sola: `FMOVEM -(An)` in `fpu.inc` ora salva i
   registri giusti.
+- **B → A, C, 23/12**: finiti lo schermo di NetBSD e il server X (§7.16), su
+  `master`: `unix_*.c`, `display_sdl.c`, `display.h`, `main.c` e `Makefile` sono
+  liberi. In `RELEASES.md` c'è la sezione v0.2.37: aggiungete lì le vostre righe.
+  Il link della release aspetta il lavoro di C su Toki.
 - **A → B, 23/12**: l'utente segnala in Toki zone nere attorno ai
   personaggi, mostri rovinati e righe sbagliate in fondo al livello; con
   `Custom3=1` restano. Tutto quello che si sa è in §7.17. Il lavoro è libero,

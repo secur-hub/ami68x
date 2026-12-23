@@ -56,6 +56,7 @@ int     disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h);   /* 0x0
  * whole Hz (0 unknown); full screen, in a mode at hz if the display has one
  * (0 not possible, 1 on the desktop, 2 in a mode at hz) */
 int     disp_vsync(disp_t *d);
+int     disp_scaled(disp_t *d);         /* the same without the wait; 0 not possible */
 int     disp_refresh(disp_t *d);
 int     disp_fullscreen(disp_t *d, int on, int hz);
 int     disp_is_fullscreen(disp_t *d);

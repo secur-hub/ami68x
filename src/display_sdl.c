@@ -855,13 +855,13 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
  * tearing, and the program can keep time with the display; it can be resized
  * (the picture keeps its proportions, black bars around). 1 = the presents
  * wait for the vertical blank */
-int disp_vsync(disp_t *d)
+static int with_renderer(disp_t *d, Uint32 wait)
 {
     if (!d) return 0;
     if (d->ren) return d->vsync;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-    d->ren = SDL_CreateRenderer(d->win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!d->ren) d->ren = SDL_CreateRenderer(d->win, -1, SDL_RENDERER_PRESENTVSYNC);
+    d->ren = SDL_CreateRenderer(d->win, -1, SDL_RENDERER_ACCELERATED | wait);
+    if (!d->ren && wait) d->ren = SDL_CreateRenderer(d->win, -1, wait);
     if (!d->ren) d->ren = SDL_CreateRenderer(d->win, -1, 0);
     if (!d->ren) return 0;
     SDL_RendererInfo ri;
@@ -869,6 +869,9 @@ int disp_vsync(disp_t *d)
     SDL_SetWindowResizable(d->win, SDL_TRUE);
     return d->vsync;
 }
+
+int disp_vsync(disp_t *d) { return with_renderer(d, SDL_RENDERER_PRESENTVSYNC); }
+int disp_scaled(disp_t *d) { with_renderer(d, 0); return d && d->ren; }
 
 /* the display's refresh as the host gives it, in whole Hz (0: unknown) */
 int disp_refresh(disp_t *d)

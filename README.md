@@ -1219,10 +1219,37 @@ e si aspetta «The operating system has halted»; poi Ctrl+] chiude ami68x.
   riempire, poi `miniroot.fs`.
 - `-m <MB>` memoria (64 se non indicato), `-s` utente singolo, `-a` chiede il
   disco di avvio.
-- Provati: avvio, riga di comando, `vi`, dischi formattati e riempiti,
-  spegnimento e riavvio, rete interna (`lo0`). **Non ancora provata**
-  l'installazione completa. Mancano lo schermo grafico, la rete verso
-  l'esterno e i dischetti.
+- `-g` lo schermo dell'Amiga in una finestra, con tastiera e mouse (sotto).
+
+### Il sistema completo e il server X
+
+Con il kernel `binary/kernel/netbsd-WSCONS.gz` e un disco su cui NetBSD è
+installato:
+
+```
+ami68x --netbsd netbsd-WSCONS.gz netbsd.img -g -m 128
+```
+
+Lo schermo è di 640×400 punti a 256 colori. Si entra come `root`; `startx`
+avvia il server X con il gestore di finestre `ctwm` e un terminale: il menu si
+apre con il tasto sinistro sullo sfondo. Per finire, `shutdown -h now`, e
+quando appare «The operating system has halted» si chiude la finestra.
+
+- Un clic prende il mouse, F11 lo lascia; F12 o Alt+Invio, schermo intero.
+- La tastiera va lasciata americana dentro NetBSD: ami68x traduce i caratteri
+  della tastiera vera (`@ # [ ] { } | \` compresi). Le lettere accentate non
+  si possono scrivere.
+- La finestra da cui si avvia diventa la seconda porta, `tty00`.
+- La macchina va veloce quanto il PC permette, con l'orologio giusto. Su un
+  portatile con un Core i3-1005G1: circa 40 secondi per arrivare a `login:`,
+  poi uno o due minuti perché `startx` mostri le finestre. Il primo avvio dura alcuni
+  minuti in più, perché NetBSD prepara l'elenco dei caratteri.
+- **Installazione**: provata con tutti i set di NetBSD 11.1, compilatore e X
+  compresi (circa 820 MB su un disco da 2 GB), scompattandoli a mano dalla riga
+  di comando del miniroot. Il programma di installazione guidata non è stato
+  provato. Il disco deve avere la tabella delle partizioni dell'Amiga (RDB).
+- Provati: avvio e spegnimento, `cc`, X con terminale, menu, tastiera e mouse,
+  rete interna (`lo0`). Mancano la rete verso l'esterno, l'audio e i dischetti.
 
 ## Perché non come WinUAE
 
@@ -1617,6 +1644,7 @@ src/whd_kick.c       WHDLoad: kickemu, il Kickstart dell'utente all'indirizzo de
 src/unix_cpu.c       NetBSD: 68030 con MMU (cpu.c compilato una seconda volta), errori di bus
 src/unix_mmu.inc     NetBSD: PMOVE, PTEST, PFLUSH, MOVES
 src/unix_hw.c        NetBSD: chip, orologio, seriale, IDE, caricatore del kernel
+src/unix_disp.c      NetBSD: schermo, tastiera e mouse (-g)
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/chip_host.c      CIA, JOYxDAT e POTGOR fuori da WHDLoad, sull'input dell'host
 src/lowlevel.c       lowlevel.library nativa (ReadJoyPort, GetKey, ElapsedTime)
