@@ -161,9 +161,8 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Stato attuale: pubblicate fino alla **v0.2.35** (zip Windows e macOS
-  allegati). Le prossime correzioni vanno in una nuova sezione **v0.2.36** di
-  `RELEASES.md`.
+- Stato attuale: pubblicate fino alla **v0.2.36**. Le prossime correzioni vanno
+  nella sezione **v0.2.37** di `RELEASES.md`.
 - Se una release resta senza zip, guarda i workflow in Actions: la causa
   più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
   jobs») lo fa l'utente, perché allega file alla release.
