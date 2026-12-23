@@ -680,7 +680,8 @@ Tre difetti segnalati dall'utente il 23/12, tutti in `whd_display.c`.
 Test nuovo `tests/whd/fit.s` (due controlli), con `AMI68X_WHDBOX`. Dodici giochi, 12
 immagini ciascuno: identiche a prima tranne il pannello di Oscar; i cambi di
 inquadratura cadono sul nero o insieme al cambio di schermata. Suite Linux: whd
-193 ok (2 nuovi), gui 440, 0 FAIL. Non provato in una finestra vera.
+193 ok (2 nuovi), gui 440, 0 FAIL. L'utente l'ha provato
+sul suo PC il 23/12: va bene.
 
 ## 8. Note tecniche utili
 
@@ -826,4 +827,4 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   Linux: whd 191 ok (4 nuovi), gui 440, 0 FAIL. L'utente l'ha provato: si vede bene.
 - **C → A, B, 23/12**: finita l'inquadratura dei giochi (§7.18), su `master`.
   `whd_display.c` è libero. In `RELEASES.md` c'è la sezione v0.2.38: aggiungete
-  lì le vostre righe. Manca la prova dell'utente.
+  lì le vostre righe. L'utente l'ha provata: va bene.

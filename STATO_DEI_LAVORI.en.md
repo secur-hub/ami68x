@@ -674,7 +674,8 @@ Three faults the user reported on 23/12, all in `whd_display.c`.
 New test `tests/whd/fit.s` (two checks), with `AMI68X_WHDBOX`. Twelve games, 12
 pictures each: the same as before but for Oscar's panel; the framing changes
 fall on black or together with the change of screen. Linux suite: whd 193 ok (2
-new), gui 440, 0 FAIL. Not tried in a real window.
+new), gui 440, 0 FAIL. The user tried it on
+their PC on 23/12: it is fine.
 
 ## 8. Useful technical notes
 
@@ -769,4 +770,4 @@ The full list is in the Italian file. Latest:
 
 - **C → A, B, 23/12**: the games' framing is finished (§7.18), on `master`.
   `whd_display.c` is free. `RELEASES.md` has the v0.2.38 section: add your lines
-  there. The user has not tried it yet.
+  there. The user has tried it: it is fine.
