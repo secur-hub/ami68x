@@ -29,6 +29,9 @@ int host_spawn_self(const char *const *args, int n, const char *cwd);
  * ended (*code = its exit code), 0 while it runs */
 int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t *h);
 int host_spawn_ended(intptr_t h, int *code);
+/* the file path (made if need be) held for this ami68x alone until it ends,
+ * however it ends: 0 = another one holds it. 1 also where it cannot be held */
+int host_hold_file(const char *path);
 /* a host directory and everything in it removed */
 void host_rm_tree(const char *path);
 /* the Amiga protection bits (fib_Protection) kept with a host file, which

@@ -13,9 +13,9 @@ for d in "$V" "$T" "$N"; do
 done
 W=$(mktemp -d)
 R=$PWD
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/magico.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/risoluzione.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/magico.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/ramdue.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/risoluzione.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu magico gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi risoluzione pittura temi richiesta vista mezzetinte protezione; do
+for p in finestra schermo menu magico gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco ramdue sudisco eco comandi volumi colori sfondi risoluzione pittura temi richiesta vista mezzetinte protezione; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >vc.log 2>&1 || { echo "FAIL: vc $p"; cat vc.log; exit 1; }
 done
@@ -728,6 +728,27 @@ if echo "$out" | grep -q "senza gestore"; then echo "FAIL  volumi: un volume sen
 out=$(cd auto && timeout 60 "$A" -n -M DF0=Avvio.adf DF0:c/volumi 2>&1)
 if echo "$out" | grep -qF "DF1: vuoto" && ! echo "$out" | grep -qF "volume: Giochi"; then echo "ok    volumi -n: nessun disco in piu'"
 else echo "FAIL  volumi -n"; echo "$out"; status=1; fi
+
+# two disks started together: a RAM: each, and the second does not empty the
+# first's; a third start, once they have ended, takes the first's again, empty
+mkdir -p due/tmp
+echo "SYS:ramdue" > due/avvio
+for n in primo secondo terzo; do
+    echo $n > due/nome
+    python3 "$MK" due/$n.hdf -n $n --size 2097152 ramdue due/avvio=S/Startup-Sequence due/nome=nome >/dev/null || { echo "FAIL: mkadf $n"; status=1; }
+done
+(cd due && TMPDIR="$W/due/tmp" timeout 40 "$A" -n -M DH0=primo.hdf DH0: > primo.txt 2>&1) &
+for i in $(seq 1 100); do [ -s due/pronto ] && break; sleep 0.1; done
+(cd due && TMPDIR="$W/due/tmp" timeout 20 "$A" -n -M DH0=secondo.hdf DH0: > secondo.txt 2>&1)
+echo via > due/via
+wait
+(cd due && TMPDIR="$W/due/tmp" timeout 20 "$A" -n -M DH0=terzo.hdf DH0: > terzo.txt 2>&1)
+out=$(cat due/primo.txt due/secondo.txt due/terzo.txt; cd due/tmp && ls -d ami68x-ram-*-boot* | grep -v lock | sed 's/ami68x-ram-[0-9]*/cartella/')
+for e in "primo: RAM: vuota" "secondo: RAM: vuota" "secondo: ritrovo: secondo" "primo: aspettato: si" "primo: ritrovo: primo" \
+         "terzo: RAM: vuota" "cartella-boot-2"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    ramdue: $e"; else echo "FAIL  ramdue: expected \"$e\""; echo "$out"; status=1; fi
+done
+if echo "$out" | grep -qF "cartella-boot-3"; then echo "FAIL  ramdue: la prima cartella non e' tornata libera"; status=1; else echo "ok    ramdue: la prima cartella torna libera"; fi
 
 # the AmigaDOS 'd' protection bit on a host file: kept beside the file
 # (extended attribute or NTFS stream); skipped where the filesystem has none

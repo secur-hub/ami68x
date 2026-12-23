@@ -1448,7 +1448,9 @@ C:\Amiga> ami68x -A LIBS=C:\Amiga\libs program
 C:\Amiga> ami68x --whdload C:\Games\OscarAGA\OscarAGA.Slave
 ```
 
-RAM: lives in the Windows temporary folder (`%TEMP%\ami68x-ram-0`), ENV: and the
+RAM: lives in the Windows temporary folder (`%TEMP%\ami68x-ram-0`; when starting
+from a disk `ami68x-ram-0-boot`, empty at every start, and with several ami68x
+open together one each: `-boot-2`, `-boot-3`...), ENV: and the
 volume icons in `%USERPROFILE%\.ami68x`. Building it from Linux requires
 mingw-w64 (`gcc-mingw-w64-x86-64`) and the SDL2 mingw package
 (`SDL2-devel-2.x-mingw.tar.gz` from github.com/libsdl-org/SDL/releases):

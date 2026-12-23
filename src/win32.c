@@ -63,6 +63,13 @@ static int spawn(const char *const *args, int n, const char *cwd, HANDLE *proc)
 
 int host_spawn_self(const char *const *args, int n, const char *cwd) { return spawn(args, n, cwd, NULL); }
 
+int host_hold_file(const char *path)
+{
+    /* shared with nobody, and never closed: Windows does it at the end */
+    HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    return h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION;
+}
+
 int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t *h)
 {
     HANDLE p = NULL;

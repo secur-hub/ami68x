@@ -1449,7 +1449,9 @@ C:\Amiga> ami68x -A LIBS=C:\Amiga\libs programma
 C:\Amiga> ami68x --whdload C:\Giochi\OscarAGA\OscarAGA.Slave
 ```
 
-RAM: sta nella cartella temporanea di Windows (`%TEMP%\ami68x-ram-0`), ENV: e le
+RAM: sta nella cartella temporanea di Windows (`%TEMP%\ami68x-ram-0`; avviando da
+un disco `ami68x-ram-0-boot`, vuota a ogni avvio, e con più ami68x aperti insieme
+una ciascuno: `-boot-2`, `-boot-3`...), ENV: e le
 icone dei volumi in `%USERPROFILE%\.ami68x`. Per compilarlo da Linux servono
 mingw-w64 (`gcc-mingw-w64-x86-64`) e il pacchetto mingw di SDL2
 (`SDL2-devel-2.x-mingw.tar.gz` da github.com/libsdl-org/SDL/releases):

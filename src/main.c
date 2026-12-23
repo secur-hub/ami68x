@@ -326,6 +326,21 @@ static void empty_dir(const char *p)
     closedir(d);
 }
 
+/* the RAM: of a disk that boots is emptied at the start: not while another
+ * ami68x has it as its own, then the next one (p-2, p-3...). The programs
+ * run without a disk share theirs, which is never emptied */
+static void ram_own(char *p, size_t max)
+{
+    size_t n = strlen(p);
+    char lock[PATH_MAX + 8];
+    for (int k = 1; k < 100; k++) {
+        if (k > 1) snprintf(p + n, max - n, "-%d", k);
+        snprintf(lock, sizeof lock, "%s.lock", p);
+        if (host_hold_file(lock)) return;
+    }
+    snprintf(p + n, max - n, "-p%ld", (long)getpid());
+}
+
 /* ami68x -X archive dir: every member of an LhA archive into dir. An
    Aminet .run (an executable that extracts itself) holds the archive after
    its code: the first header found that reads as one is taken. */
@@ -468,6 +483,7 @@ int main(int argc, char **argv)
     size_t pl = strlen(prog);
     int disk_boot = on_device && pl && prog[pl - 1] == ':';   /* ami68x -M DH0=wb.hdf DH0: */
     snprintf(tmp, sizeof tmp, "%s/ami68x-ram-%u%s", td && *td ? td : "/tmp", (unsigned)getuid(), disk_boot ? "-boot" : "");
+    if (disk_boot) ram_own(tmp, sizeof tmp);
     mkdirs(tmp);
     if (disk_boot) empty_dir(tmp);                /* a fresh RAM:, as after a reset */
     dos_add_assign("RAM", tmp);

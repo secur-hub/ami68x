@@ -1,6 +1,10 @@
 #include "util.h"
 #ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 #include <time.h>
 #include <stdarg.h>
@@ -204,6 +208,15 @@ static pid_t spawn(const char *const *args, int n, const char *cwd, int detach)
 int host_spawn_self(const char *const *args, int n, const char *cwd)
 {
     return spawn(args, n, cwd, 1) > 0 ? 0 : -1;
+}
+
+int host_hold_file(const char *path)
+{
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) == 0) return 1;      /* fd stays open: the lock is its */
+    int busy = errno == EWOULDBLOCK;
+    close(fd);
+    return !busy;
 }
 
 int host_spawn_self_h(const char *const *args, int n, const char *cwd, intptr_t *h)
