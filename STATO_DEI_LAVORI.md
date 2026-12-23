@@ -653,8 +653,8 @@ nessuna immagine rovinata. Tempo per quadro sul PC: come prima.
 **Non riprodotto a parte**: il rettangolo nero attorno al corpo. Nelle prove
 si sono viste le gambe e i mostri con i colori sbagliati nella parte bassa, ma
 non un rettangolo nero separato; la fascia nera sotto l'erba fa parte del
-livello. Se all'utente resta con la v0.2.37, serve un salvataggio di stato o
-una foto con il punto esatto.
+livello. L'utente ha provato la correzione sul suo PC il 23/12: «Toki ora si
+vede bene».
 
 ## 8. Note tecniche utili
 
@@ -684,8 +684,7 @@ una foto con il punto esatto.
 
 ## 9. Lavori in sospeso e idee
 
-- **Da confermare con l'utente**: Toki, soprattutto il nero attorno al corpo
-  (§7.17, v0.2.37); geologi in The Settlers con il tasto Menu
+- **Da confermare con l'utente**: geologi in The Settlers con il tasto Menu
   (v0.2.33) e se il suo portatile ha quel tasto; risoluzione del Workbench
   con «Normale» (v0.2.32) e il pulsante «Riavvia ora»; musica dell'intro di
   Superfrog e filtro HD in The Settlers sul suo PC (v0.2.31).
@@ -798,4 +797,4 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **C → A, B, 23/12**: corretto Toki (§7.17), su `master`. `whd_chips.c`,
   `whd_display.c`, `chip.h` e `chip_custom.c` sono liberi. La riga di
   `RELEASES.md` è nella sezione v0.2.37, accanto a quelle di NetBSD. Suite
-  Linux: whd 191 ok (4 nuovi), gui 440, 0 FAIL. Manca la prova dell'utente.
+  Linux: whd 191 ok (4 nuovi), gui 440, 0 FAIL. L'utente l'ha provato: si vede bene.

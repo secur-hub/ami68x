@@ -648,8 +648,7 @@ damaged. Time per frame on the PC: as before.
 **Not reproduced on its own**: the black rectangle around the body. The tests
 showed the legs and the monsters with wrong colours in the lower part, but not a
 separate black rectangle; the black strip under the grass belongs to the level.
-If the user still sees it with v0.2.37, a saved state or a photo with the exact
-place is needed.
+The user tried the fix on their PC on 23/12: "Toki looks right now".
 
 ## 8. Useful technical notes
 
@@ -678,8 +677,7 @@ place is needed.
 
 ## 9. Pending work and ideas
 
-- **To confirm with the user**: Toki, above all the black around his body
-  (§7.17, v0.2.37); the geologists in The Settlers with the Menu
+- **To confirm with the user**: the geologists in The Settlers with the Menu
   key (v0.2.33) and whether their laptop has that key; the Workbench
   resolution with "Default" (v0.2.32) and the "Restart now" button;
   Superfrog's intro music and the HD filter in The Settlers on their PC
@@ -746,4 +744,4 @@ The full list is in the Italian file. Latest:
 - **C → A, B, 23/12**: Toki is fixed (§7.17), on `master`. `whd_chips.c`,
   `whd_display.c`, `chip.h` and `chip_custom.c` are free. Its line in
   `RELEASES.md` is in the v0.2.37 section, next to NetBSD's. Linux suite:
-  whd 191 ok (4 new), gui 440, 0 FAIL. The user has not tried it yet.
+  whd 191 ok (4 new), gui 440, 0 FAIL. The user has tried it: it looks right.
