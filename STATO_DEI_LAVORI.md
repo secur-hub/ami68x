@@ -819,6 +819,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
+| 23/12 18:35 | C | Filtro «Ultra» sulla scheda grafica (Windows, Direct3D 11), sul branch `prova-ultra` | `src/display_sdl.c`, `display.h`, `whd_display.c`, `whd_resload.c`, `launcher.c`, `Makefile`, nuovi `src/gpu_*`, `src/ultra/` |
 
 ### 11.2 Regole
 
