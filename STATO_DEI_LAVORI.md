@@ -731,6 +731,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
+| 23/12 10:20 | C | Formato pieno: assestamento a inizio livello, striscia nera in Toki; pannello di Oscar spostato | src/whd_display.c, tests/whd/ |
 
 ### 11.2 Regole
 
