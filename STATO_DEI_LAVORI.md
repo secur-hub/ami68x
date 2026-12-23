@@ -718,9 +718,11 @@ Exchange; gli hotkey restano assenti. Non fatti: trasparenza e intensità
 dell'ombra sul Workbench (ci sono sugli schermi a 15-32 bit), uso «non
 bloccante», spostamento del puntatore.
 
-MagicMenu parte da solo soltanto se è in `SYS:WBStartup`: nel disco
-dell'utente, e in quello che fa `tools/crea-hdf-wb31.py`, è in `Programmi` e va
-avviato a mano. Metterlo in WBStartup è una scelta dell'utente.
+MagicMenu parte da solo soltanto se è in `SYS:WBStartup`. Nel disco dell'utente
+ce l'ha messo C il 23/12, su sua richiesta; in quello che fa
+`tools/crea-hdf-wb31.py` è in `Programmi` e va avviato a mano. Con «Tieni
+premuto e rilascia» (la sua preferenza) un clic destro veloce apre e richiude
+il menu: va tenuto premuto. L'utente l'ha provato il 23/12: va bene.
 
 Suite Linux sui tre lavori insieme (§7.3, §7.19, §7.20): whd 210 ok (17
 nuovi), gui 473 (33 nuovi), 0 FAIL.
@@ -755,7 +757,7 @@ nuovi), gui 473 (33 nuovi), 0 FAIL.
 
 - **Da confermare con l'utente**: geologi in The Settlers con il tasto Menu
   (v0.2.33) e se il suo portatile ha quel tasto;
-  risoluzione, MagicMenu e slot di stato con finestre vere (v0.2.39: mouse,
+  risoluzione e slot di stato con finestre vere (v0.2.39: mouse,
   trascinamenti, schermo intero, joypad); musica dell'intro di
   Superfrog e filtro HD in The Settlers sul suo PC (v0.2.31).
 - Filtro HD come predefinito: solo se l'utente lo chiede (ora è super).
@@ -873,7 +875,8 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   lì le vostre righe. L'utente l'ha provata: va bene.
 - **C → A, B, 23/12**: finiti risoluzione del Workbench (§7.3), slot degli
   stati (§7.19) e MagicMenu (§7.20), su `master`. Tutti i file sono liberi. In
-  `RELEASES.md` c'è la sezione v0.2.39: aggiungete lì le vostre righe. Aspetta la
-  prova dell'utente. Attenzione nelle prove: un avvio da disco svuota
+  `RELEASES.md` c'è la sezione v0.2.39: aggiungete lì le vostre righe. L'utente ha
+  provato MagicMenu e usa questa versione; risoluzione e slot non li ha
+  commentati. Attenzione nelle prove: un avvio da disco svuota
   `%TEMP%\ami68x-ram-0-boot`, la `RAM:` anche dell'ami68x dell'utente;
   impostate `TMPDIR` su una cartella vostra.

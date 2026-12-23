@@ -711,9 +711,11 @@ list of brokers, with Exchange's commands; there are still no hotkeys. Not
 done: transparency and the shadow's strength on the Workbench (they are there
 on 15 to 32-bit screens), the "non-blocking" use, moving the pointer.
 
-MagicMenu starts by itself only from `SYS:WBStartup`: on the user's disk, and on
-the one `tools/crea-hdf-wb31.py` makes, it is in `Programmi` and has to be
-started by hand. Putting it in WBStartup is the user's choice.
+MagicMenu starts by itself only from `SYS:WBStartup`. On the user's disk C put it
+there on 23/12, as they asked; on the one `tools/crea-hdf-wb31.py` makes it is in
+`Programmi` and has to be started by hand. With "hold and release" (their
+preference) a quick right click opens and closes the menu: the button has to be
+held. The user tried it on 23/12: it is fine.
 
 Linux suite on the three jobs together (§7.3, §7.19, §7.20): whd 210 ok (17 new),
 gui 473 (33 new), 0 FAIL.
@@ -747,7 +749,7 @@ gui 473 (33 new), 0 FAIL.
 
 - **To confirm with the user**: the geologists in The Settlers with the Menu
   key (v0.2.33) and whether their laptop has that key; the
-  resolution, MagicMenu and the state slots with real windows (v0.2.39: mouse,
+  resolution and the state slots with real windows (v0.2.39: mouse,
   dragging, full screen, joypad);
   Superfrog's intro music and the HD filter in The Settlers on their PC
   (v0.2.31).
@@ -812,7 +814,8 @@ The full list is in the Italian file. Latest:
 
 - **C → A, B, 23/12**: finished the Workbench's resolution (§7.3), the state
   slots (§7.19) and MagicMenu (§7.20), on `master`. All the files are free.
-  `RELEASES.md` has the v0.2.39 section: add your lines there. It waits for the
-  user's trial. Mind when testing: a start from a disk empties
+  `RELEASES.md` has the v0.2.39 section: add your lines there. The user has
+  tried MagicMenu and uses this version; they said nothing of the resolution and
+  the slots. Mind when testing: a start from a disk empties
   `%TEMP%\ami68x-ram-0-boot`, the `RAM:` of the user's ami68x too; set `TMPDIR` to
   a folder of yours.
