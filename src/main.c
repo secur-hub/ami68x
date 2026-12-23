@@ -9,6 +9,7 @@
 #include "lha.h"
 #include "whd.h"
 #include "launcher.h"
+#include "unix.h"
 #include "chip.h"
 #include <signal.h>
 #include <strings.h>
@@ -257,7 +258,12 @@ static void usage(void)
         "       ami68x --whdinfo <file.slave>\n"
         "       ami68x --whdload <file.slave>|<icon.info> [Data=<dir>] [Custom1=<n>...] [WHDLoad options]\n"
         "  checks a WHDLoad Slave and prints what it asks for (memory, keys,\n"
-        "  Kickstart, configuration); nothing of it is run\n");
+        "  Kickstart, configuration); nothing of it is run\n"
+        "\n"
+        "       ami68x --netbsd <kernel> [disk image [disk image]] [-m <MB>] [-s] [-a]\n"
+        "  starts NetBSD/amiga (experimental) on an Amiga 4000 of its own, with a\n"
+        "  68030, its MMU and IDE disks; the console is this terminal, Ctrl+] leaves\n"
+        "  (-m: memory, default 64; -s: single user; -a: asks for the root disk)\n");
     exit(10);
 }
 
@@ -411,6 +417,7 @@ int main(int argc, char **argv)
     }
     if (argc == 4 && !strcmp(argv[1], "-X")) return host_extract_lha(argv[2], argv[3], 0);
     if (argc == 3 && !strcmp(argv[1], "--whdinfo")) return whd_info(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "--netbsd")) return unix_run(argc - 2, argv + 2);
     if (argc >= 3 && !strcmp(argv[1], "--whdload")) {
         install_fault_handlers();
         launcher_capture_game();

@@ -15,6 +15,7 @@
 #include "launcher.h"
 #include <pthread.h>
 #include <math.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef HAVE_SDL

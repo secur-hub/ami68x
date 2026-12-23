@@ -12,6 +12,24 @@
 #include <stdlib.h>
 #include <setjmp.h>
 
+#ifdef CPU_MMU
+/* unix_cpu.c compiles this file a second time, as the 68030 with its MMU of
+ * the Unix mode: every access goes through the address translation there */
+#define rd8  mmu_rd8
+#define rd16 mmu_rd16
+#define rd32 mmu_rd32
+#define wr8  mmu_wr8
+#define wr16 mmu_wr16
+#define wr32 mmu_wr32
+#define rdsz mmu_rdsz
+#define wrsz mmu_wrsz
+#define push16 mmu_push16
+#define push32 mmu_push32
+#define pop16  mmu_pop16
+#define pop32  mmu_pop32
+#define code16 mmu_code16
+#define code32 mmu_code32
+#else
 /* The interpreter's memory accesses: those to the CIAs and the custom chips
  * go straight to their registers (g_mmio in mem.h), without the fault that
  * the unmapped pages would give: games read some of them thousands of times
@@ -63,6 +81,9 @@ static inline void cpu_wrsz(uint32_t a, int sz, uint32_t v) { if (sz == 4) cpu_w
 #define wr32 cpu_wr32
 #define rdsz cpu_rdsz
 #define wrsz cpu_wrsz
+#define code16 rd16
+#define code32 rd32
+#endif
 
 cpu_t g_cpu;
 jmp_buf *g_guru_jmp;   /* test harness: turn a guru into a longjmp */
@@ -148,11 +169,14 @@ int test_cc(cpu_t *c, int cc)
 /* ------------------------------------------------------------------ */
 /* Diagnostics                                                         */
 
+#ifndef CPU_MMU
 extern uint32_t g_pc_ring[64];
 extern unsigned g_pc_ring_pos;
+#endif
 
 void cpu_dump(cpu_t *c)
 {
+#ifndef CPU_MMU
     if (getenv("AMI68X_PCTRACE")) {
         fprintf(stderr, "  last blocks:");
         for (unsigned i = 0; i < 64; i++) {
@@ -177,6 +201,7 @@ void cpu_dump(cpu_t *c)
             fprintf(stderr, "\n");
         }
     }
+#endif
     fprintf(stderr, "  PC=$%08x SR=$%04x  (insn at $%08x)\n", c->pc, get_sr(c),
             c->cur ? c->cur->pc : 0);
     for (int i = 0; i < 8; i++)
@@ -501,6 +526,11 @@ OP(op_rte)
     c->pc = pop32(c);
     uint32_t fmt = pop16(c) >> 12;
     if (fmt == 2) c->a[7] += 4;
+#ifdef CPU_MMU
+    else if (fmt == 9) c->a[7] += 12;           /* coprocessor, mid-instruction */
+    else if (fmt == 10) c->a[7] += 24;          /* bus error: the instruction starts again */
+    else if (fmt == 11) c->a[7] += 84;
+#endif
     else if (fmt != 0) guru(c, "RTE with unsupported stack frame format %u", fmt);
     set_sr(c, sr);
 }
@@ -585,7 +615,11 @@ OP(op_stop)
     c->stopped = 1;                 /* cpu_run's hook waits for an interrupt */
     c->exit_req = 1;
 }
+#ifdef CPU_MMU
+OP(op_reset)   { if (priv(c, in)) return; mmu_reset_insn(c); }
+#else
 OP(op_reset)   { if (priv(c, in)) return; /* harmless without hardware */ }
+#endif
 
 OP(op_chk)
 {
@@ -599,7 +633,11 @@ OP(op_chk)
 /* --- status register --- */
 OP(op_move_to_ccr)   { set_ccr(c, ea_read(c, &in->src, 2)); }
 OP(op_move_to_sr)    { if (priv(c, in)) return; set_sr(c, ea_read(c, &in->src, 2)); if (g_exc_hook) c->exit_req = 1; }   /* an interrupt the new mask lets through: now */
+#ifdef CPU_MMU
+OP(op_move_from_sr)  { if (priv(c, in)) return; ea_write(c, &in->dst, 2, get_sr(c)); }
+#else
 OP(op_move_from_sr)  { ea_write(c, &in->dst, 2, get_sr(c)); }   /* privileged from the 68010 on, but WHDLoad emulates it in user mode, as a 68000 has it */
+#endif
 OP(op_move_from_ccr) { ea_write(c, &in->dst, 2, get_sr(c) & 0x1F); }
 
 OP(op_ccr_imm)
@@ -617,6 +655,10 @@ OP(op_movec)
     int r = (in->ext >> 12) & 15;
     uint32_t *reg = r < 8 ? &c->d[r] : &c->a[r - 8];
     int cr = in->ext & 0xFFF;
+#ifdef CPU_MMU
+    if (!mmu_movec(c, cr, reg, in->op & 1)) exception(c, 4, in->pc, in->pc);
+    return;
+#endif
     if (in->op & 1) {   /* Rn -> Rc */
         if (cr == 0x801) c->vbr = *reg;
         else if (cr == 0x002) c->cacr = *reg;
@@ -1049,6 +1091,10 @@ OP(op_unpk)
 /* --- native OS calls --- */
 OP(op_linea)
 {
+#ifdef CPU_MMU
+    exception(c, 10, in->pc, in->pc);
+    return;
+#endif
     if (!hle_dispatch(c, in->op & 0x0FFF)) c->pc = pop32(c);
 }
 
@@ -1058,8 +1104,8 @@ OP(op_linea)
 static uint32_t dpc;   /* decode position */
 static int dec_pcrel;  /* last decoded EA was PC-relative */
 
-static inline uint32_t fetch16(void) { uint32_t v = rd16(dpc); dpc += 2; return v; }
-static inline uint32_t fetch32(void) { uint32_t v = rd32(dpc); dpc += 4; return v; }
+static inline uint32_t fetch16(void) { uint32_t v = code16(dpc); dpc += 2; return v; }
+static inline uint32_t fetch32(void) { uint32_t v = code32(dpc); dpc += 4; return v; }
 
 static int dec_index(ea_t *e, int reg, int is_pc, uint32_t pcbase)
 {
@@ -1116,6 +1162,9 @@ static int dec_ea(int mode, int reg, int sz, ea_t *e)
 }
 
 #include "fpu.inc"
+#ifdef CPU_MMU
+#include "unix_mmu.inc"     /* PMOVE, PTEST, PFLUSH, MOVES */
+#endif
 
 static const uint8_t sizes[4] = { 1, 2, 4, 0 };
 
@@ -1155,7 +1204,7 @@ int decode_insn(uint32_t pc, insn_t *in)
 {
     memset(in, 0, sizeof *in);
     dpc = pc + 2;
-    uint32_t op = rd16(pc);
+    uint32_t op = code16(pc);
     int ok = 1;
     int r = (op >> 9) & 7, opm = (op >> 6) & 7, mode = (op >> 3) & 7, ss = (op >> 6) & 3;
     in->op = (uint16_t)op;
@@ -1164,6 +1213,14 @@ int decode_insn(uint32_t pc, insn_t *in)
 
     switch (op >> 12) {
     case 0x0:
+#ifdef CPU_MMU
+        if ((op & 0xFF00) == 0x0E00 && ss != 3) {
+            in->fn = op_moves; in->sz = sizes[ss];
+            in->ext = fetch16();
+            EA_DST(in->sz, MALT);
+            break;
+        }
+#endif
         if ((op & 0xFFBF) == 0x003C || (op & 0xFFBF) == 0x023C || (op & 0xFFBF) == 0x0A3C) {
             in->fn = op_ccr_imm;
             in->cc = (op >> 9) & 7;
@@ -1469,6 +1526,12 @@ int decode_insn(uint32_t pc, insn_t *in)
     case 0xF:
         if ((op & 0x0E00) == 0x0200) {
             ok = decode_fpu(in);
+#ifdef CPU_MMU
+        } else if ((op & 0x0FC0) == 0) {
+            in->fn = op_pmmu; in->flow = 1;
+            in->ext = fetch16();
+            ok = dec_ea(mode, op & 7, 4, &in->dst);
+#endif
         } else ok = 0;
         break;
     }
@@ -1485,6 +1548,7 @@ done:
     return (int)(dpc - pc);
 }
 
+#ifndef CPU_MMU
 /* ------------------------------------------------------------------ */
 /* Execution                                                           */
 
@@ -1575,3 +1639,4 @@ int insn_kind(const insn_t *in)
     if (f == op_move_to_ccr || f == op_move_to_sr || f == op_ccr_imm || f == op_rtr || f == op_rte) return K_SETCCR;
     return K_OTHER;
 }
+#endif

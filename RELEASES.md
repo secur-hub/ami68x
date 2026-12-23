@@ -14,6 +14,10 @@ Correzioni:
 - **Schermi a 64 colori (Extra Halfbrite) e HAM con i loro colori**. In Deluxe Paint IV a 64 colori metà della tavolozza era nera.
 - WHDLoad: **Civilization AGA parte**. Si fermava con «TDREASON_MUSTREG»: il suo Slave, del 2009, chiede se WHDLoad è registrato. La registrazione di WHDLoad non esiste più dal 2015. Parte da solo con la CPU veloce (x8): a velocità A500 la creazione del mondo durava circa 4 minuti. I titoli si saltano con Invio.
 - `Assign NOME:` senza cartella ora toglie davvero l'assegnamento.
+- **Programmi per FPU (68881/68882): calcoli giusti dopo una chiamata**. Salvando i registri in virgola mobile nello stack (`FMOVEM`), ami68x ne salvava altri al posto di quelli richiesti: un programma poteva ritrovarsi numeri sbagliati.
+
+Novità sperimentale:
+- **NetBSD/amiga si avvia**: `ami68x --netbsd <kernel> <disco>`, su un Amiga 4000 con 68030 e MMU, con dischi IDE e la console nel terminale. I file di NetBSD vanno scaricati a parte. Si arriva alla riga di comando e al programma di installazione; l'installazione completa non è ancora stata provata. Istruzioni nel README.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
@@ -27,6 +31,10 @@ Fixes:
 - **64-colour (Extra Halfbrite) and HAM screens show their own colours**. In Deluxe Paint IV with 64 colours half of the palette was black.
 - WHDLoad: **Civilization AGA starts**. It used to stop with "TDREASON_MUSTREG": its Slave, from 2009, asks whether WHDLoad is registered. WHDLoad's registration ended in 2015. It starts with the fast CPU (x8) by itself: at an A500's speed making the world took about 4 minutes. Return skips the titles.
 - `Assign NAME:` with no directory now really removes the assign.
+- **FPU programs (68881/68882): right results after a call**. When floating point registers were saved on the stack (`FMOVEM`), ami68x saved others in place of the ones asked for: a program could find wrong numbers in them.
+
+Experimental:
+- **NetBSD/amiga starts**: `ami68x --netbsd <kernel> <disk>`, on an Amiga 4000 with a 68030 and its MMU, with IDE disks and the console in the terminal. NetBSD's files are downloaded separately. It gets to the command line and to the installation program; the complete installation has not been tried yet. Instructions in the README.
 
 Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
 

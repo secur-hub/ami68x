@@ -12,3 +12,6 @@ B="$(dirname "$0")/amiga/build.sh"
 "$B" bench020 -m68020
 "$B" benchflow -m68000
 "$B" benchflow020 -m68020
+# the Unix mode's processor: a kernel of ours, an ELF file linked at 0
+${CROSS:-m68k-linux-gnu-}gcc -m68030 -m68881 -nostdlib -static -Wl,-Ttext=0,--build-id=none,-z,norelro,-z,noseparate-code \
+    -o "$(dirname "$0")/bin/mmu.elf" "$(dirname "$0")/unix/mmu.S"

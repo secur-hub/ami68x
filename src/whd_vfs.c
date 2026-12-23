@@ -110,6 +110,27 @@ static int inflate_codes(inf_t *s, const huff_t *lit, const huff_t *dist)
     }
 }
 
+static int inflate_raw(const uint8_t *in, size_t n, uint8_t *out, size_t osize);
+
+/* a .gz file (RFC 1952) unpacked, or NULL (unix_hw.c: NetBSD's kernels) */
+uint8_t *gunzip(const uint8_t *in, size_t n, size_t *len)
+{
+    if (n < 20 || in[0] != 0x1F || in[1] != 0x8B || in[2] != 8) return NULL;
+    size_t p = 10;
+    int f = in[3];
+    if (f & 4) p += 2 + (size_t)(in[p] | in[p + 1] << 8);
+    for (int k = 8; k <= 16; k <<= 1)                   /* the name, the comment */
+        if (f & k) { while (p < n && in[p]) p++; p++; }
+    if (f & 2) p += 2;
+    if (p + 8 >= n) return NULL;
+    size_t l = in[n - 4] | (size_t)in[n - 3] << 8 | (size_t)in[n - 2] << 16 | (size_t)in[n - 1] << 24;
+    if (!l || l > 256u << 20) return NULL;
+    uint8_t *out = malloc(l);
+    if (out && inflate_raw(in + p, n - p - 8, out, l)) { free(out); out = NULL; }
+    *len = l;
+    return out;
+}
+
 static int inflate_raw(const uint8_t *in, size_t n, uint8_t *out, size_t osize)
 {
     inf_t s = { in, n, 0, 0, 0, out, osize, 0, 0 };

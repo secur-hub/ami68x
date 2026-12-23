@@ -239,6 +239,10 @@ static void fp_general(cpu_t *c, const insn_t *in)
 
 static void op_fpu(cpu_t *c, const insn_t *in)
 {
+#ifdef CPU_MMU
+    if ((in->cc == FK_SAVE || in->cc == FK_RESTORE) && priv(c, in)) return;
+    if (in->cc != FK_SAVE && in->cc != FK_RESTORE) mmu_fpu_used = 1;      /* FNOP too: NetBSD makes its idle frame so */
+#endif
     switch (in->cc) {
     case FK_GEN: fp_general(c, in); break;
     case FK_OUT: {
@@ -302,12 +306,31 @@ static void op_fpu(cpu_t *c, const insn_t *in)
     case FK_TRAPCC:
         if (fp_test(c, in->ext)) guru(c, "FTRAPcc at $%08x", in->pc);
         break;
+#ifdef CPU_MMU
+    case FK_SAVE: {                    /* 68882: a null frame before its first use, else an idle one */
+        uint32_t n = mmu_fpu_used ? 60 : 4, a;
+        if (in->dst.mode == EA_PREDEC) a = c->a[in->dst.reg] - n; else a = ea_addr(c, &in->dst, 4);
+        wr32(a, n == 4 ? 0 : 0x1F380000u);
+        for (uint32_t i = 4; i < n; i += 4) wr32(a + i, i == 56 ? 0x70000000u : 0);
+        if (in->dst.mode == EA_PREDEC) c->a[in->dst.reg] = a;
+        break;
+    }
+    case FK_RESTORE: {
+        uint32_t a = in->dst.mode == EA_POSTINC ? c->a[in->dst.reg] : ea_addr(c, &in->dst, 4);
+        uint32_t f = rd32(a), n = f >> 24 ? 4 + ((f >> 16) & 0xFF) : 4;
+        if (in->dst.mode == EA_POSTINC) c->a[in->dst.reg] = a + n;
+        mmu_fpu_used = n != 4;
+        if (n == 4) { for (int i = 0; i < 8; i++) c->fp[i] = NAN; c->fpcr = c->fpsr = c->fpiar = 0; }
+        break;
+    }
+#else
     case FK_SAVE:
         ea_write(c, &in->dst, 4, 0);   /* null state frame */
         break;
     case FK_RESTORE:
         (void)ea_read(c, &in->dst, 4);
         break;
+#endif
     }
 }
 

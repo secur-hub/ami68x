@@ -1192,6 +1192,38 @@ Fuori dal modo WHDLoad ami68x ora li serve (`src/chip_host.c`):
 WBArmy usa un suo font: va installato con il suo `InstallFont`, o indicato
 con `-A FONTS=<cartella dei suoi font>`. Prova: `tests/vbcc/hardware.s`.
 
+## NetBSD/amiga (sperimentale)
+
+ami68x sa avviare anche un sistema Unix: **NetBSD/amiga**, sul processore e
+sulla macchina che gli servono (Amiga 4000, 68030 con MMU, 68882, orologio,
+porta seriale e dischi IDE). È una modalità a parte: non usa AmigaOS né
+Kickstart, e il Workbench e i giochi non ne sono toccati.
+
+Servono due file da
+`https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/amiga/`, che non fanno parte di
+ami68x: il kernel `binary/kernel/netbsd-INSTALL.gz` (va bene così com'è) e il
+disco di installazione `installation/miniroot/miniroot.fs.gz` (da scompattare).
+Da PowerShell o dal Prompt dei comandi:
+
+```
+ami68x --netbsd netbsd-INSTALL.gz miniroot.fs
+```
+
+La console è la finestra da cui si avvia. Alla domanda sulla tastiera si
+risponde `6` (us: la tastiera vera è quella dell'host); a «(I)nstall or
+(U)pgrade?» Ctrl+C porta alla riga di comando. **Prima di uscire** si dà `halt`
+e si aspetta «The operating system has halted»; poi Ctrl+] chiude ami68x.
+
+- Fino a due immagini di disco, senza intestazioni; NetBSD ci scrive: usare
+  una copia. Con due dischi il kernel parte dall'**ultimo**: prima il disco da
+  riempire, poi `miniroot.fs`.
+- `-m <MB>` memoria (64 se non indicato), `-s` utente singolo, `-a` chiede il
+  disco di avvio.
+- Provati: avvio, riga di comando, `vi`, dischi formattati e riempiti,
+  spegnimento e riavvio, rete interna (`lo0`). **Non ancora provata**
+  l'installazione completa. Mancano lo schermo grafico, la rete verso
+  l'esterno e i dischetti.
+
 ## Perché non come WinUAE
 
 | | WinUAE | ami68x |
@@ -1445,7 +1477,8 @@ $ ./ami68x -t tests/bin/hello
 | `tests/difftest.py` | singole istruzioni casuali, core 68k contro **Musashi** (pacchetto `machine68k`) | 15.000+ istruzioni identiche, ~3.700 eccezioni coincidenti; le uniche differenze sono bug noti di Musashi (bitfield larghi 32 bit su 5 byte, PACK/UNPK in memoria) |
 | `tests/jittest` | blocchi casuali, **JIT contro interprete**; con `JITTEST_LOOP=1` i blocchi diventano cicli chiusi da `DBRA` (registri promossi) | 264.378 blocchi (848.040 istruzioni) e 35.000 cicli, 0 differenze |
 | `tests/amiga/selftest.c` | 67 controlli: aritmetica a 32 e 64 bit, bitfield, RawDoFmt, memoria e pool, file e lock, ExNext, MatchFirst, ReadArgs, codice automodificante, librerie matematiche, segnali, variabili, processi figli (redirezione, `Exit()`, `Delete`, comando inesistente) | 67/67, compilato per 68000 e per 68020 |
-| `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 8/8 |
+| `tests/amiga/fputest.c` | codice FPU 68881 generato da GCC | 9/9 |
+| `tests/unix/mmu.S` | un piccolo kernel di prova per la modalità NetBSD: MMU, errori di bus e ripartenza, PTEST, modo utente, MOVES, FSAVE, STOP | 37/37 |
 | `tests/amiga/bench.c` | sieve, CRC32, quicksort, matmul, stringhe | checksum identici a Python, a vamos/Musashi e al nativo x86-64 |
 | **vbcc 0.9h + vasm 1.9 + vlink 0.17** (Aminet, `dev/c/vbcc_bin_amigaos68k`) | il frontend `vc` lancia da sé, come processi figli, compilatore, assembler e linker e cancella i temporanei; l'eseguibile prodotto gira sotto ami68x | output identico a quello calcolato in Python; l'intera compilazione richiede circa 35 ms |
 | **vbcc + libreria C** (Aminet, `dev/c/vbcc_target_m68k-amiga`) | un normale programma C con `printf`, `malloc`, `qsort`, `sprintf`, `fopen`/`fgets`, `argv` e `double` (via `-lmieee`) compilato da `vc` per 68000 | output corretto; i calcoli in virgola mobile passano da `mathieeedoubbas`/`mathieeedoubtrans`, cioè dalla `libm` nativa |
@@ -1581,6 +1614,9 @@ src/whd_state.c      WHDLoad: lo stato del gioco salvato e caricato
 src/decrunch.c       WHDLoad: decompressori RNC, Imploder, TPWM, Crunch-Mania
 src/whd_vfs.c        WHDLoad: Data= come archivio LhA o Zip (deflate)
 src/whd_kick.c       WHDLoad: kickemu, il Kickstart dell'utente all'indirizzo della ROM
+src/unix_cpu.c       NetBSD: 68030 con MMU (cpu.c compilato una seconda volta), errori di bus
+src/unix_mmu.inc     NetBSD: PMOVE, PTEST, PFLUSH, MOVES
+src/unix_hw.c        NetBSD: chip, orologio, seriale, IDE, caricatore del kernel
 src/chip_custom.c    chip custom: registri a $DFF000 (fault MMIO) e blitter
 src/chip_host.c      CIA, JOYxDAT e POTGOR fuori da WHDLoad, sull'input dell'host
 src/lowlevel.c       lowlevel.library nativa (ReadJoyPort, GetKey, ElapsedTime)

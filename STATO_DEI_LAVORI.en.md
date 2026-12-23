@@ -215,6 +215,7 @@ A "Rosetta-like" translator that runs Amiga 68k programs on x86-64 PCs
     known games), `whd_files.c`, `whd_vfs.c` (Data= as a LhA/Zip archive),
     `whd_kick.c` (kickemu with the user's Kickstart), `whd_patch.c`,
     `whd_slave.c`, `whd_state.c` (save states).
+  - NetBSD: `unix.h`, `unix_cpu.c`, `unix_mmu.inc`, `unix_hw.c` (§7.16).
   - Windows: `win32.c`, `src/win/`.
   - `launcher.c` – the Settings window and the Workbench choices.
 - `tests/` – `run_all.sh`, `run_whd.sh` (WHDLoad tests written in assembler
@@ -417,6 +418,9 @@ WinUAE (A3000 with MMU and SCSI, AMIX 2.1) or a real Z3660. AMIX is Commodore
 software: it does not go into the repository. Don't reopen the matter unless
 the user explicitly asks.
 
+Since v0.2.36 there is an MMU, but only in the NetBSD mode (§7.16): AMIX would
+still need the Amiga 3000 with its SCSI.
+
 ### 7.10 The Settlers: geologists with a touchpad (v0.2.33)
 
 For the geologists the game wants the right button held on the flag and then
@@ -555,6 +559,32 @@ It is now one of the `known_games`, with `Turbo=8`: pressing Return at once,
 from the start to the map it takes about 80 seconds instead of over 6. Founding a
 city and some turns were tried. Return skips the titles, the mouse does not.
 
+### 7.16 NetBSD/amiga (v0.2.36, experimental)
+
+Asked for by the user ("let's try NetBSD"). `ami68x --netbsd` (`unix_run`,
+`unix_hw.c`) does `loadbsd`'s job: it puts the kernel at the start of the fast
+RAM ($08000000) with the registers and the memory table it expects.
+
+- **CPU**: `unix_cpu.c` includes `cpu.c` a second time with `CPU_MMU`: the same
+  handlers, but every access goes through the address translation. Interpreter
+  only; the Workbench and WHDLoad use the normal build. A bus error puts the
+  registers back as before the instruction (`snap`) and builds the frame $A
+  (data) or $B (code); after `RTE` the instruction starts again.
+- **Machine**: two CIAs, the serial port as the console, INTENA/INTREQ, VBL,
+  RP5C01, the A4000's IDE. Time is the number of instructions (32 for each tick
+  of the E clock, about 22.7 million a second). No picture, sound, floppies,
+  Zorro or SCSI.
+- **The INSTALL kernel** has no ramdisk: its root is `miniroot.fs`. With more
+  disks and nothing said it starts from the highest number.
+- **Found on the way**: `FMOVEM -(An)` read the register list the wrong way
+  round (for FP2 it saved FP5). It had been so since the first commit and
+  concerned the Amiga's FPU programs too. In NetBSD it showed as `ping` with
+  `time=nan`.
+- **Tests**: `tests/unix/mmu.S` in `run_all.sh`; by hand, with
+  `AMI68X_UNIXKEYS` (see `unix_hw.c`), files, processes, `fsck`, a reboot and
+  the Windows console.
+- The kernel and the miniroot do not go into the repository.
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -597,6 +627,9 @@ city and some turns were tried. Return skips the titles, the mouse does not.
 - Civilization AGA: on the first text screen (hires, Kickstart 3.1) the first 16
   pixels of each line end up at the right; the cause was not looked for. Titles
   and intro are right.
+- NetBSD (§7.16): the complete installation on an empty disk (it takes the sets
+  `base`, `etc`… to be downloaded: ask), a network to the outside, the graphics
+  screen.
 - The `g_chip_polls` count, always zero for the registers (§7.11).
 
 ## 10. How to close every job (checklist)

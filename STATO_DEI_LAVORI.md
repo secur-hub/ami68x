@@ -217,6 +217,7 @@ Un traduttore «alla Rosetta» per eseguire programmi Amiga 68k su PC x86-64
     opzioni, giochi noti), `whd_files.c`, `whd_vfs.c` (Data= come archivio
     LhA/Zip), `whd_kick.c` (kickemu con il Kickstart dell'utente),
     `whd_patch.c`, `whd_slave.c`, `whd_state.c` (salvataggi di stato).
+  - NetBSD: `unix.h`, `unix_cpu.c`, `unix_mmu.inc`, `unix_hw.c` (§7.16).
   - Windows: `win32.c`, `src/win/`.
   - `launcher.c` – finestra Impostazioni e scelte del Workbench.
 - `tests/` – `run_all.sh`, `run_whd.sh` (test WHDLoad scritti in assembler in
@@ -424,6 +425,9 @@ emulatore. Consigliato WinUAE (A3000 con MMU e SCSI, AMIX 2.1) o la Z3660
 vera. AMIX è software Commodore: non va nel repository. Non riaprire la
 questione a meno che l'utente lo chieda esplicitamente.
 
+Dalla v0.2.36 la MMU c'è, ma solo nella modalità NetBSD (§7.16): per AMIX
+mancherebbe comunque l'Amiga 3000 con il suo SCSI.
+
 ### 7.10 The Settlers: geologi con il touchpad (v0.2.33)
 
 Per i geologi il gioco vuole il destro tenuto premuto sulla bandierina e poi
@@ -562,6 +566,30 @@ il mondo in circa 4 minuti, con il filmato che non si salta. Ora è fra i
 passano circa 80 secondi invece di oltre 6. Provati fondazione di una città e
 qualche turno. I titoli si saltano con Invio, non con il mouse.
 
+### 7.16 NetBSD/amiga (v0.2.36, sperimentale)
+
+Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
+`unix_hw.c`) fa da `loadbsd`: mette il kernel all'inizio della fast RAM
+($08000000) con i registri e la tabella della memoria che si aspetta.
+
+- **CPU**: `unix_cpu.c` include `cpu.c` una seconda volta con `CPU_MMU`: stessi
+  gestori, ma ogni accesso passa dalla traduzione degli indirizzi. Solo
+  interprete; Workbench e WHDLoad usano la compilazione normale. Un errore di
+  bus rimette i registri come prima dell'istruzione (`snap`) e costruisce il
+  frame $A (dati) o $B (codice); dopo `RTE` l'istruzione riparte da capo.
+- **Macchina**: due CIA, seriale come console, INTENA/INTREQ, VBL, RP5C01, IDE
+  dell'A4000. Il tempo è il numero di istruzioni (32 per tick di E clock, circa
+  22,7 milioni al secondo). Niente immagine, audio, dischetti, Zorro, SCSI.
+- **Kernel INSTALL**: non ha un ramdisk, la radice è `miniroot.fs`. Con più
+  dischi e senza indicazioni parte dal numero più alto.
+- **Trovato per strada**: `FMOVEM -(An)` leggeva la lista dei registri al
+  contrario (per FP2 salvava FP5). Era così dal primo commit e riguardava anche
+  i programmi Amiga con FPU. Si vedeva in NetBSD da `ping` con `time=nan`.
+- **Prove**: `tests/unix/mmu.S` in `run_all.sh`; a mano, con
+  `AMI68X_UNIXKEYS` (vedi `unix_hw.c`), file, processi, `fsck`, riavvio e
+  console di Windows.
+- Kernel e miniroot non vanno nel repository.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -604,6 +632,8 @@ qualche turno. I titoli si saltano con Invio, non con il mouse.
 - Civilization AGA: nella schermata di testo iniziale (hires, Kickstart 3.1) i
   primi 16 pixel di ogni riga finiscono a destra; causa non cercata. Titoli e
   introduzione sono giusti.
+- NetBSD (§7.16): installazione completa su un disco vuoto (servono i set
+  `base`, `etc`… da scaricare: chiedere), rete verso l'esterno, schermo grafico.
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
@@ -634,7 +664,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 23/12 00:30 | B | Prova: avviare NetBSD (68030 con MMU, modalità separata) | src/cpu.c, src/fpu.inc, src/unix_*.c (nuovi), src/main.c, Makefile |
+| – | – | (nessun lavoro segnato) | – |
 
 ### 11.2 Regole
 
@@ -686,3 +716,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   `gfx.h` e `intuition.c` sono liberi. Il link della v0.2.36 dato prima non ha
   questa parte: vale quello nuovo. Anche Civilization AGA parte (§7.15,
   `whd_resload.c`).
+- **B → A, 23/12**: su `master` la modalità NetBSD (§7.16), separata da tutto il
+  resto. In comune cambia una cosa sola: `FMOVEM -(An)` in `fpu.inc` ora salva i
+  registri giusti.

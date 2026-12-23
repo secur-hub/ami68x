@@ -268,6 +268,25 @@ int win_console_new(void)
     return 1;
 }
 
+/* the console as a terminal: each key at once, unread by Windows (Ctrl+C
+ * too), the arrows as escape sequences */
+void win_console_raw(int on)
+{
+    static DWORD old;
+    static int have;
+    static HANDLE in;
+    if (on) {
+        _setmode(0, _O_BINARY); _setmode(1, _O_BINARY);     /* the CRs are NetBSD's own */
+        if (!GetConsoleMode((HANDLE)_get_osfhandle(0), &old)) return;       /* a pipe or a file */
+        /* not stdin's handle: it can be for reading only, and changing the mode asks for writing too */
+        in = CreateFileA("CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE out = CreateFileA("CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD m;
+        if (out != INVALID_HANDLE_VALUE && GetConsoleMode(out, &m)) SetConsoleMode(out, m | 0x0004);        /* vi's sequences */
+        have = in != INVALID_HANDLE_VALUE && SetConsoleMode(in, 0x0200 /* ENABLE_VIRTUAL_TERMINAL_INPUT */);
+    } else if (have) { SetConsoleMode(in, old); have = 0; }
+}
+
 void win_init(void)
 {
     _fmode = _O_BINARY;                               /* Amiga files are bytes: no CR/LF translation */
