@@ -287,7 +287,7 @@ naming the missing function, as ami68x does with the libraries.
 | after M8 ✅ | the window's toolbar: save and load the state, full screen (§25) | `tests/whd/state.s`: a state saved and loaded in another run |
 | after M8 ✅ | `Turbo`: the 68000 2 to 8 times as fast, the chips at their time; `Turbo=Auto` only when the game is late; a button on the bar, the choice remembered for each game (§26) | `tests/whd/turbo.s`: the turns of a loop in 10 frames |
 | after M8 ✅ | `SteadyColors`: the picture does not pulse with the pointer's colour (Monkey Island); a button on the bar, the choice remembered for each game (§27) | `tests/whd/steady.s`: the picture and the sprite at frame 50 |
-| after M8 ✅ | filters (sharp, CRT, smooth, soft) and fit (frame, zoomed on the game's picture, stretched); two buttons on the bar for the game being played, the default in the settings (§28) | `steady.s` with the options and `whdload.prefs`; Cannon Fodder CD32 and Oscar at 1920 x 1080 by hand |
+| after M8 ✅ | filters (HD, ultra, super, sharp, CRT, smooth, soft) and fit (frame, zoomed on the game's picture, stretched); two buttons on the bar for the game being played, the default in the settings (§28) | `steady.s` with the options and `whdload.prefs`; Cannon Fodder CD32 and Oscar at 1920 x 1080 by hand |
 | later | JIT in WHDLoad mode: not for now, see below | |
 
 The JIT in WHDLoad mode would not make games faster: emulated time is
@@ -1374,7 +1374,7 @@ log of the presents.
 
 At the top of the game's window there is a bar with six buttons:
 **Save state**, **Load state**, **Full screen (F12)**, the picture's
-filter and fit, **Filter: super** and **Fit: stretch** (§28), and the
+filter and fit, **Filter: HD** and **Fit: stretch** (§28), and the
 CPU's speed, **CPU: A500**, **CPU: Auto** or **CPU: x4 (Turbo)** (§26); a
 seventh, **Colours: original** / **Colours: steady**, appears for games
 that make a sprite colour pulse (§27). In a narrow window the bar goes
@@ -1643,10 +1643,10 @@ zoom**; *stretch* by default):
   window or screen, without bars (on a 16:9 the pixels become wider; in
   the window, which already has the frame's shape, it hardly shows).
 
-**The filter** (`Filter=Super|HD|CRT|Sharp|Smooth|Soft`, the button
-**Filter: super / HD / CRT / sharp / smooth / soft**; *super* by default):
+**The filter** (`Filter=HD|Ultra|Super|CRT|Sharp|Smooth|Soft`, the button
+**Filter: HD / ultra / CRT / sharp / smooth / soft / super**; *HD* by default):
 
-- *super*, the default: halfway between soft, smooth and sharp
+- *super*: halfway between soft, smooth and sharp
   (`super_make` in `src/display_sdl.c`). On the picture's own pixels
   (lores ones when every pixel is two wide), a row a line of the game:
   1. the dithering melts, as on a television: a pixel of a checkerboard
@@ -1660,7 +1660,7 @@ zoom**; *stretch* by default):
      is not taken for edges;
   3. the GPU makes it bigger by whole numbers with the nearest, then
      scales it linearly where it goes, as sharp: clean edges.
-- *HD*: the picture 4 times bigger with its edges rebuilt
+- *HD*, the default: the picture 4 times bigger with its edges rebuilt
   (`src/hd_scale.c`), then scaled linearly by the GPU where it goes. On
   the picture's own pixels (lores when every pixel is two wide), the
   dithering melts as in *super*; then each pixel becomes 4 x 4 and for
@@ -1678,6 +1678,28 @@ zoom**; *stretch* by default):
   but one, left to the emulation, at most 8): about 4.5 ms a frame for a
   lores picture on one core, a little over 2 on four. So the game, and
   its sound, do not fall behind;
+- *ultra*, on Windows only: the graphics card does it all, with Direct3D 11
+  (`src/gpu_d3d11.c`, the passes in `src/ultra/*.hlsl`). First the colours, on
+  the picture's own pixels: the dithering is recognised and melted, edges the
+  artist had already softened become clean again, bands of close shades (the
+  skies) become a gradient. Then the contours, straight at the window's
+  pixels: for each one it is decided where the edge between the colours around
+  passes, it is followed along the stairs and drawn antialiased. Last, a
+  slight light follows the shades and gives volume. The code is ami68x's,
+  written from scratch. SDL's renderer is the Direct3D 11 one, and the filter
+  draws into its window with a state of its own (`SwapDeviceContextState`), so
+  the bar and the panels work as with the others.
+  Measured at 1536 x 864 on integrated Intel graphics: 3.4 to 9.1 ms a frame.
+  When it takes more than 11 on average, or when the frames stay late for two
+  seconds (`whd_display_late`), the filter does less: first it draws at 4
+  times the picture at most and leaves the last enlargement to the card, then
+  only the contours, then it gives way to HD. It is HD too where there is no
+  Direct3D 11, and on Linux and macOS. Weak spots: thick foliage (The
+  Settlers) becomes flakes, lettering and small details get odd edges. For
+  tests: `AMI68X_GPULOG=1` writes the times, `AMI68X_ULTRA=1`...`3` fixes the
+  level, `AMI68X_ULTRAMS=` the threshold. After changing a `.hlsl`, run
+  `tools/ultra-shaders.py` on Windows and commit `ultra_d3d11.inc` too: the
+  Windows build is made on Linux, where there is no shader compiler;
 - *sharp*: each pixel made bigger a whole number of times
   with the nearest, until it is at least as big as where it goes, then
   scaled there linearly (a render target texture on the GPU): square
@@ -1706,13 +1728,16 @@ The mouse follows the part shown: positions in the window go back to
 pixels of the frame through the crop and the scale, and the movements of
 the mouse the game has taken are counted the same way (North & South).
 
-**The two buttons hold for the game being played.** The default of every
+**The two buttons hold for the game being played**, and the filter stays with
+that game: it goes in its `<Slave>.ami68x` file (a line `Filter=Ultra`), as
+the CPU (§26). Choosing every game's filter again takes the line away. The
+file holds only what was chosen in that game. The default of every
 game (from ami68x, from the Workbench, from the command line) is in
 `~/.ami68x/whdload.prefs` (on Windows
 `%USERPROFILE%\.ami68x\whdload.prefs`), lines `Filter=` and `Fit=`,
 written by the ami68x settings window (a double click on ami68x, see the
-README), with `Resume=` (§25); with no file, *super* and *stretch*. The options count more than
-the file, and with `FullScreen=Yes` the games start in full screen, as
+README), with `Resume=` (§25); with no file, *HD* and *stretch*. The options count more than
+both files, and with `FullScreen=Yes` the games start in full screen, as
 with the option `FullScreen`. (Before, the buttons wrote the file: one
 click to try changed every game after.) In full screen the bar is not there:
 choose in the window, then `F12`.
@@ -1721,11 +1746,14 @@ choose in the window, then `F12`.
 that does not fit in the last row shows on a dark strip at the bottom of
 the picture.
 
-Test: `tests/run_whd.sh` runs `steady.slave` without options (super,
+Test: `tests/run_whd.sh` runs `steady.slave` without options (HD,
 stretch), with a `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), with
 `Filter=Smooth` over the file, with `Filter=sharp Fit=frame`, with a
-wrong value (the usage, exit 20) and with `FullScreen=Yes` in the file; frame 50 is always the same. By hand:
+wrong value (the usage, exit 20) and with `FullScreen=Yes` in the file; frame 50 is always the same; then it
+presses the filter button and checks that the game remembers it, with what its
+file already said. By hand:
 Cannon Fodder CD32 in a 1920 x 1080 window with the four filters and the
 three fits, Oscar AGA zoomed, the bar on two rows in a 600-pixel window
 and a click on the fit (Xvfb); on Windows (Wine) the file in
 `%USERPROFILE%\.ami68x` read, and not written by a click on the filter.
+*Ultra*, always HD in the suite, was tried by hand on Windows.

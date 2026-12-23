@@ -286,7 +286,7 @@ che dice quale funzione manca, come fa ami68x con le librerie.
 | dopo M8 ✅ | la barra della finestra: salva e carica lo stato, schermo intero (§25) | `tests/whd/state.s`: uno stato salvato e caricato in un'altra partita |
 | dopo M8 ✅ | `Turbo`: il 68000 da 2 a 8 volte più veloce, i chip al loro tempo; `Turbo=Auto` solo quando il gioco è in ritardo; un pulsante sulla barra, la scelta ricordata per ogni gioco (§26) | `tests/whd/turbo.s`: i giri di un ciclo in 10 fotogrammi |
 | dopo M8 ✅ | `SteadyColors`: lo sfondo non lampeggia con il colore del puntatore (Monkey Island); un pulsante sulla barra, la scelta ricordata per ogni gioco (§27) | `tests/whd/steady.s`: lo sfondo e lo sprite al fotogramma 50 |
-| dopo M8 ✅ | filtri (nitido, CRT, liscio, morbido) e formato (originale, zoom sull'immagine del gioco, pieno); due pulsanti sulla barra per il gioco in corso, la scelta di base nelle impostazioni (§28) | `steady.s` con le opzioni e `whdload.prefs`; Cannon Fodder CD32 e Oscar a 1920 x 1080 a mano |
+| dopo M8 ✅ | filtri (HD, ultra, super, nitido, CRT, liscio, morbido) e formato (originale, zoom sull'immagine del gioco, pieno); due pulsanti sulla barra per il gioco in corso, la scelta di base nelle impostazioni (§28) | `steady.s` con le opzioni e `whdload.prefs`; Cannon Fodder CD32 e Oscar a 1920 x 1080 a mano |
 | poi | JIT nel modo WHDLoad: per ora no, vedi sotto | |
 
 Il JIT nel modo WHDLoad non farebbe andare i giochi più veloci: il tempo
@@ -1400,7 +1400,7 @@ refresh), a 100 Hz (ogni fotogramma 2 volte), a 60 Hz (l'orologio) e a
 
 In cima alla finestra del gioco c'è una barra con sei pulsanti:
 **Salva stato**, **Carica stato**, **Schermo intero (F12)**, il filtro e
-il formato dell'immagine, **Filtro: super** e **Formato: pieno** (§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
+il formato dell'immagine, **Filtro: HD** e **Formato: pieno** (§28), e la velocità della CPU, **CPU: A500**, **CPU: Auto** o **CPU: x4
 (Turbo)** (§26); un settimo, **Colori: originali** / **Colori: fermi**,
 compare per i giochi che fanno lampeggiare un colore degli sprite (§27).
 In una finestra stretta la barra va su più righe. In schermo
@@ -1677,10 +1677,10 @@ pieno / originale / zoom**; di base *pieno*):
   più larghi; nella finestra, che ha già la forma del quadro, quasi non
   si vede).
 
-**Il filtro** (`Filter=Super|HD|CRT|Sharp|Smooth|Soft`, il pulsante
-**Filtro: super / HD / CRT / nitido / liscio / morbido**; di base *super*):
+**Il filtro** (`Filter=HD|Ultra|Super|CRT|Sharp|Smooth|Soft`, il pulsante
+**Filtro: HD / ultra / CRT / nitido / liscio / morbido / super**; di base *HD*):
 
-- *super*, il predefinito: una via di mezzo fra morbido, liscio e nitido
+- *super*: una via di mezzo fra morbido, liscio e nitido
   (`super_make` in `src/display_sdl.c`). Sui pixel dell'immagine (quelli
   lores quando ogni pixel è largo due), una riga per riga del gioco:
   1. il dithering si fonde, come su un televisore: un pixel di una
@@ -1694,7 +1694,7 @@ pieno / originale / zoom**; di base *pieno*):
      quindi una scacchiera non sembra un bordo;
   3. la GPU lo ingrandisce di un numero intero con il più vicino e poi lo
      scala in modo lineare dove va, come nitido: bordi puliti.
-- *HD*: l'immagine 4 volte più grande con i contorni ricostruiti
+- *HD*, il predefinito: l'immagine 4 volte più grande con i contorni ricostruiti
   (`src/hd_scale.c`), poi scalata dalla GPU in modo lineare dove va. Sui
   pixel dell'immagine (lores quando ogni pixel è largo due), il dithering
   si fonde come in *super*; poi ogni pixel diventa 4 x 4 e per ciascuno
@@ -1713,6 +1713,29 @@ pieno / originale / zoom**; di base *pieno*):
   che resta all'emulazione, al massimo 8): circa 4,5 ms a fotogramma per
   un'immagine lores su un core solo, poco più di 2 su quattro. Così il
   gioco, e il suo suono, non restano indietro;
+- *ultra*, solo su Windows: tutto lo fa la scheda grafica, con Direct3D 11
+  (`src/gpu_d3d11.c`, i passi in `src/ultra/*.hlsl`). Prima i colori, sui
+  pixel dell'immagine: il dithering si riconosce e si fonde, i bordi già
+  sfumati dal grafico tornano netti, le fasce di tinte vicine (i cieli)
+  diventano una sfumatura. Poi i contorni, direttamente ai pixel della
+  finestra: per ogni pixel si decide dove passa il bordo fra i colori vicini,
+  lo si segue lungo gli scalini e lo si disegna antialiasato. Infine una luce
+  leggera segue le sfumature e dà volume. Il codice è di ami68x, scritto da
+  zero. Il renderer di SDL è quello Direct3D 11, e il filtro disegna nella
+  sua finestra con uno stato tutto suo (`SwapDeviceContextState`), quindi la
+  barra e i pannelli vanno come con gli altri.
+  Misurato a 1536 x 864 su una grafica Intel integrata: da 3,4 a 9,1 ms a
+  fotogramma. Se in media ne servono più di 11, o se i fotogrammi restano in
+  ritardo per due secondi (`whd_display_late`), il filtro fa meno: prima
+  disegna al massimo a 4 volte l'immagine e lascia l'ultimo ingrandimento
+  alla scheda, poi fa solo i contorni, poi lascia il posto a HD. Va in HD
+  anche dove Direct3D 11 non c'è, e su Linux e macOS. Punti deboli: il
+  fogliame fitto (The Settlers) diventa a scaglie, le scritte e i dettagli
+  piccoli prendono bordi strani. Per i test: `AMI68X_GPULOG=1` scrive i
+  tempi, `AMI68X_ULTRA=1`...`3` fissa il livello, `AMI68X_ULTRAMS=` la soglia.
+  Chi cambia un `.hlsl` lancia `tools/ultra-shaders.py` su Windows e mette
+  nel commit anche `ultra_d3d11.inc`: la build di Windows si fa su Linux, dove
+  il compilatore degli shader non c'è;
 - *nitido*: ogni pixel ingrandito di un numero intero di
   volte con il più vicino, fino ad avere almeno la misura di dove va, poi
   scalato lì in modo lineare (una texture di destinazione della GPU):
@@ -1742,13 +1765,16 @@ Il mouse segue la parte mostrata: le posizioni nella finestra tornano
 pixel del quadro attraverso il ritaglio e la scala, e i movimenti del
 mouse preso dal gioco si contano nello stesso modo (North & South).
 
-**I due pulsanti valgono per il gioco in corso.** La scelta di base di
+**I due pulsanti valgono per il gioco in corso**, e il filtro resta di quel
+gioco: va nel suo file `<Slave>.ami68x` (una riga `Filter=Ultra`), come la
+CPU (§26). Scegliere di nuovo il filtro di tutti i giochi toglie la riga.
+Nel file c'è solo quello che si è scelto in quel gioco. La scelta di base di
 tutti i giochi (da ami68x, dal Workbench, dalla riga di comando) sta in
 `~/.ami68x/whdload.prefs` (su Windows
 `%USERPROFILE%\.ami68x\whdload.prefs`), righe `Filter=` e `Fit=`, scritto
 dalla finestra delle impostazioni di ami68x (un doppio clic su ami68x,
-vedi il README), con `Resume=` (§25); senza file, *super* e *pieno*. Le opzioni valgono più
-del file, e con `FullScreen=Yes` i giochi partono a schermo intero, come
+vedi il README), con `Resume=` (§25); senza file, *HD* e *pieno*. Le opzioni valgono più
+dei due file, e con `FullScreen=Yes` i giochi partono a schermo intero, come
 con l'opzione `FullScreen`. (Prima i pulsanti scrivevano il file: un clic
 per prova cambiava tutti i giochi dopo.) In schermo intero la barra non c'è: si
 sceglie nella finestra, poi `F12`.
@@ -1757,11 +1783,14 @@ sceglie nella finestra, poi `F12`.
 messaggio che non entra nell'ultima riga compare su una striscia scura
 in fondo all'immagine.
 
-Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (super,
+Test: `tests/run_whd.sh` lancia `steady.slave` senza opzioni (HD,
 pieno), con un `whdload.prefs` (`Filter=Soft`, `Fit=Zoom`), con
 `Filter=Smooth` sopra il file, con `Filter=sharp Fit=frame`, con un valore
-sbagliato (l'uso, uscita 20) e con `FullScreen=Yes` nel file; il fotogramma 50 è sempre lo stesso. A mano:
+sbagliato (l'uso, uscita 20) e con `FullScreen=Yes` nel file; il fotogramma 50 è sempre lo stesso; poi
+preme il pulsante del filtro e guarda che il gioco lo ricordi, insieme a
+quello che il suo file diceva già. A mano:
 Cannon Fodder CD32 in una finestra di 1920 x 1080 con i quattro filtri e i
 tre formati, Oscar AGA con lo zoom, la barra su due righe in una finestra
 di 600 pixel e un clic sul formato (Xvfb); su Windows (Wine) il file in
-`%USERPROFILE%\.ami68x` letto, e un clic sul filtro che non lo scrive.
+`%USERPROFILE%\.ami68x` letto, e un clic sul filtro che non lo scrive. *Ultra*,
+che nella suite è sempre HD, è provato a mano su Windows.

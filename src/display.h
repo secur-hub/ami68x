@@ -68,13 +68,18 @@ int     disp_fullscreen(disp_t *d, int on, int hz);
 int     disp_is_fullscreen(disp_t *d);
 /* a window of disp_vsync: how the picture goes into it. filter: DISP_SOFT
  * scaled linearly (blurred), DISP_SHARP square pixels with clean edges,
- * DISP_CRT a television's lines and softness, DISP_SMOOTH stairs rounded,
+ * DISP_CRT a television's lines and softness, DISP_SMOOTH stairs rounded (Scale2x),
  * DISP_SUPER dithering melted, stairs softened, edges clean, DISP_HD
- * four times bigger with the edges rebuilt (hd_scale.c)
- * (Scale2x); fit 1 stretched over the window, 0 with its proportions; the
+ * four times bigger with the edges rebuilt (hd_scale.c), DISP_ULTRA the
+ * contours, the tones and the light redrawn by the graphics card (gpu.h;
+ * DISP_HD where it cannot); fit 1 stretched over the window, 0 with its proportions; the
  * part shown (cw 0: all); rpl rows of the picture a line of the game */
-enum { DISP_SOFT, DISP_SHARP, DISP_CRT, DISP_SMOOTH, DISP_SUPER, DISP_HD };
+enum { DISP_SOFT, DISP_SHARP, DISP_CRT, DISP_SMOOTH, DISP_SUPER, DISP_HD, DISP_ULTRA, DISP_FILTERS };
 void    disp_video(disp_t *d, int filter, int fit, int cx, int cy, int cw, int ch, int rpl);
+/* 1: the window can draw with that filter as it is; DISP_ULTRA is made ready
+ * now (up to half a second: better before a game starts than in it) */
+int     disp_filter_ready(disp_t *d, int filter);
+void    disp_filter_less(disp_t *d);    /* the frames stay late: DISP_ULTRA does less of its work, if it can */
 /* a window of disp_vsync: a bar of buttons (Latin-1 labels) above the picture,
  * hidden in full screen; a click on one is a DE_TOOL event. A message shown
  * at the bar's right for ms milliseconds */
@@ -103,7 +108,8 @@ int     disp_glyph(unsigned char latin1);
 void   *disp_font_surface(void);
 /* tests: 1 = no real display (SDL_VIDEODRIVER=dummy); a simulated event on
  * a window of disp_vsync: key=<SDL's name, Shift+ before it>, click=x/y,
- * tool=n (a click on that button), size=WxH; shot=file.bmp, what the next
+ * tool=n (a click on that button), size=WxH, lost (the graphics card lost and
+ * found again, as SDL says it); shot=file.bmp, what the next
  * present shows */
 int     disp_dummy(void);
 void    disp_test(disp_t *d, const char *step);

@@ -938,6 +938,16 @@ static void measure(void)
                 lock_k ? "the display keeps time" : "the clock keeps time");
 }
 
+/* each frame: how late it is (whd_chips.c). Two seconds never on time, with
+ * the emulation itself quick enough: the presents hold it back, and the
+ * ultra filter does less (a stop of a moment is made up for in one) */
+void whd_display_late(int64_t by, int64_t work)
+{
+    static int n;
+    if (by < 40000000 || work > 14000000) { n = 0; return; }
+    if (++n >= 100) { n = 0; disp_filter_less(win); }
+}
+
 int64_t whd_display_paced(void)
 {
     if (!lock_k || disp_hz <= 0) return 0;
@@ -947,8 +957,8 @@ int64_t whd_display_paced(void)
 /* the toolbar: save, load, full screen, the filter, the format, the CPU's
  * speed; the colours (SteadyColors) once the game cycles a colour of the
  * sprites, or with the option on */
-static const char *const filter_it[6] = { "morbido", "nitido", "CRT", "liscio", "super", "HD" };
-static const char *const filter_en[6] = { "soft", "sharp", "CRT", "smooth", "super", "HD" };
+static const char *const filter_it[DISP_FILTERS] = { "morbido", "nitido", "CRT", "liscio", "super", "HD", "ultra" };
+static const char *const filter_en[DISP_FILTERS] = { "soft", "sharp", "CRT", "smooth", "super", "HD", "ultra" };
 static const char *const fit_it[3] = { "originale", "zoom", "pieno" };
 static const char *const fit_en[3] = { "frame", "zoom", "stretch" };
 
@@ -956,7 +966,7 @@ static void toolbar(void)
 {
     if (!win) return;
     char cpu[32], flt[32], fit[32];
-    snprintf(flt, sizeof flt, g_whd.it ? "Filtro: %s" : "Filter: %s", (g_whd.it ? filter_it : filter_en)[g_whd.filter % 6]);
+    snprintf(flt, sizeof flt, g_whd.it ? "Filtro: %s" : "Filter: %s", (g_whd.it ? filter_it : filter_en)[g_whd.filter % DISP_FILTERS]);
     snprintf(fit, sizeof fit, g_whd.it ? "Formato: %s" : "Fit: %s", (g_whd.it ? fit_it : fit_en)[g_whd.fit % 3]);
     int now = whd_turbo_now();
     if (g_whd.turbo == 0) snprintf(cpu, sizeof cpu, now > 1 ? "CPU: Auto (x%d)" : "CPU: Auto (A500)", now);
@@ -984,6 +994,7 @@ static void toggle_turbo(void)
     int fast = g_whd.turbo_fast > 1 ? g_whd.turbo_fast : 4;
     g_whd.turbo = g_whd.turbo == 1 ? 0 : g_whd.turbo == 0 ? fast : 1;
     toolbar();
+    g_whd.turbo_own = 1;
     whd_game_prefs_save();
     if (g_whd.turbo == 0)
         snprintf(t, sizeof t, g_whd.it ? "CPU automatica: più veloce quando il gioco è in ritardo" : "automatic CPU: faster when the game is late");
@@ -1004,33 +1015,38 @@ static void toggle_steady(void)
             pf12[steady[i].n] = p; pfpal[steady[i].n] = rgb12(p);
         }
     toolbar();
+    g_whd.steady_own = 1;
     whd_game_prefs_save();
     whd_display_msg(g_whd.steady
         ? (g_whd.it ? "Colori fermi: lo sfondo non lampeggia con il puntatore" : "steady colours: the picture does not pulse with the pointer")
         : (g_whd.it ? "Colori originali, come su un Amiga" : "original colours, as on an Amiga"));
 }
 
-/* the filter button: super (the default), HD, CRT, sharp, smooth, soft, super again;
+/* the filter button: HD (the default), ultra (where the graphics card can), CRT, sharp, smooth, soft, super, HD again;
  * the format button: stretched (the default), the whole frame, zoomed. From the next frame, for
- * this game only: the default for every game is the settings window's (~/.ami68x/whdload.prefs) */
+ * this game only, which remembers its filter (whd_game_filter): the default for every game is the settings window's (~/.ami68x/whdload.prefs) */
 static void toggle_filter(void)
 {
-    static const char *const say_it[6] = {
+    static const char *const say_it[DISP_FILTERS] = {
         "Filtro morbido: l'immagine scalata e sfumata",
         "Filtro nitido: pixel quadrati e netti",
         "Filtro CRT: le righe e la morbidezza di un televisore",
         "Filtro liscio: i bordi dei pixel arrotondati (Scale2x)",
         "Filtro super: il dithering fuso, i bordi ammorbiditi, i pixel nitidi",
-        "Filtro HD: i contorni ricostruiti, lisci alla risoluzione dello schermo" };
-    static const char *const say_en[6] = {
+        "Filtro HD: i contorni ricostruiti, lisci alla risoluzione dello schermo",
+        "Filtro ultra: contorni, colori e luce ridisegnati dalla scheda grafica" };
+    static const char *const say_en[DISP_FILTERS] = {
         "soft filter: the picture scaled and blurred",
         "sharp filter: square pixels with clean edges",
         "CRT filter: a television's lines and softness",
         "smooth filter: the pixels' stairs rounded (Scale2x)",
         "super filter: the dithering melted, the stairs softened, the pixels clean",
-        "HD filter: the edges rebuilt, smooth at the screen's resolution" };
-    static const int next[6] = { DISP_SUPER, DISP_SMOOTH, DISP_SHARP, DISP_SOFT, DISP_HD, DISP_CRT };
-    g_whd.filter = next[g_whd.filter % 6];
+        "HD filter: the edges rebuilt, smooth at the screen's resolution",
+        "ultra filter: the contours, the colours and the light redrawn by the graphics card" };
+    static const int next[DISP_FILTERS] = { DISP_SUPER, DISP_SMOOTH, DISP_SHARP, DISP_SOFT, DISP_HD, DISP_ULTRA, DISP_CRT };
+    g_whd.filter = next[g_whd.filter % DISP_FILTERS];
+    if (!disp_filter_ready(win, g_whd.filter)) g_whd.filter = next[g_whd.filter];
+    whd_game_filter(g_whd.filter);
     toolbar();
     whd_display_msg((g_whd.it ? say_it : say_en)[g_whd.filter]);
 }
@@ -1391,6 +1407,7 @@ void whd_display_setup(void)
         const char *v = getenv("AMI68X_WHDVSYNC");
         nolock = v && *v == '0';
         vs_ok = win ? disp_vsync(win) : 0;
+        if (win) disp_filter_ready(win, g_whd.filter);       /* now, not at the first frame */
         if (win) toolbar();
         if (fake_hz > 0) vs_ok = 1;
         if (g_whd.fullscreen) disp_fullscreen(win, 1, (int)(emu_rate() + 0.5));

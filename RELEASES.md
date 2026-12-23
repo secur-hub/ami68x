@@ -6,12 +6,22 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 
 ### Italiano
 
+Novità:
+- Giochi WHDLoad: **nuovo filtro «ultra»**, solo su Windows. La scheda grafica ridisegna l'immagine del gioco: contorni lisci, cieli a strisce che diventano sfumature, un po' di luce che dà volume. Rende meglio con figure grandi e colori pieni (Superfrog, Oscar); fogliame fitto e scritte piccole possono peggiorare. Se la scheda non ce la fa, il filtro si alleggerisce da solo e poi passa a HD.
+- Giochi WHDLoad: **ogni gioco ricorda il suo filtro**. Quello scelto con il pulsante «Filtro» durante una partita torna la volta dopo, solo in quel gioco.
+- Giochi WHDLoad: **il filtro di base è ora HD**, che ricostruisce i contorni; prima era «super». Chi ha già salvato le impostazioni tiene il suo e lo cambia da lì.
+
 Correzioni:
 - Workbench: **ogni ami68x aperto ha la sua `RAM:`**. Avviando da un disco un secondo ami68x mentre il primo era ancora aperto, la `RAM:` del primo veniva svuotata e i file che c'erano si perdevano. A ogni avvio la `RAM:` resta vuota, come su un Amiga appena acceso.
 
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
 ### English
+
+New:
+- WHDLoad games: **a new filter, "ultra"**, on Windows only. The graphics card redraws the game's picture: smooth contours, banded skies turned into gradients, a little light that gives volume. Best with big figures and solid colours (Superfrog, Oscar); thick foliage and small lettering may look worse. If the card cannot keep up, the filter does less by itself, then gives way to HD.
+- WHDLoad games: **each game remembers its filter**. The one chosen with the "Filter" button while playing is back next time, in that game only.
+- WHDLoad games: **the default filter is now HD**, which rebuilds the edges; it was "super". Those with saved settings keep theirs, and change it there.
 
 Fixes:
 - Workbench: **every open ami68x has a `RAM:` of its own**. Starting a second ami68x from a disk while the first was still open emptied the first one's `RAM:`, and the files in it were lost. `RAM:` is still empty at every start, as on an Amiga just switched on.

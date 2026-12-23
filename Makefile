@@ -18,7 +18,7 @@ ifeq ($(WIN),1)
 CC      = x86_64-w64-mingw32-gcc
 BUILD   = build-win
 EXE     = ami68x.exe
-SRC    += src/win32.c src/display_sdl.c src/hd_scale.c
+SRC    += src/win32.c src/display_sdl.c src/hd_scale.c src/gpu_d3d11.c
 CFLAGS += -include src/win/compat.h -Isrc/win -DHAVE_SDL -DSDL_MAIN_HANDLED -I$(SDL2_WIN)/include -I$(SDL2_WIN)/include/SDL2
 ifneq ($(PNG_WIN),)
 # PNG pictures for the datatypes: zlib and libpng built for mingw, installed in PNG_WIN

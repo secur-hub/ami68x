@@ -7,6 +7,7 @@
  * "dummy" video driver (headless tests). */
 #include "display.h"
 #include "hd_scale.h"
+#include "gpu.h"
 #include "util.h"
 #include <SDL2/SDL.h>
 #ifdef _WIN32
@@ -83,12 +84,23 @@ struct disp {
     uint32_t *buf, *buf2;              /* the filters made by the CPU */
     size_t bufn, buf2n;
     int maxtex;                        /* the renderer's largest texture */
+    /* ultra: drawn by the graphics card (gpu.h) */
+    gpu_t *gpu;
+    int gpu_no;                        /* it cannot, or is too slow for it: HD instead */
+    int gpu_level, gpu_ow, gpu_oh;     /* how much it does (GPU_*), chosen for a picture that big in the window */
+    unsigned lost;                     /* lost_n when the textures were made */
+    int gpu_n;                         /* the times measured at that level, */
+    double gpu_ms;                     /* and their sum */
     /* disp_ui: a panel over the picture */
     disp_ui_fn ui;
     void *ui_ud;
     SDL_Texture *ui_tex[8];
     char shot[1024];                   /* disp_test: the next present saved there */
 };
+
+static unsigned lost_n;                    /* how many times the graphics card was lost (disp_poll) */
+
+static void ultra_close(disp_t *d);
 
 extern const uint8_t font8x8[95][8];
 
@@ -349,6 +361,12 @@ void disp_test(disp_t *d, const char *s)
     else if (sscanf(s, "click=%d/%d", &a, &b) == 2) test_click(d, a, b);
     else if (sscanf(s, "tool=%d", &a) == 1 && a >= 0 && a < d->tb_n)
         test_click(d, (d->tb_x0[a] + d->tb_x1[a]) / 2, (d->tb_y0[a] + d->tb_y1[a]) / 2);
+    else if (!strcmp(s, "lost")) {                     /* as when the graphics card is lost and found again */
+        SDL_Event e;
+        memset(&e, 0, sizeof e);
+        e.type = SDL_RENDER_DEVICE_RESET;
+        SDL_PushEvent(&e);
+    }
     else if (!strncmp(s, "key=", 4)) {
         SDL_Event e;
         memset(&e, 0, sizeof e);
@@ -526,6 +544,7 @@ void disp_close(disp_t *d)
     if (d->tex2) SDL_DestroyTexture(d->tex2);
     if (d->tex3) SDL_DestroyTexture(d->tex3);
     free(d->buf); free(d->buf2);
+    ultra_close(d);
     if (d->ren) SDL_DestroyRenderer(d->ren);
     SDL_DestroyWindow(d->win);
     free(d);
@@ -983,17 +1002,129 @@ static int hd_make(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr)
     return 1;
 }
 
+/* ULTRA: the picture as hd_make takes it, then all is up to the graphics card
+ * (gpu.h), which draws at the window's own pixels. How much of it is done
+ * follows the time it takes: all; all but the last pass at most four times
+ * the picture's size; the contours only; at last not at all, and HD draws
+ * from then on. Until that, a bigger or smaller window tries it all again */
+#ifdef _WIN32
+#define ULTRA_MS 11.0                    /* more than this a frame, for ULTRA_N of them in the mean: too slow */
+#define ULTRA_N 40
+
+static int ultra_ready(disp_t *d)
+{
+    if (d->gpu) return 1;
+    if (d->gpu_no || !d->ren) return 0;
+    Uint32 t0 = SDL_GetTicks();
+    void *dev = SDL_RenderGetD3D11Device(d->ren);
+    if (dev) {
+        SDL_RenderFlush(d->ren);
+        d->gpu = gpu_open(dev);
+    }
+    if (!d->gpu) d->gpu_no = 1;
+    d->gpu_level = 0;
+    if (getenv("AMI68X_GPULOG")) fprintf(stderr, "[gpu] ultra: %s, %u ms\n", d->gpu ? "ready" : "not possible", (unsigned)(SDL_GetTicks() - t0));
+    return d->gpu != NULL;
+}
+
+static void ultra_close(disp_t *d)
+{
+    gpu_close(d->gpu);
+    d->gpu = NULL;
+}
+
+/* 1: drawn, at to in the window */
+static int ultra_draw(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr, SDL_Rect to)
+{
+    static int bw, L;
+    static disp_t *of;
+    if (!ultra_ready(d)) return 0;
+    uint32_t *a = NULL;
+    if (rgb) {
+        int rpl = d->rpl, lores = !(sr.x & 1) && sr.w >= 2;
+        L = sr.h / rpl;
+        if (L < 1) L = 1;
+        for (int l = 0; l < L && lores; l++) {
+            const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+            for (int x = 0; x + 1 < sr.w; x += 2) if (row[x] != row[x + 1]) { lores = 0; break; }
+        }
+        bw = lores ? sr.w / 2 : sr.w;
+        a = buf_get(&d->buf2, &d->buf2n, (size_t)bw * L);
+        if (!a) return 0;
+        for (int l = 0; l < L; l++) {
+            const uint32_t *row = rgb + (size_t)(sr.y + l * rpl) * w + sr.x;
+            uint32_t *t = a + (size_t)l * bw;
+            if (lores) for (int x = 0; x < bw; x++) t[x] = row[2 * x];
+            else memcpy(t, row, (size_t)bw * 4);
+        }
+        of = d;
+    } else if (of != d) return 0;
+    int force = 0, lv;
+    const char *e = getenv("AMI68X_ULTRA");      /* tests: 1 to 3, always that level */
+    if (e && *e >= '1' && *e <= '3') force = *e - '0';
+    double most = ULTRA_MS;
+    if ((e = getenv("AMI68X_ULTRAMS")) && *e) most = atof(e);    /* tests: as if the card were slow */
+    if (!d->gpu_level || d->gpu_ow != to.w || d->gpu_oh != to.h) {
+        d->gpu_level = GPU_ALL;
+        d->gpu_ow = to.w; d->gpu_oh = to.h;
+        d->gpu_n = 0; d->gpu_ms = 0;
+    }
+    for (double ms; (ms = gpu_time(d->gpu, &lv)) >= 0; ) {
+        if (lv != d->gpu_level || ms == 0) continue;
+        d->gpu_ms += ms;
+        if (++d->gpu_n < ULTRA_N) continue;
+        double mean = d->gpu_ms / d->gpu_n;
+        if (getenv("AMI68X_GPULOG")) fprintf(stderr, "[gpu] ultra: level %d, %dx%d to %dx%d, %.2f ms\n", lv, bw, L, to.w, to.h, mean);
+        d->gpu_n = 0; d->gpu_ms = 0;
+        if (mean <= most || force) continue;
+        if (d->gpu_level > GPU_CONTOURS) d->gpu_level--;
+        else { ultra_close(d); d->gpu_no = 1; return 0; }
+    }
+    if (force) d->gpu_level = force;
+    return gpu_draw(d->gpu, a, bw, L, to.x, to.y, to.w, to.h, d->gpu_level);
+}
+#else
+static int  ultra_ready(disp_t *d) { (void)d; return 0; }
+static void ultra_close(disp_t *d) { (void)d; }
+static int  ultra_draw(disp_t *d, const uint32_t *rgb, int w, SDL_Rect sr, SDL_Rect to) { (void)d; (void)rgb; (void)w; (void)sr; (void)to; return 0; }
+#endif
+
+int disp_filter_ready(disp_t *d, int filter) { return d && (filter != DISP_ULTRA || ultra_ready(d)); }
+
+void disp_filter_less(disp_t *d)
+{
+    if (!d || d->filter != DISP_ULTRA || !d->gpu || d->gpu_level <= GPU_CONTOURS) return;
+    d->gpu_level--;
+    d->gpu_n = 0; d->gpu_ms = 0;
+    if (getenv("AMI68X_GPULOG")) fprintf(stderr, "[gpu] ultra: late, level %d\n", d->gpu_level);
+}
+
+/* the graphics card was lost and SDL has made its device again (a new driver,
+ * a computer woken up): the textures are empty and must be made again */
+static void textures_lost(disp_t *d)
+{
+    SDL_Texture **t[] = { &d->tex, &d->tex2, &d->tex3, &d->font };
+    for (int i = 0; i < 4; i++) if (*t[i]) { SDL_DestroyTexture(*t[i]); *t[i] = NULL; }
+    for (int i = 0; i < 8; i++) if (d->ui_tex[i]) { SDL_DestroyTexture(d->ui_tex[i]); d->ui_tex[i] = NULL; }
+    d->lost = lost_n;
+    ultra_close(d);
+    hd_stale = 1;
+}
+
 int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
 {
     if (!d) return 1;
     if (d->ren) {                                /* disp_vsync: a texture, scaled into the window */
-        if (d->filter != DISP_HD) hd_stale = 1;
+        if (d->lost != lost_n) textures_lost(d);
+        int filter = d->filter;
+        if (filter == DISP_ULTRA && !ultra_ready(d)) filter = DISP_HD;
+        if (filter != DISP_HD) hd_stale = 1;
         if (!d->tex || d->tw != w || d->th != h) {
             if (d->tex) SDL_DestroyTexture(d->tex);
             d->tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
             d->tw = w; d->th = h;
         }
-        if (rgb && d->tex) SDL_UpdateTexture(d->tex, NULL, rgb, w * 4);
+        if (rgb && d->tex && filter != DISP_ULTRA) SDL_UpdateTexture(d->tex, NULL, rgb, w * 4);
         /* the part shown: the crop of disp_video, else all */
         SDL_Rect sr = { 0, 0, w, h };
         if (d->crop.w > 0 && d->crop.h > 0) {
@@ -1025,26 +1156,39 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
         /* the filter: what goes into the window, the picture or tex2 */
         SDL_Texture *t = d->tex;
         const SDL_Rect *from = &sr;
-        if (d->tex) {
+        SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
+        if (filter == DISP_ULTRA) {
+            SDL_RenderClear(d->ren);
+            SDL_RenderFillRect(d->ren, &to);                 /* (with a drawing the window becomes the target) */
+            SDL_RenderFlush(d->ren);
+            if (ultra_draw(d, rgb, w, sr, to)) t = NULL;
+            else {                                           /* this frame soft; HD from the next, if the card gave up */
+                filter = DISP_SOFT;
+                if (rgb && d->tex) SDL_UpdateTexture(d->tex, NULL, rgb, w * 4);
+            }
+        }
+        if (t) {
             int made = 0;
-            if (d->filter == DISP_SHARP) made = sharp_draw(d, sr, to);
-            else if (d->filter == DISP_CRT || d->filter == DISP_SMOOTH || d->filter == DISP_SUPER || d->filter == DISP_HD) {
+            if (filter == DISP_SHARP) made = sharp_draw(d, sr, to);
+            else if (filter == DISP_CRT || filter == DISP_SMOOTH || filter == DISP_SUPER || filter == DISP_HD) {
                 made = !rgb && d->tex2 && !d->t2target;              /* the same frame again: as made last time */
-                if (rgb) made = d->filter == DISP_CRT ? crt_make(d, rgb, w, sr, to.h)
-                              : d->filter == DISP_SMOOTH ? smooth_make(d, rgb, w, sr)
-                              : d->filter == DISP_HD ? hd_make(d, rgb, w, sr) : super_make(d, rgb, w, sr);
+                if (rgb) made = filter == DISP_CRT ? crt_make(d, rgb, w, sr, to.h)
+                              : filter == DISP_SMOOTH ? smooth_make(d, rgb, w, sr)
+                              : filter == DISP_HD ? hd_make(d, rgb, w, sr) : super_make(d, rgb, w, sr);
             }
             if (made) { t = d->tex2; from = NULL; }
-            else if (d->filter != DISP_SHARP) SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeLinear);   /* sharp: nearest */
-            if (made && d->filter == DISP_SUPER) {                   /* then as sharp */
+            else if (filter != DISP_SHARP) SDL_SetTextureScaleMode(d->tex, SDL_ScaleModeLinear);   /* sharp: nearest */
+            if (made && filter == DISP_SUPER) {                   /* then as sharp */
                 SDL_Rect all = { 0, 0, d->t2w, d->t2h };
                 SDL_Texture *up = sharp_up(d, d->tex2, all, to, &d->tex3, &d->t3w, &d->t3h);
                 if (up) t = up;
             }
         }
-        SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
-        SDL_RenderClear(d->ren);
-        if (t) SDL_RenderCopy(d->ren, t, from, &to);
+        if (t) {
+            SDL_SetRenderDrawColor(d->ren, 0, 0, 0, 255);
+            SDL_RenderClear(d->ren);
+            SDL_RenderCopy(d->ren, t, from, &to);
+        }
         if (th) tb_draw(d, ww, wh, th, k);
         if (d->ui) d->ui(d, ow, oh, (int)(th * k + 0.5), d->ui_ud);
         if (*d->shot) shot_save(d, ow, oh);
@@ -1069,6 +1213,10 @@ static int with_renderer(disp_t *d, Uint32 wait)
     if (!d) return 0;
     if (d->ren) return d->vsync;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+#ifdef _WIN32
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");     /* for DISP_ULTRA; without it SDL takes what there is */
+#endif
+    d->lost = lost_n;
     d->ren = SDL_CreateRenderer(d->win, -1, SDL_RENDERER_ACCELERATED | wait);
     if (!d->ren && wait) d->ren = SDL_CreateRenderer(d->win, -1, wait);
     if (!d->ren) d->ren = SDL_CreateRenderer(d->win, -1, 0);
@@ -1241,6 +1389,7 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
         ev->age_ms = SDL_GetTicks() - e.common.timestamp;   /* the program may have been busy */
         if (ev->age_ms > 10000) ev->age_ms = 0;
         switch (e.type) {
+        case SDL_RENDER_DEVICE_RESET: lost_n++; break;
         case SDL_WINDOWEVENT:
             ev->d = from_id(e.window.windowID);
             switch (e.window.event) {

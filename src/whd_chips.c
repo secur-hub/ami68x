@@ -313,6 +313,7 @@ static void host_sync(void)
         return;
     }
     due_ns += frame_ns;
+    if (st.wake) whd_display_late(at - due_ns, at - st.wake - waited);
     if (at > due_ns && st.n > 1) { st.late++; if (at - due_ns > st.late_max) st.late_max = at - due_ns; }
     if (at > due_ns + 200000000) { due_ns = at; st.wake = host_ns(); return; }   /* far behind: no catching up */
     if (due_ns > at && !whd_display_wait(due_ns)) whd_sleep_until(due_ns);   /* Blend: the display presents until then */

@@ -463,10 +463,10 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
         # Filter= and Fit=: the default, ~/.ami68x/whdload.prefs, an option over it, a wrong value,
         # FullScreen=Yes as the settings window writes it;
         # only the window changes: the frame is the same
-        for k in "the default||Filter=Super Fit=Stretch|" "whdload.prefs||Filter=Soft Fit=Zoom|Filter=Soft" \
+        for k in "the default||Filter=HD Fit=Stretch|" "whdload.prefs||Filter=Soft Fit=Zoom|Filter=Soft" \
                  "an option over whdload.prefs|Filter=Smooth|Filter=Smooth Fit=Zoom|Filter=Soft" \
-                 "the options|Filter=sharp Fit=frame|Filter=Sharp Fit=Frame|" "a wrong value|Filter=Blur|usage|" \
-                 "FullScreen=Yes in whdload.prefs (the settings window)||Filter=Super Fit=Zoom FullScreen|FullScreen=Yes"; do
+                 "ultra, HD where the card cannot|Filter=Ultra|Filter=Ultra Fit=Stretch|" "the options|Filter=sharp Fit=frame|Filter=Sharp Fit=Frame|" "a wrong value|Filter=Blur|usage|" \
+                 "FullScreen=Yes in whdload.prefs (the settings window)||Filter=HD Fit=Zoom FullScreen|FullScreen=Yes"; do
             IFS='|'; set -- $k; unset IFS
             name=$1; opts=$2; want=$3; prefs=$4
             rm -rf "$W/home"; mkdir -p "$W/home/.ami68x"
@@ -482,11 +482,23 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             if [ $rc = 0 ] && [ "$got" = ok ] && echo "$out" | grep -q "the picture: $want\$"; then echo "ok   whd video $name"
             else echo "FAIL whd video $name (exit $rc): $got"; echo "$out" | grep "the picture" ; status=1; fi
         done
+        # the filter button (the bar's fourth): the game remembers it in its .ami68x file, with what the file
+        # already said; every game's filter chosen again is no choice of its own; an option counts over it
+        rm -rf "$W/home" "$W/steady.ami68x"; mkdir -p "$W/home/.ami68x"; printf 'Filter=Super\nFit=Zoom\n' > "$W/home/.ami68x/whdload.prefs"
+        flt() { (cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDUI=$1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDKEYS=40:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload steady.slave $2 2>&1) | sed -n 's/.*the picture: Filter=\([A-Za-z]*\) .*/\1/p'; }
+        own() { tr '\n' ' ' < "$W/steady.ami68x"; }
+        a=$(flt 10:tool=3); f1=$(own); b=$(flt 99:tool=3); c=$(flt 99:tool=3 Filter=Soft)
+        d=$(flt 10:tool=3,14:tool=3,18:tool=3,22:tool=3,26:tool=3); f2=$(own); e=$(flt 99:tool=3)
+        echo SteadyColors=1 > "$W/steady.ami68x"; g=$(flt 10:tool=3); f3=$(own)
+        if [ "$a $b $c $d $e $g" = "Super HD Soft HD Super Super" ] && [ "$f1|$f2|$f3" = "Filter=HD ||SteadyColors=1 Filter=HD " ] \
+            && grep -q '^Filter=Super' "$W/home/.ami68x/whdload.prefs"; then echo "ok   whd video the filter button, remembered for the game"
+        else echo "FAIL whd video the filter button ($a $b $c $d $e $g; $f1|$f2|$f3)"; status=1; fi
+        rm -f "$W/steady.ami68x"
         # opened as Explorer does it (a double click on the file): ami68x file.slave is the game;
         # a floppy that is not AmigaDOS (a game that boots by itself) is refused with a message
         rm -rf "$W/home"; mkdir -p "$W/home"
         out=$(cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDKEYS=12:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" steady.slave 2>&1); rc=$?
-        if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=Super"; then echo "ok   whd steady.slave opened as a file (no --whdload)"
+        if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=HD"; then echo "ok   whd steady.slave opened as a file (no --whdload)"
         else echo "FAIL whd steady.slave opened as a file (exit $rc)"; echo "$out" | tail -5; status=1; fi
         # a game in its LhA archive, as it comes from the Internet: unpacked once into
         # ~/.ami68x/WHDLoad/<name> (the game's saves stay there), again when the archive changes
@@ -496,7 +508,7 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             G="$W/home/.ami68x/WHDLoad/Gioco"
             run_lha() { (cd "$W" && HOME="$W/home" SDL_VIDEODRIVER=dummy AMI68X_WHDNODISP=1 AMI68X_AUDIO=none AMI68X_WHDTRACE=1 AMI68X_WHDKEYS=12:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" "$@" 2>&1); }
             out=$(run_lha Gioco.lha); rc=$?
-            if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=Super" && [ -f "$G/Gioco/Gioco.slave" ] && [ -f "$G/.ami68x-from" ]; then
+            if [ $rc = 0 ] && echo "$out" | grep -q "the picture: Filter=HD" && [ -f "$G/Gioco/Gioco.slave" ] && [ -f "$G/.ami68x-from" ]; then
                 echo "ok   whd a game's .lha opened as a file: unpacked and started"
             else echo "FAIL whd a game's .lha opened as a file (exit $rc)"; echo "$out" | tail -5; status=1; fi
             echo "salvato" > "$G/Gioco/ReadMe"

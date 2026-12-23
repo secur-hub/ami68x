@@ -133,17 +133,20 @@ non serve e non è incluso; i chip dell'Amiga sono emulati per loro.
   Monkey Island: i pixel di un colore della stanza lampeggiano con il
   puntatore, come su un Amiga; il pulsante Colori: fermi li tiene fermi
   (anche questo si ricorda nel file .ami68x).
-  Il pulsante Filtro cambia come si vede l'immagine: super (il
-  predefinito: il dithering fuso, gli scalini dei pixel ammorbiditi ma
-  non arrotondati, i bordi netti), CRT (le righe e la morbidezza di un
+  Il pulsante Filtro cambia come si vede l'immagine: HD (il
+  predefinito: i contorni ricostruiti, lisci alla risoluzione dello
+  schermo), ultra (contorni, sfumature e luce ridisegnati dalla scheda
+  grafica; se la scheda non può, HD), super (il dithering fuso, gli
+  scalini dei pixel ammorbiditi ma non arrotondati, i bordi netti), CRT (le righe e la morbidezza di un
   televisore, il dithering si fonde come su un Amiga attaccato alla TV),
   nitido (pixel netti), liscio
   (i bordi dei pixel arrotondati) e morbido (sfumato). Il pulsante
   Formato: pieno (il predefinito: su tutto lo schermo, senza bande nere),
   originale (tutto il quadro, con il bordo) e zoom (solo l'immagine del
   gioco, con le sue proporzioni). I due
-  pulsanti cambiano solo il gioco in corso; la scelta di base di tutti i
-  giochi (super e pieno, se non la cambi) sta nelle impostazioni di ami68x
+  pulsanti cambiano solo il gioco in corso, e il filtro si ricorda per
+  quel gioco (nel file .ami68x); la scelta di base di tutti i
+  giochi (HD e pieno, se non la cambi) sta nelle impostazioni di ami68x
   (nel file %USERPROFILE%\.ami68x\whdload.prefs);
   scegli nella finestra, poi F12 per lo schermo intero.
   F12 o Alt+Invio: schermo intero e ritorno (la barra sparisce).

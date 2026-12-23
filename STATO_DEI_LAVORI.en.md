@@ -7,8 +7,8 @@ person or another assistant) that gets **only Git access**. It gathers the
 rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
-Last update: 23 December 2026, with the resolution, the state slots
-and MagicMenu (§7.3, §7.19, §7.20). Every version up
+Last update: 23 December 2026, with the resolution, the state slots,
+MagicMenu and the Ultra filter (§7.3, §7.19, §7.20, §7.22). Every version up
 to v0.2.39 is published: the next fixes go into v0.2.40.
 
 **Two sessions work in parallel: read §11 before starting.**
@@ -207,7 +207,8 @@ A "Rosetta-like" translator that runs Amiga 68k programs on x86-64 PCs
     `decrunch.c`.
   - Chips (outside WHDLoad too): `chip_custom.c`, `chip_host.c`, `chip.h`.
   - Display: `display_sdl.c` (windows, filters, toolbar, message boxes),
-    `display_none.c`, `display.h`, `hd_scale.c/.h` (HD filter).
+    `display_none.c`, `display.h`, `hd_scale.c/.h` (HD filter),
+    `gpu_d3d11.c`, `gpu.h`, `src/ultra/` (Ultra filter, Windows only).
   - WHDLoad: `whd.h`, `whd_cpu.c` (the CPU as WHDLoad leaves it, exceptions,
     protected pages), `whd_chips.c` (emulated clock, frames, CIAs, Turbo,
     statistics), `whd_display.c` (copper, bitplanes, sprites, Denise/Lisa,
@@ -736,6 +737,36 @@ other.
 Tests: `ramdue` in the suite (two disks together, then a third start); gui 481 ok,
 0 FAIL. On Windows two Workbench 3.1 together, one ended by force.
 
+### 7.22 The "Ultra" filter and the remembered filter (v0.2.40)
+
+The user wanted games "almost re-rendered", with sound and play still smooth.
+Of the ways tried (a neural network, separate layers, a dictionary of blocks,
+contours on the graphics card) the last one held. How it works and the variables
+for tests: WHDLOAD.en.md §28. To know:
+
+- `gpu_d3d11.c` takes the device of SDL's Direct3D 11 renderer and draws into
+  its window. The window becomes the target only after a rectangle and an
+  `SDL_RenderFlush`: clearing is not enough. Nothing of the window stays bound
+  at the end, or resizing fails.
+- **On Windows every filter now goes through Direct3D 11** (9 before). Without
+  it SDL picks another renderer by itself and Ultra becomes HD.
+- The suite does not try Ultra (always HD there): try it by hand on Windows.
+- The Filter button writes `Filter=` in the game's `.ami68x` file
+  (`whd_game_filter`); the file holds only the choices made in that game.
+
+Tried on Windows with Superfrog, Zool AGA, Oscar AGA and The Settlers: nearly as
+fast as super, no gap in Oscar's sound, a simulated lost card, the fallback to
+HD. Linux suite: whd 212 ok, gui 481, 0 FAIL. The user tried it: they like it, but
+not in every game, so HD is the default and Ultra a choice. **Not explained**:
+one time in four The Settlers stayed 0.2 s behind after a stall of the PC;
+`whd_display_late` should mend it, but was not seen at work. Not tried: other
+graphics cards, long games. With the PC very busy there were small gaps in the
+sound with super and with HD.
+
+Ideas after this one: gradient skies with the copper's real colours, an OpenGL
+version for Linux and macOS, drawing at the screen's real pixels (the games'
+windows let Windows enlarge them).
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -756,9 +787,9 @@ Tests: `ramdue` in the suite (two disks together, then a third start); gui 481 o
    late", "host CPU"; use them before and after every optimisation.
 6. **Known games**: `whd_resload.c` has a list with the settings tried for
    some games (e.g. Zool AGA with Turbo ×4; Oscar must stay at A500 speed).
-7. **Remembered options**: the CPU choice (Turbo) is remembered per game; the
-   Filter and Format buttons hold for the game being played.
-8. Defaults: **super** filter, **full** picture (also from the Workbench and
+7. **Remembered options**: the CPU choice (Turbo) is remembered per game, and
+   so is the filter (v0.2.40); the Format button holds for the game being played.
+8. Defaults: **HD** filter (v0.2.40, super before), **full** picture (also from the Workbench and
    the command line); in the window a click takes the mouse, F11 frees it.
 
 ## 9. Pending work and ideas
@@ -835,3 +866,6 @@ The full list is in the Italian file. Latest:
   the slots. Mind when testing with versions up to v0.2.39: a start from a disk
   empties `%TEMP%\ami68x-ram-0-boot`, the `RAM:` of the user's ami68x too (§7.21);
   set `TMPDIR` to a folder of yours.
+- **C → A, B, 23/12**: finished the Ultra filter, the filter remembered for each
+  game and HD as the default (§7.22), on `master`. All the files are free. The
+  lines of `RELEASES.md` are in section v0.2.40.

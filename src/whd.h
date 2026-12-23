@@ -159,9 +159,11 @@ typedef struct {
     int      resume_opt;             /* the option Resume= was given: whdload.prefs does not count */
     int      steady;                 /* SteadyColors: the picture does not take a sprite colour's cycle (whd_display.c) */
     int      steady_opt;             /* the option SteadyColors or NoSteadyColors was given: the .ami68x file does not count */
-    int      filter;                 /* the picture's filter: 0 soft, 1 sharp, 2 CRT, 3 smooth, 4 super (the default), 5 HD (DISP_SOFT..) */
+    int      filter;                 /* the picture's filter: 0 soft, 1 sharp, 2 CRT, 3 smooth, 4 super, 5 HD (the default), 6 ultra (DISP_SOFT..) */
     int      fit;                    /* 0 the whole frame, 1 zoomed on the game's picture, 2 that stretched over the window (the default) */
     int      filter_opt, fit_opt;    /* the options Filter= and Fit= were given: ~/.ami68x/whdload.prefs does not count */
+    int      turbo_own, steady_own;  /* the game's .ami68x file says it, or its button was pressed: the file keeps it */
+    int      filter_own;             /* the same for the filter: its number + 1, 0 = the one of every game */
     int      aga;                    /* the AGA chipset (WHDLF_ReqAGA, or the AGA option): Alice and Lisa */
     int      ntsc;                   /* an NTSC machine (the NTSC option): Agnus, clocks, 60 Hz */
     int      key_pressed;            /* the last key went down (resload_Delay ends) */
@@ -228,6 +230,7 @@ void whd_paula_stats(FILE *o);                               /* AMI68X_WHDSTATS:
 void whd_stats_print(void);
 int64_t whd_host_ns(void);                                   /* the host's monotonic clock */
 void whd_sleep_until(int64_t t);                              /* waits until whd_host_ns() reads t */
+void whd_display_late(int64_t by, int64_t work);                 /* each frame: ns after its time, ns the emulation took */
 int64_t whd_display_paced(void);                             /* ns a frame when the display's refresh keeps time, else 0 */
 int whd_display_wait(int64_t until_ns);
 int64_t whd_display_waited(void);                            /* ns the presents waited since the last call */                      /* Blend: presents until then; 0 = not doing it */
@@ -307,7 +310,8 @@ void whd_input_hold(void);                                   /* the game goes on
 void whd_video_prefs_read(int *filter, int *fit, int *fs, int *resume);
 int  whd_video_prefs_write(int filter, int fit, int fs, int resume);
 void whd_resume_pref_write(int resume);                      /* Resume= alone, the rest as it was */
-void whd_game_prefs_save(void);                             /* the game's .ami68x file: the CPU button's choice */
+void whd_game_prefs_save(void);                             /* the game's .ami68x file: the CPU, colours and filter buttons' choices */
+void whd_game_filter(int filter);                           /* the filter button: this game's filter, remembered in that file */
 void whd_display_turbo(void);                               /* the CPU's speed changed: the toolbar's button */
 int  whd_turbo_now(void);                                   /* the speed in effect: 1 an A500's (whd_chips.c) */
 void whd_display_msg(const char *text);                      /* on the toolbar (and stderr) */

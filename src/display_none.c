@@ -62,3 +62,5 @@ int disp_ui_tool(disp_t *d, int i, int *x, int *y) { (void)d; (void)i; (void)x; 
 int disp_ui_tool_at(disp_t *d, int x, int y) { (void)d; (void)x; (void)y; return -1; }
 int disp_dummy(void) { return 1; }
 void disp_test(disp_t *d, const char *step) { (void)d; (void)step; }
+int disp_filter_ready(disp_t *d, int filter) { (void)d; (void)filter; return 0; }
+void disp_filter_less(disp_t *d) { (void)d; }

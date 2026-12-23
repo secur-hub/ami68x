@@ -967,7 +967,7 @@ static void say(int err, const char *fmt, const char *arg)
     msg_until = SDL_GetTicks() + 6000;
 }
 
-static const int filter_order[6] = { 4, 5, 2, 1, 3, 0 };   /* super, HD, CRT, sharp, smooth, soft: as the toolbar */
+static const int filter_order[7] = { 5, 6, 2, 1, 3, 0, 4 };   /* HD, ultra, CRT, sharp, smooth, soft, super: as the toolbar */
 static const int fit_order[3] = { 2, 0, 1 };            /* stretch, frame, zoom */
 
 static int step(const int *order, int n, int v, int dir)
@@ -995,8 +995,8 @@ static void draw(const lprefs_t *p)
 
     static const char *const icons_it[3] = { "del disco", "NewIcons", "GlowIcons" };
     static const char *const icons_en[3] = { "the disk's own", "NewIcons", "GlowIcons" };
-    static const char *const filter_it[6] = { "morbido", "nitido", "CRT", "liscio", "super", "HD" };
-    static const char *const filter_en[6] = { "soft", "sharp", "CRT", "smooth", "super", "HD" };
+    static const char *const filter_it[7] = { "morbido", "nitido", "CRT", "liscio", "super", "HD", "ultra" };
+    static const char *const filter_en[7] = { "soft", "sharp", "CRT", "smooth", "super", "HD", "ultra" };
     static const char *const fit_it[3] = { "originale", "zoom", "pieno" };
     static const char *const fit_en[3] = { "frame", "zoom", "stretch" };
     static const char *const resume_it[3] = { "chiedi", "riprendi", "dall'inizio" };
@@ -1006,7 +1006,7 @@ static void draw(const lprefs_t *p)
     cycle(H_ICONS, cx, y, cw, (it ? icons_it : icons_en)[p->icons % 3]);
     y += 36;
     text(T("Filtro dei giochi", "Games' filter"), lx, y + 7, S, C_TEXT);
-    cycle(H_FILTER, cx, y, cw, (it ? filter_it : filter_en)[p->filter % 6]);
+    cycle(H_FILTER, cx, y, cw, (it ? filter_it : filter_en)[p->filter % 7]);
     y += 36;
     text(T("Formato dei giochi", "Games' format"), lx, y + 7, S, C_TEXT);
     cycle(H_FIT, cx, y, cw, (it ? fit_it : fit_en)[p->fit % 3]);
@@ -1292,7 +1292,7 @@ static int window_loop(lprefs_t *p, char *argv0, int *argc, char ***argv)
                                          "Download failed: get StandardGlowIcons.lha from aminet.net/pix/gicon and put it beside ami68x"), NULL);
             }
             break;
-        case H_FILTER: p->filter = step(filter_order, 6, p->filter, back ? -1 : 1); break;
+        case H_FILTER: p->filter = step(filter_order, 7, p->filter, back ? -1 : 1); break;
         case H_FIT: p->fit = step(fit_order, 3, p->fit, back ? -1 : 1); break;
         case H_FS: p->fs = !p->fs; break;
         case H_RESUME: p->resume = (p->resume + (back ? 2 : 1)) % 3; break;

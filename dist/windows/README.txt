@@ -135,16 +135,19 @@ emulated for them.
   Monkey Island: the pixels of one of the room's colours pulse with the
   pointer, as on an Amiga; the button Colours: steady keeps them still
   (also remembered in the .ami68x file).
-  The Filter button changes how the picture looks: super (the default:
-  the dithering melted, the pixels' stairs softened but not rounded,
-  clean edges), CRT (a television's lines and softness, the dithering
+  The Filter button changes how the picture looks: HD (the default:
+  the edges rebuilt, smooth at the screen's resolution), ultra
+  (contours, shades and light redrawn by the graphics card; HD if the
+  card cannot), super (the dithering melted, the pixels' stairs
+  softened but not rounded, clean edges), CRT (a television's lines and softness, the dithering
   melts as on an Amiga plugged into a TV), sharp (clean pixels), smooth
   (the pixels' stairs
   rounded) and soft (blurred). The Fit button: stretch (the default: over
   the whole screen, without black bars), frame (the whole picture, with
   the border) and zoom (only the game's picture, with its proportions).
   The two buttons
-  change only the game being played; the default of every game (super
+  change only the game being played, and the filter is remembered for
+  that game (in the .ami68x file); the default of every game (HD
   and stretch, unless you change it) is in the ami68x settings (in the
   file %USERPROFILE%\.ami68x\whdload.prefs);
   choose in the window, then F12 for full screen.

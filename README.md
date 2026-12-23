@@ -55,7 +55,7 @@ solo) ami68x apre la finestra **Impostazioni di ami68x**, dove si sceglie:
   file `whdload.prefs` (`FullScreen=Yes` fa partire i giochi a schermo
   intero, come l'opzione `FullScreen`). È la scelta di base di tutti i
   giochi, avviati da qui, dal Workbench o dalla riga di comando: senza
-  file, filtro *super* e formato *pieno*.
+  file, filtro *HD* e formato *pieno*.
 
 **Scegli...** apre la finestra di scelta del sistema (Esplora risorse su
 Windows, il Finder su macOS, zenity o kdialog su Linux); file e cartelle si
@@ -173,15 +173,18 @@ ricorda per ogni gioco, in un file accanto allo Slave
 sfondo insieme al puntatore (in Monkey Island, come su un Amiga, i pixel
 di un colore della stanza pulsano con il cursore) compare anche
 **Colori: originali**, che passa a **Colori: fermi**. **Filtro** sceglie
-come si vede l'immagine: *super* (il predefinito: il dithering fuso, gli
-scalini dei pixel ammorbiditi ma non arrotondati, i bordi netti), *CRT*
-(le righe e la morbidezza di un televisore), *nitido* (pixel netti), *liscio* (i bordi dei pixel arrotondati,
+come si vede l'immagine: *HD* (il predefinito: i contorni ricostruiti,
+lisci alla risoluzione dello schermo), *ultra* (solo su Windows: contorni,
+sfumature e luce ridisegnati dalla scheda grafica; dove non può, HD), *super*
+(il dithering fuso, gli scalini dei pixel ammorbiditi ma non arrotondati, i
+bordi netti), *CRT* (le righe e la morbidezza di un televisore), *nitido* (pixel netti), *liscio* (i bordi dei pixel arrotondati,
 Scale2x) e *morbido* (sfumato); **Formato** sceglie quanto ne occupa lo
 schermo: *pieno* (il predefinito: l'immagine del gioco su tutto lo
 schermo, senza bordo né bande), *originale* (tutto il quadro, con il
 bordo) e *zoom* (solo l'immagine del gioco, con le sue proporzioni). I due
-pulsanti cambiano solo il gioco che stai giocando; la scelta di base di
-tutti i giochi (*super* e *pieno*, se non la cambi) sta nella finestra
+pulsanti cambiano solo il gioco che stai giocando, e il filtro si ricorda
+per quel gioco, come la CPU; la scelta di base di
+tutti i giochi (*HD* e *pieno*, se non la cambi) sta nella finestra
 delle impostazioni (`~/.ami68x/whdload.prefs`). Si sceglie nella
 finestra, poi `F12` per lo schermo intero ([WHDLOAD.md](WHDLOAD.md), §28). A schermo intero la barra sparisce.
 
@@ -223,7 +226,7 @@ il gioco continua.
 **Opzioni**, come tooltype dell'icona o sulla riga di comando: `AGA` ed
 `ECS` (la macchina; di solito la sceglie lo Slave o il suo nome), `NTSC` e
 `PAL`, `FullScreen`, `Blend` (per i monitor a 60 Hz), `Turbo` o `Turbo=2`...`8`
-(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=Super|HD|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `Resume=Ask|Yes|No` (lo stato salvato all'avvio), `JoyKeys` e
+(la CPU più veloce, già dall'avvio), `Turbo=Auto`, `NoTurbo`, `SteadyColors` (lo sfondo fermo), `Filter=HD|Ultra|Super|CRT|Sharp|Smooth|Soft`, `Fit=Stretch|Zoom|Frame`, `Resume=Ask|Yes|No` (lo stato salvato all'avvio), `JoyKeys` e
 `NoJoyKeys`, `QuitKey=`, `Custom1=` ... `Custom5=`, `Data=` (una cartella o
 un archivio LhA/Zip), `PreLoad`, `NoWriteCache`, `SavePath=`.
 
@@ -1692,6 +1695,9 @@ src/chip_host.c      CIA, JOYxDAT e POTGOR fuori da WHDLoad, sull'input dell'hos
 src/lowlevel.c       lowlevel.library nativa (ReadJoyPort, GetKey, ElapsedTime)
 src/cputime.c        cicli 68000 delle istruzioni (l'orologio del modo WHDLoad)
 src/display_sdl.c    finestre native, input e message box con SDL2
+src/hd_scale.c       il filtro HD dei giochi WHDLoad
+src/gpu_d3d11.c      il filtro Ultra (Windows, Direct3D 11); i passi in src/ultra,
+                     compilati da tools/ultra-shaders.py
 src/font8x8.c        font 8x8 (generato da tools/gen_font.py)
 src/app_icon.inc     il logo 48x48 per le finestre (da tools/gen_logo.py, che fa
                      anche dist/windows/ami68x.ico, l'icona di ami68x.exe)

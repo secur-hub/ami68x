@@ -670,7 +670,7 @@ static void usage_whd(void)
         "                       [SavePath=<dir>] [SaveDir=<name>]\n"
         "                       [NoVBRMove] [FullChip] [QuitKey=<rawkey>] [JoyKeys] [NoJoyKeys] [AGA] [ECS] [NTSC] [PAL] [FullScreen] [Blend]\n"
         "                       [Turbo[=<1..8>|Auto]] [NoTurbo] [SteadyColors] [NoSteadyColors]\n"
-        "                       [Filter=Super|HD|CRT|Sharp|Smooth|Soft] [Fit=Stretch|Zoom|Frame] [Resume=Ask|Yes|No]\n"
+        "                       [Filter=HD|Ultra|Super|CRT|Sharp|Smooth|Soft] [Fit=Stretch|Zoom|Frame] [Resume=Ask|Yes|No]\n"
         "Kickstart images (kickemu): the directories of AMI68X_KICKSTARTS, then ~/.ami68x/Kickstarts\n"
         "exit code: 0 = TDREASON_OK, 100 + n = TDREASON n, 20 = stopped by ami68x\n");
     exit(20);
@@ -678,10 +678,20 @@ static void usage_whd(void)
 
 /* The game's choices, in a file next to the Slave with its name and
  * .ami68x (OscarAGA.Slave -> OscarAGA.ami68x), lines of keyword=value:
- * Turbo= (Auto, 1..8) and SteadyColors= (0, 1), what the CPU and the
- * colours buttons chose last time. The options Turbo and NoTurbo,
- * SteadyColors and NoSteadyColors count over it. A game copied from a disk
- * image takes it back onto the image at the end, as its .state. */
+ * Turbo= (Auto, 1..8), SteadyColors= (0, 1) and Filter=, what the CPU, the
+ * colours and the filter buttons chose last time; a line only for what was
+ * chosen in this game, so the rest goes on following the defaults. The
+ * options Turbo and NoTurbo, SteadyColors and NoSteadyColors, Filter= count
+ * over it. A game copied from a disk image takes it back onto the image at
+ * the end, as its .state. */
+static const char *const filter_names[7] = { "Soft", "Sharp", "CRT", "Smooth", "Super", "HD", "Ultra" };
+
+static int name_index(const char *v, const char *const *names, int n)
+{
+    for (int i = 0; i < n; i++) if (!strcasecmp(v, names[i])) return i;
+    return -1;
+}
+
 static void game_prefs_path(char *out, size_t n)
 {
     char base[256];
@@ -740,11 +750,19 @@ static void game_prefs_load(void)
     if (!f) return;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
+        if (!strncasecmp(line, "Filter=", 7)) {
+            int k = name_index(line + 7, filter_names, 7);
+            if (k >= 0) { w->filter_own = k + 1; if (!w->filter_opt) w->filter = k; }
+            continue;
+        }
         if (!strncasecmp(line, "SteadyColors=", 13)) {
+            w->steady_own = 1;
             if (!w->steady_opt) w->steady = line[13] == '1';
             continue;
         }
-        if (strncasecmp(line, "Turbo=", 6) || w->turbo_opt) continue;
+        if (strncasecmp(line, "Turbo=", 6)) continue;
+        w->turbo_own = 1;
+        if (w->turbo_opt) continue;
         const char *v = line + 6;
         if (!strcasecmp(v, "Auto")) w->turbo = 0;
         else if (*v >= '1' && *v <= '8' && !v[1]) w->turbo = *v - '0';
@@ -760,9 +778,10 @@ void whd_game_prefs_save(void)
     game_prefs_path(path, sizeof path);
     FILE *f = fopen(path, "w");
     if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return; }
-    if (g_whd.turbo == 0) fprintf(f, "Turbo=Auto\n");
-    else fprintf(f, "Turbo=%d\n", g_whd.turbo);
-    fprintf(f, "SteadyColors=%d\n", g_whd.steady);
+    if (g_whd.turbo_own && g_whd.turbo == 0) fprintf(f, "Turbo=Auto\n");
+    else if (g_whd.turbo_own) fprintf(f, "Turbo=%d\n", g_whd.turbo);
+    if (g_whd.steady_own) fprintf(f, "SteadyColors=%d\n", g_whd.steady);
+    if (g_whd.filter_own) fprintf(f, "Filter=%s\n", filter_names[(g_whd.filter_own - 1) % 7]);
     fclose(f);
 }
 
@@ -770,18 +789,11 @@ void whd_game_prefs_save(void)
  * ~/.ami68x/whdload.prefs (Windows: %USERPROFILE%\.ami68x), lines of
  * Filter= and Fit=, and FullScreen=Yes for the full screen at once: the
  * settings window writes it (the toolbar's buttons change only the game
- * being played). Resume=Ask, Yes or No too: what to do with a state saved
+ * being played: the filter is remembered in its .ami68x file, above). Resume=Ask, Yes or No too: what to do with a state saved
  * when a game starts (whd_state.c); the box of that question writes it. The
  * options Filter=, Fit= and Resume= count over it */
-static const char *const filter_names[6] = { "Soft", "Sharp", "CRT", "Smooth", "Super", "HD" };
 static const char *const fit_names[3] = { "Frame", "Zoom", "Stretch" };
 static const char *const resume_names[3] = { "Ask", "Yes", "No" };
-
-static int name_index(const char *v, const char *const *names, int n)
-{
-    for (int i = 0; i < n; i++) if (!strcasecmp(v, names[i])) return i;
-    return -1;
-}
 
 static int video_prefs_path(char *out, size_t n, int make)
 {
@@ -801,7 +813,7 @@ static int video_prefs_path(char *out, size_t n, int make)
 void whd_video_prefs_read(int *filter, int *fit, int *fs, int *resume)
 {
     char path[4096], line[256];
-    *filter = 4;                                  /* super */
+    *filter = 5;                                  /* HD */
     *fit = 2;                                     /* stretch */
     *fs = 0;
     *resume = WHD_RESUME_ASK;
@@ -809,7 +821,7 @@ void whd_video_prefs_read(int *filter, int *fit, int *fs, int *resume)
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         int k;
-        if (!strncasecmp(line, "Filter=", 7) && (k = name_index(line + 7, filter_names, 6)) >= 0) *filter = k;
+        if (!strncasecmp(line, "Filter=", 7) && (k = name_index(line + 7, filter_names, 7)) >= 0) *filter = k;
         if (!strncasecmp(line, "Fit=", 4) && (k = name_index(line + 4, fit_names, 3)) >= 0) *fit = k;
         if (!strncasecmp(line, "FullScreen=", 11)) *fs = !strcasecmp(line + 11, "Yes") || atoi(line + 11) == 1;
         if (!strncasecmp(line, "Resume=", 7) && (k = name_index(line + 7, resume_names, 3)) >= 0) *resume = k;
@@ -823,10 +835,21 @@ int whd_video_prefs_write(int filter, int fit, int fs, int resume)
     if (!video_prefs_path(path, sizeof path, 1)) return -1;
     FILE *f = fopen(path, "w");
     if (!f) { fprintf(stderr, "ami68x: cannot write %s\n", path); return -1; }
-    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[filter % 6], fit_names[fit % 3]);
+    fprintf(f, "Filter=%s\nFit=%s\n", filter_names[filter % 7], fit_names[fit % 3]);
     if (fs) fprintf(f, "FullScreen=Yes\n");
     if (resume != WHD_RESUME_ASK) fprintf(f, "Resume=%s\n", resume_names[resume % 3]);
     return fclose(f) ? -1 : 0;
+}
+
+/* the filter button: this game's filter from now on; the same as every
+ * game's (whdload.prefs) is no choice of its own, and follows it again */
+void whd_game_filter(int filter)
+{
+    int all, fit, fs, resume;
+    whd_video_prefs_read(&all, &fit, &fs, &resume);
+    g_whd.filter = filter;
+    g_whd.filter_own = filter == all ? 0 : filter + 1;
+    whd_game_prefs_save();
 }
 
 void whd_resume_pref_write(int resume)
@@ -844,10 +867,10 @@ static void video_prefs_load(void)
     int filter, fit, resume;
     whd_video_prefs_read(&filter, &fit, &fs_pref, &resume);
     if (!w->resume_opt) w->resume = resume;
-    if (!w->filter_opt) w->filter = filter;
+    if (!w->filter_opt && !w->filter_own) w->filter = filter;
     if (!w->fit_opt) w->fit = fit;
     if (fs_pref) w->fullscreen = 1;               /* FullScreen=Yes: as the option FullScreen */
-    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s%s\n", filter_names[w->filter % 6],
+    if (w->trace) fprintf(stderr, "[whd] the picture: Filter=%s Fit=%s%s\n", filter_names[w->filter % 7],
                           fit_names[w->fit % 3], w->fullscreen ? " FullScreen" : "");
 }
 
@@ -955,7 +978,7 @@ int whd_run(int argc, char **argv)
     }
     w->quitkey = -1;
     w->turbo = 1;                           /* an A500's 68000, unless Turbo, the game's .ami68x file or known_games say otherwise */
-    w->filter = 4;                          /* super, and the game's picture over the whole window or screen, */
+    w->filter = 5;                          /* HD, and the game's picture over the whole window or screen, */
     w->fit = 2;                             /* unless Filter=, Fit= or whdload.prefs say otherwise */
 #ifdef _WIN32
     w->joykeys = 1;                         /* Windows: the keyboard is a joystick too, NoJoyKeys takes it away */
@@ -1003,7 +1026,7 @@ int whd_run(int argc, char **argv)
         else if (KEY("SteadyColors")) { w->steady = 1; w->steady_opt = 1; }
         else if (KEY("NoSteadyColors")) { w->steady = 0; w->steady_opt = 1; }
         else if (v && KEY("Filter")) {
-            int k = name_index(v, filter_names, 6);
+            int k = name_index(v, filter_names, 7);
             if (k < 0) usage_whd();
             w->filter = k; w->filter_opt = 1;
         }

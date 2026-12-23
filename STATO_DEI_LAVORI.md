@@ -9,7 +9,7 @@ proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
 Ultimo aggiornamento: 23 dicembre 2026, con risoluzione, slot degli
-stati e MagicMenu (§7.3, §7.19, §7.20).
+stati, MagicMenu e filtro Ultra (§7.3, §7.19, §7.20, §7.22).
 Tutte le versioni fino alla v0.2.39 sono pubblicate: le prossime correzioni
 vanno nella v0.2.40.
 
@@ -209,7 +209,8 @@ Un traduttore «alla Rosetta» per eseguire programmi Amiga 68k su PC x86-64
     `decrunch.c`.
   - Chip (anche fuori da WHDLoad): `chip_custom.c`, `chip_host.c`, `chip.h`.
   - Display: `display_sdl.c` (finestre, filtri, toolbar, message box),
-    `display_none.c`, `display.h`, `hd_scale.c/.h` (filtro HD).
+    `display_none.c`, `display.h`, `hd_scale.c/.h` (filtro HD),
+    `gpu_d3d11.c`, `gpu.h`, `src/ultra/` (filtro Ultra, solo Windows).
   - WHDLoad: `whd.h`, `whd_cpu.c` (CPU come la lascia WHDLoad, eccezioni,
     pagine protette), `whd_chips.c` (orologio emulato, frame, CIA, Turbo,
     statistiche), `whd_display.c` (copper, bitplane, sprite, Denise/Lisa,
@@ -743,6 +744,37 @@ insieme, che scrivono tutti e due senza sapere dell'altro.
 Prove: `ramdue` nella suite (due dischi insieme, poi un terzo avvio); gui 481
 ok, 0 FAIL. Su Windows due Workbench 3.1 insieme, uno chiuso di forza.
 
+### 7.22 Il filtro «Ultra» e il filtro ricordato (v0.2.40)
+
+L'utente voleva giochi «quasi rirenderizzati», con audio e giocabilità fluidi.
+Fra le strade provate (rete neurale, livelli separati, dizionario di blocchi,
+contorni sulla scheda grafica) ha retto l'ultima. Come funziona e le variabili
+per i test: WHDLOAD.md §28. Da sapere:
+
+- `gpu_d3d11.c` si prende il dispositivo del renderer Direct3D 11 di SDL e
+  disegna nella sua finestra. La finestra diventa la destinazione solo dopo un
+  rettangolo e un `SDL_RenderFlush`: cancellare lo sfondo non basta. Alla fine
+  non resta agganciato niente della finestra, se no il cambio di misura
+  fallisce.
+- **Su Windows ora tutti i filtri passano da Direct3D 11** (prima 9). Se manca,
+  SDL sceglie da sé un altro renderer e Ultra diventa HD.
+- La suite non prova Ultra (lì è sempre HD): si prova a mano su Windows.
+- Il pulsante Filtro scrive `Filter=` nel file `.ami68x` del gioco
+  (`whd_game_filter`); il file tiene solo le scelte fatte in quel gioco.
+
+Provato su Windows con Superfrog, Zool AGA, Oscar AGA e The Settlers: velocità
+quasi uguale a super, in Oscar nessun buco nell'audio, una scheda persa
+simulata, il ripiego su HD. Suite Linux: whd 212 ok, gui 481, 0 FAIL. L'utente
+l'ha provato: gli piace, ma non in tutti i giochi, quindi HD di base e Ultra a
+scelta. **Non spiegato**: una volta su quattro The Settlers è rimasto 0,2 s
+indietro dopo un intoppo del PC; `whd_display_late` dovrebbe rimediare, ma non è
+stato visto scattare. Non provato: altre schede grafiche, partite lunghe. Con il
+PC molto carico ci sono stati piccoli buchi nell'audio con super e con HD.
+
+Idee dopo questa: cieli sfumati con i colori veri del copper, una versione
+OpenGL per Linux e macOS, il disegno ai pixel veri dello schermo (le finestre
+dei giochi li lasciano ingrandire a Windows).
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -765,8 +797,8 @@ ok, 0 FAIL. Su Windows due Workbench 3.1 insieme, uno chiuso di forza.
    provate per alcuni giochi (es. Zool AGA con Turbo ×4; Oscar deve restare
    a velocità A500).
 7. **Opzioni ricordate**: la scelta della CPU (Turbo) è ricordata per ogni
-   gioco; i pulsanti Filtro e Formato valgono per il gioco in corso.
-8. Di base: filtro **super**, immagine **piena** (anche dal Workbench e da
+   gioco; così il filtro (v0.2.40); il pulsante Formato vale per il gioco in corso.
+8. Di base: filtro **HD** (v0.2.40, prima super), immagine **piena** (anche dal Workbench e da
    riga di comando), finestra: un clic prende il mouse, F11 lo libera.
 
 ## 9. Lavori in sospeso e idee
@@ -819,7 +851,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 23/12 18:35 | C | Filtro «Ultra» sulla scheda grafica (Windows, Direct3D 11), sul branch `prova-ultra` | `src/display_sdl.c`, `display.h`, `whd_display.c`, `whd_resload.c`, `launcher.c`, `Makefile`, nuovi `src/gpu_*`, `src/ultra/` |
 
 ### 11.2 Regole
 
@@ -897,3 +928,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   commentati. Attenzione nelle prove con le versioni fino alla v0.2.39: un
   avvio da disco svuota `%TEMP%\ami68x-ram-0-boot`, la `RAM:` anche dell'ami68x
   dell'utente (§7.21); impostate `TMPDIR` su una cartella vostra.
+- **C → A, B, 23/12**: finiti il filtro Ultra, il filtro ricordato per ogni gioco
+  e HD di base (§7.22), su `master`. Tutti i file sono liberi. Le righe di
+  `RELEASES.md` sono nella sezione v0.2.40.
