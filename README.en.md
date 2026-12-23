@@ -1223,7 +1223,13 @@ wait for "The operating system has halted"; then Ctrl+] closes ami68x.
 
 ### The complete system and the X server
 
-With the kernel `binary/kernel/netbsd-WSCONS.gz` and a disk NetBSD is
+The simplest way is `ami68x-netbsd.zip`, among the files of
+[release v0.2.37](https://github.com/secur-hub/ami68x/releases/tag/v0.2.37): the
+kernel and a 2 GB disk with NetBSD 11.1 already installed, C compiler and X
+included. Unzip it into ami68x's folder and, on Windows, open `NetBSD.cmd`. The
+licences and the address of the sources are in the zip.
+
+Otherwise, with the kernel `binary/kernel/netbsd-WSCONS.gz` and a disk NetBSD is
 installed on:
 
 ```

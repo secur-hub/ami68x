@@ -8,7 +8,7 @@ rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
 Last update: 23 December 2026, with the fix for Toki (§7.17). Every version up
-to v0.2.36 is published: the next fixes go into v0.2.37.
+to v0.2.37 is published: the next fixes go into v0.2.38.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -160,8 +160,8 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.36**. The next fixes go in the
-  **v0.2.37** section of `RELEASES.md`.
+- Current state: published up to **v0.2.37**. The next fixes go in a new
+  section, **v0.2.38**, of `RELEASES.md`.
 - If a release is left without zips, look at the workflows in Actions: the
   likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
   failed jobs") is for the user, as it attaches files to the release.
@@ -606,6 +606,11 @@ RAM ($08000000) with the registers and the memory table it expects.
   xpf -`. Then `MAKEDEV all`, `/etc/fstab`, `rc.conf` (`rc_configured=YES`,
   `wscons=YES`), `ttyE1`–`ttyE3` on in `/etc/ttys`.
 - NetBSD's kernel, miniroot, sets and disks do not go into the repository.
+- **`ami68x-netbsd.zip`**, asked for by the user, who attaches it to the release
+  by hand: the WSCONS kernel and the installed disk, without the tests' logs and
+  `entropy-file`, with instructions, licences and the address of the sources. It
+  does not depend on ami68x's version (v0.2.37 or later): later releases need
+  only point to that one.
 
 ### 7.17 Toki: damaged characters and wrong lines at the bottom (v0.2.37)
 
