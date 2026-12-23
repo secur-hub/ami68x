@@ -11,6 +11,7 @@
 #     tests/whd/cpu.s for the CPU (M4: exceptions, trace, interrupts, STOP),
 #     tests/whd/chips.s for the clock (M5: VBL, CIAs, keyboard, Delay),
 #     tests/whd/display.s for the picture (M6: copper, bitplanes, sprites),
+#     tests/whd/fit.s for the part of the frame shown, and AGA's wide fetches,
 #     tests/whd/blitbeam.s for a blit over the picture being shown,
 #     tests/whd/blitpaula.s for M7 (the blitter's time, audio DMA, ports),
 #     a game's icon (M8: its tool types; from the Workbench and the Shell,
@@ -207,6 +208,20 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
                 else echo "FAIL whd blitbeam.s Custom1=$n Turbo=$turbo (exit $rc): $got"; echo "$out"; status=1; fi
             done
         done
+    fi
+    # the part of the frame Fit=Zoom and Stretch show, and the place of AGA's wide fetches: fit.s
+    cp tests/whd/fit.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o fit.slave fit.s >/dev/null); then
+        echo "FAIL whd fit.s: vasm"; status=1
+    else
+        rm -f "$W/shot.bmp"
+        out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDBOX=1 AMI68X_WHDSHOT=200:shot.bmp AMI68X_WHDKEYS=202:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload fit.slave AGA 2>&1); rc=$?
+        got=$(echo "$out" | sed -n 's/^box frame [0-9]*: //p' | tr '\n' ' ')
+        if [ $rc = 0 ] && [ "$got" = "34,32 640x512 130,64 446x352 34,32 640x312 " ]; then echo "ok   whd fit.s (the picture's place, from its first frame)"
+        else echo "FAIL whd fit.s: the picture's place (exit $rc): $got"; echo "$out"; status=1; fi
+        got=$(python3 -I tests/bmppix.py "$W/shot.bmp" 36,200=FF0000 62,200=FF0000 70,200=0000FF 600,200=0000FF 2>&1)
+        if [ "$got" = ok ]; then echo "ok   whd fit.s (FMODE 1 from DDFSTRT \$30, as Oscar's panel)"
+        else echo "FAIL whd fit.s: FMODE 1 from DDFSTRT \$30: $got"; status=1; fi
     fi
     # M7: blitpaula.s, the CPU's cycles, the blitter's time, Paula's audio DMA (the WAV measured), joystick and mouse
     cp tests/whd/blitpaula.s "$W"/

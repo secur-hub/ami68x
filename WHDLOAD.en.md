@@ -997,6 +997,9 @@ scroll reaches 64 pixels with the high bits, but no further than a fetch
 block: with `FMODE` = 1 in lores (32 pixels) the value 47 is 15, as on the
 chip. Oscar writes just 47 in every other frame; before, a 31-pixel strip
 on the left showed the background instead of the level.
+With a wide fetch the data come out only at every whole block, counted from
+the place of `DDFSTRT` = $38: Oscar's panel (`FMODE` = 1, from $30) thus shows
+16 pixels further right than its fetch would allow.
 
 **The colours.** 256 24-bit registers: `BPLCON3` picks the bank of 32
 (`BANK`) and the low half of the 4 bits (`LOCT`); a write without `LOCT`
@@ -1570,11 +1573,14 @@ zoom**; *stretch* by default):
 - *frame*: the whole frame, with the border and its proportions;
 - *zoom*: only the game's picture, with its proportions. The picture is
   where the Amiga's display window (`DIWSTRT`/`DIWSTOP`) shows the
-  bitplanes with their DMA on, the union of the last 100-200 frames: it
-  grows at once when the game shows a bigger one, and shrinks only when
-  a smaller one stays for 100-200 frames, so it does not jump at every
-  change of screen (`bb_now`, `bb_win`, `bb_prev` in
-  `src/whd_display.c`). The black border goes and the picture takes the
+  bitplanes with their DMA on, and only where the fetch brings data (Toki's
+  window has 32 empty pixels at the left). The union of the last 100-200
+  frames counts: it grows at once, and shrinks only when a smaller picture
+  stays for 100-200 frames. At a change of scene it starts afresh, so the
+  new picture is in place from its first frame: when the frame is a single
+  colour, or when the picture changes its size and nearly all it shows
+  together (`box_scene` in `src/whd_display.c`; `AMI68X_WHDBOX=1` writes
+  each change, for the tests). The black border goes and the picture takes the
   whole height; on a 16:9 display a 4:3 picture still leaves two bars at
   the sides;
 - *stretch*, the default: the same picture, stretched over the whole

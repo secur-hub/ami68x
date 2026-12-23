@@ -2,6 +2,26 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.38
+
+### Italiano
+
+Correzioni:
+- WHDLoad: **l'immagine non si assesta più a inizio livello**. Con il formato «pieno» o «zoom», qualche secondo dopo un cambio di schermata il gioco si spostava e si allargava di colpo (Toki, Oscar, Superfrog...). Ora è a posto dal primo istante.
+- WHDLoad: **niente più striscia nera a sinistra in Toki**. Il gioco lascia vuota una parte della sua finestra: ora l'immagine riempie lo schermo senza contarla.
+- WHDLoad: **il pannello di Oscar AGA è al suo posto**. Vite, punti e cuori erano spostati a sinistra, tagliati da un lato e con un vuoto dall'altro.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+Fixes:
+- WHDLoad: **the picture no longer settles after a level starts**. With the "stretch" or "zoom" fit, a few seconds after a change of screen the game moved and grew all at once (Toki, Oscar, Superfrog...). Now it is in place from the first moment.
+- WHDLoad: **no more black strip at the left in Toki**. The game leaves a part of its window empty: now the picture fills the screen without it.
+- WHDLoad: **the panel of Oscar AGA is in its place**. Lives, score and hearts were too far left, cut on one side and with a gap on the other.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.37
 
 ### Italiano

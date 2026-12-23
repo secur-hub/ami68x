@@ -8,7 +8,7 @@ Raccoglie le regole, il metodo, la storia e i lavori in sospeso, come se il
 proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
-Ultimo aggiornamento: 23 dicembre 2026, con la correzione di Toki (§7.17).
+Ultimo aggiornamento: 23 dicembre 2026, con l'inquadratura dei giochi (§7.18).
 Tutte le versioni fino alla v0.2.37 sono pubblicate: le prossime correzioni
 vanno nella v0.2.38.
 
@@ -263,6 +263,8 @@ Un traduttore «alla Rosetta» per eseguire programmi Amiga 68k su PC x86-64
 - `AMI68X_WHDSHOT="quadro:file.bmp,..."` – screenshot.
 - `AMI68X_WHDSTATS=1` – statistiche alla fine (lavoro dell'host per quadro,
   quadri in ritardo, CPU, audio).
+- `AMI68X_WHDBOX=1` – ogni cambio della parte di quadro mostrata con i formati
+  pieno e zoom (su Windows finisce in `whdload.log`).
 - `AMI68X_WHDTRACE=1` – traccia.
 - Per le prove «vere» con finestra su Linux senza schermo: `Xvfb :78 -screen 0
   1920x1080x24 &` e `DISPLAY=:78`; screenshot con `import -window root`.
@@ -310,7 +312,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.37)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.38)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -656,6 +658,30 @@ non un rettangolo nero separato; la fascia nera sotto l'erba fa parte del
 livello. L'utente ha provato la correzione sul suo PC il 23/12: «Toki ora si
 vede bene».
 
+### 7.18 Inquadratura a inizio livello, striscia in Toki, pannello di Oscar (v0.2.38)
+
+Tre difetti segnalati dall'utente il 23/12, tutti in `whd_display.c`.
+
+- **L'immagine che si assesta una volta** poco dopo l'inizio di un livello
+  (Toki, Oscar, Superfrog). Il formato «pieno» mostra l'unione delle immagini
+  degli ultimi 100–200 quadri: quella della schermata prima, se più grande,
+  contava ancora per 2–4 secondi. Ora `box_scene` riparte da capo quando il
+  quadro è di un solo colore (lo stacco fra due schermate), o quando misura e
+  contenuto cambiano insieme (Oscar passa dal caricamento al livello senza
+  nero). Resta il restringimento lento per i casi non riconosciuti.
+- **Striscia nera a sinistra in Toki**. La finestra (DIW) va da 145 a 400, ma i
+  dati (DDF da $50) cominciano a 177: 32 pixel vuoti, che su un Amiga si
+  confondono con il bordo. Ora conta solo la parte con i dati.
+- **Pannello di Oscar** spostato a sinistra di 16 pixel. Usa FMODE 1 con
+  DDFSTRT $30: con prelievi di 2 o 4 parole i dati escono solo a ogni blocco
+  intero, contando da $38 (`late` in `render_line`). Il livello parte da $28,
+  già allineato, ed era giusto.
+
+Test nuovo `tests/whd/fit.s` (due controlli), con `AMI68X_WHDBOX`. Dodici giochi, 12
+immagini ciascuno: identiche a prima tranne il pannello di Oscar; i cambi di
+inquadratura cadono sul nero o insieme al cambio di schermata. Suite Linux: whd
+193 ok (2 nuovi), gui 440, 0 FAIL. Non provato in una finestra vera.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -731,7 +757,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 23/12 10:20 | C | Formato pieno: assestamento a inizio livello, striscia nera in Toki; pannello di Oscar spostato | src/whd_display.c, tests/whd/ |
 
 ### 11.2 Regole
 
@@ -799,3 +824,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   `whd_display.c`, `chip.h` e `chip_custom.c` sono liberi. La riga di
   `RELEASES.md` è nella sezione v0.2.37, accanto a quelle di NetBSD. Suite
   Linux: whd 191 ok (4 nuovi), gui 440, 0 FAIL. L'utente l'ha provato: si vede bene.
+- **C → A, B, 23/12**: finita l'inquadratura dei giochi (§7.18), su `master`.
+  `whd_display.c` è libero. In `RELEASES.md` c'è la sezione v0.2.38: aggiungete
+  lì le vostre righe. Manca la prova dell'utente.

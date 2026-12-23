@@ -1017,6 +1017,9 @@ scorrimento di `BPLCON1` arriva a 64 pixel con i bit alti, ma non oltre un
 blocco di prelievo: con `FMODE` = 1 in lowres (32 pixel) il valore 47 vale
 15, come sul chip. Oscar mette proprio 47 in un fotogramma su due; prima
 una fascia di 31 pixel a sinistra mostrava lo sfondo al posto del livello.
+Con un prelievo largo i dati escono solo a ogni blocco intero, contando dal
+posto di `DDFSTRT` = $38: il pannello di Oscar (`FMODE` = 1, da $30) si vede
+quindi 16 pixel più a destra di dove il prelievo permetterebbe.
 
 **I colori.** 256 registri a 24 bit: `BPLCON3` sceglie il banco di 32
 (`BANK`) e la metà bassa dei 4 bit (`LOCT`); una scrittura senza `LOCT`
@@ -1599,11 +1602,15 @@ pieno / originale / zoom**; di base *pieno*):
 - *originale*: tutto il quadro, con il bordo e con le sue proporzioni;
 - *zoom*: solo l'immagine del gioco, con le sue proporzioni. L'immagine è
   dove la finestra di visualizzazione dell'Amiga (`DIWSTRT`/`DIWSTOP`)
-  mostra i bitplane con il loro DMA acceso, unione degli ultimi 100-200
-  fotogrammi: cresce subito quando il gioco ne mostra una più grande, e
-  si stringe solo quando una più piccola resta per 100-200 fotogrammi,
-  così non salta a ogni cambio di schermata (`bb_now`, `bb_win`,
-  `bb_prev` in `src/whd_display.c`). Il bordo nero sparisce e l'immagine
+  mostra i bitplane con il loro DMA acceso, e solo dove il prelievo porta
+  dei dati (la finestra di Toki ha 32 pixel vuoti a sinistra). Conta
+  l'unione degli ultimi 100-200 fotogrammi: cresce subito, e si stringe
+  solo quando un'immagine più piccola resta per 100-200 fotogrammi. A un
+  cambio di scena invece si riparte da capo, così l'immagine nuova è a
+  posto dal primo fotogramma: quando il quadro è tutto di un colore, o
+  quando l'immagine cambia misura e quasi tutto il suo contenuto insieme
+  (`box_scene` in `src/whd_display.c`; `AMI68X_WHDBOX=1` scrive ogni
+  cambio, per i test). Il bordo nero sparisce e l'immagine
   occupa tutta l'altezza; su un monitor 16:9 un'immagine 4:3 lascia
   ancora due bande ai lati;
 - *pieno*, il predefinito: la stessa immagine, stirata su tutta la

@@ -7,7 +7,7 @@ person or another assistant) that gets **only Git access**. It gathers the
 rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
-Last update: 23 December 2026, with the fix for Toki (§7.17). Every version up
+Last update: 23 December 2026, with the games' framing (§7.18). Every version up
 to v0.2.37 is published: the next fixes go into v0.2.38.
 
 **Two sessions work in parallel: read §11 before starting.**
@@ -260,6 +260,8 @@ A "Rosetta-like" translator that runs Amiga 68k programs on x86-64 PCs
 - `AMI68X_WHDSHOT="frame:file.bmp,..."` – screenshots.
 - `AMI68X_WHDSTATS=1` – statistics at the end (host work per frame, late
   frames, CPU, audio).
+- `AMI68X_WHDBOX=1` – each change of the part of the frame shown with the
+  stretch and zoom fits (on Windows it goes to `whdload.log`).
 - `AMI68X_WHDTRACE=1` – trace.
 - For "real" runs with a window on a headless Linux: `Xvfb :78 -screen 0
   1920x1080x24 &` and `DISPLAY=:78`; screenshots with `import -window root`.
@@ -306,7 +308,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.37)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.38)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -650,6 +652,30 @@ showed the legs and the monsters with wrong colours in the lower part, but not a
 separate black rectangle; the black strip under the grass belongs to the level.
 The user tried the fix on their PC on 23/12: "Toki looks right now".
 
+### 7.18 Framing when a level starts, Toki's strip, Oscar's panel (v0.2.38)
+
+Three faults the user reported on 23/12, all in `whd_display.c`.
+
+- **The picture settling once** shortly after a level starts (Toki, Oscar,
+  Superfrog). The "stretch" fit shows the union of the last 100–200 frames'
+  pictures: the previous screen's, if larger, still counted for 2–4 seconds.
+  Now `box_scene` starts afresh when the frame is a single colour (the break
+  between two screens), or when size and contents change together (Oscar goes
+  from loading to the level with no black). The slow shrinking stays for the
+  cases not recognised.
+- **Black strip at the left in Toki**. The window (DIW) goes from 145 to 400,
+  but the data (DDF from $50) start at 177: 32 empty pixels, which on an Amiga
+  look like the border. Now only the part with data counts.
+- **Oscar's panel** 16 pixels too far left. It uses FMODE 1 with DDFSTRT $30:
+  with fetches of 2 or 4 words the data come out only at every whole block,
+  counted from $38 (`late` in `render_line`). The level starts from $28, already
+  aligned, and was right.
+
+New test `tests/whd/fit.s` (two checks), with `AMI68X_WHDBOX`. Twelve games, 12
+pictures each: the same as before but for Oscar's panel; the framing changes
+fall on black or together with the change of screen. Linux suite: whd 193 ok (2
+new), gui 440, 0 FAIL. Not tried in a real window.
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -741,7 +767,6 @@ there is a single place to look at: [§11.1 and §11.3](STATO_DEI_LAVORI.md).
 
 The full list is in the Italian file. Latest:
 
-- **C → A, B, 23/12**: Toki is fixed (§7.17), on `master`. `whd_chips.c`,
-  `whd_display.c`, `chip.h` and `chip_custom.c` are free. Its line in
-  `RELEASES.md` is in the v0.2.37 section, next to NetBSD's. Linux suite:
-  whd 191 ok (4 new), gui 440, 0 FAIL. The user has tried it: it looks right.
+- **C → A, B, 23/12**: the games' framing is finished (§7.18), on `master`.
+  `whd_display.c` is free. `RELEASES.md` has the v0.2.38 section: add your lines
+  there. The user has not tried it yet.

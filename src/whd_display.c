@@ -62,7 +62,8 @@ static int headless;
 /* the game's picture in the frame: where the display window shows
  * bitplanes, this frame, in the last 100 frames so far and in the 100
  * before. Fit=Zoom and Stretch show their union: it grows at once, and
- * shrinks only when a smaller picture has stayed for 100 to 200 frames */
+ * shrinks only when a smaller picture has stayed for 100 to 200 frames, or
+ * at once where nobody can see it move (box_scene) */
 typedef struct { int x0, y0, x1, y1; } box_t;
 static box_t bb_now = { 1 << 30, 1 << 30, 0, 0 }, bb_win = { 1 << 30, 1 << 30, 0, 0 }, bb_prev = { 1 << 30, 1 << 30, 0, 0 };
 static int fb_rpl = 2;                /* the frame's rows a line: 1 interlaced */
@@ -77,13 +78,48 @@ static void box_add(box_t *b, const box_t *a)
 
 static void box_clear(box_t *b) { b->x0 = b->y0 = 1 << 30; b->x1 = b->y1 = 0; }
 
+/* A new scene: the pictures before it no longer count, so the next one fits
+ * from its first frame and does not settle a few seconds later. It is one
+ * when the frame is a single colour (between two screens, before a fade in),
+ * or when a picture that had kept its size for a while gets another one and
+ * most of what it shows is different too. 1: a single colour, whose size
+ * does not count for the next frames. */
+static int box_scene(void)
+{
+    enum { NX = 32, NY = 24 };
+    static uint32_t was[NX * NY];
+    static box_t last;
+    static int still;                              /* frames the picture has kept its size */
+    int diff = 0, one = 1;
+    for (int y = 0; y < NY; y++)
+        for (int x = 0; x < NX; x++) {
+            uint32_t c = fb[(size_t)((2 * y + 1) * FH / (2 * NY)) * (size_t)FW + (size_t)((2 * x + 1) * FW / (2 * NX))], *w = &was[y * NX + x];
+            if (c != *w) diff++;
+            if (c != fb[0]) one = 0;
+            *w = c;
+        }
+    for (int i = 1; one && i < FW * FH; i++) if (fb[i] != fb[0]) one = 0;
+    int same = !memcmp(&last, &bb_now, sizeof last);
+    int by = same || !bb_now.x1 || !last.x1 ? 0 : abs(last.x0 - bb_now.x0) + abs(last.y0 - bb_now.y0) + abs(last.x1 - bb_now.x1) + abs(last.y1 - bb_now.y1);
+    if (one || (by >= 16 && still >= 10 && diff > NX * NY / 3)) { box_clear(&bb_win); box_clear(&bb_prev); }
+    still = same ? still + 1 : 0;
+    last = bb_now;
+    return one;
+}
+
+static box_t box_shown(void)
+{
+    box_t c = bb_prev;
+    box_add(&c, &bb_win);
+    box_add(&c, &bb_now);
+    return c;
+}
+
 /* the filter and the part shown, before each present */
 static void video_set(void)
 {
     if (!win) return;
-    box_t c = bb_prev;
-    box_add(&c, &bb_win);
-    box_add(&c, &bb_now);
+    box_t c = box_shown();
     int cw = c.x1 - c.x0, ch = c.y1 - c.y0;
     if (!g_whd.fit || cw < 64 || ch < 32) disp_video(win, g_whd.filter, 0, 0, 0, 0, 0, fb_rpl);
     else disp_video(win, g_whd.filter, g_whd.fit == 2, c.x0, c.y0, cw, ch, fb_rpl);
@@ -591,6 +627,7 @@ static void render_line(int line)
         hstart = (diwstrt & 0xFF) | ((dh >> 5) & 1) << 8; hstop = (diwstop & 0xFF) | ((dh >> 13) & 1) << 8;
     }
     int inwin = line >= vstart && line < vstop;
+    int data0 = 0, data1 = FW;                         /* the picture positions the bitplanes' data reach */
     memset(pixbuf, 0, sizeof pixbuf);
     /* bitplane DMA: from DDFSTRT, a block at a time; a fetch is 1, 2 or 4
      * words a plane (AGA FMODE) */
@@ -608,14 +645,21 @@ static void render_line(int line)
         int words = ((ddfstop - ddfstrt + blk - 1) / blk + 1) * (blk * (2 << res) / 16);
         if (words > 128) words = 128;
         int first = res ? ddfstrt * 2 + 9 : ddfstrt * 2 + 17;          /* lores position of the first pixel */
+        /* AGA: with fetches of 2 or 4 words the data come out only at every
+         * whole fetch (32 or 64 lores pixels), counted from DDFSTRT $38's
+         * place: a fetch from $30 with FMODE 1 shows 16 pixels later than it
+         * could, at $38's place (the panel of Oscar) */
+        int unit = 16 * fw >> res;                      /* lores pixels a fetch */
+        int late = fw > 1 ? (129 - first) & (unit - 1) : 0;
+        data0 = (first + late - vx0) * lpx;
+        data1 = data0 + (words * 16 * lpx >> res) + ((con1 & 0xFF) ? 15 * lpx : 0);
         int blitting = whd_blit_line(line, ddfstrt, fetch_end());     /* a blit going on: the words it has not got to yet */
         for (int p = 0; p < bpu; p++) {
             uint32_t pt = (uint32_t)REG(0x0E0 + p * 4) << 16 | (REG(0x0E2 + p * 4) & 0xFFFE);
             int scroll = (p & 1) ? (con1 >> 4) & 15 : con1 & 15;           /* odd planes (1, 3, 5, 7): PF1 */
             if (aga) {                                  /* AGA: up to 64 pixels, but no more than a fetch unit */
                 scroll |= ((p & 1) ? (con1 >> 14) & 3 : (con1 >> 10) & 3) << 4;
-                int unit = 16 * fw >> res;              /* lores pixels a fetch: FMODE 1 lores 32, so 47 is 15 */
-                scroll &= (unit < 16 ? 16 : unit) - 1;
+                scroll = (scroll + late) & ((unit < 16 ? 16 : unit) - 1);   /* FMODE 1 lores is 32, so 47 is 15 */
             }
             int x = (first + scroll - vx0) * lpx;                           /* picture position */
             int pw = lpx >> res;                       /* picture pixels a pixel: 0 = one in two (super hires at 15 kHz) */
@@ -681,7 +725,9 @@ static void render_line(int line)
     uint32_t *out = row0 >= 0 && row0 < FH ? fb + (size_t)row0 * FW : NULL;
     fb_rpl = rows;
     if (out && inwin && bpu && wl < wr && (dmacon() & (DMACON_EN | BPLEN)) == (DMACON_EN | BPLEN)) {
-        box_t b = { wl < 0 ? 0 : wl, row0 & ~1, wr > FW ? FW : wr, (row0 & ~1) + 2 };
+        /* the window, but only where there are data: Toki's is 32 pixels wider than its picture, at the left */
+        int bl = data0 > wl ? data0 : wl, br = data1 < wr ? data1 : wr;
+        box_t b = { bl < 0 ? 0 : bl, row0 & ~1, br > FW ? FW : br, (row0 & ~1) + 2 };
         if (rpl == 1) { b.y0 = row0; b.y1 = row0 + 1; }
         if (b.y1 > FH) b.y1 = FH;
         if (b.x0 < b.x1) box_add(&bb_now, &b);
@@ -1113,6 +1159,19 @@ static void poll_host(void)
     }
 }
 
+/* AMI68X_WHDBOX=1 (tests): the game's picture, each time it changes */
+static void box_print(void)
+{
+    static int on = -1;
+    static box_t last;
+    if (on < 0) { const char *s = getenv("AMI68X_WHDBOX"); on = s && *s == '1'; }
+    if (!on) return;
+    box_t c = box_shown();
+    if (c.x0 >= c.x1 || !memcmp(&c, &last, sizeof c)) return;
+    fprintf(stderr, "box frame %llu: %d,%d %dx%d\n", (unsigned long long)frame_no, c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0);
+    last = c;
+}
+
 void whd_display_frame(void)
 {
     frame_no++;
@@ -1120,8 +1179,10 @@ void whd_display_frame(void)
     for (int i = 0; i < nshot; i++)
         if (frame_no == shot_frame[i] && !disp_save_bmp_rgb(shot_path[i], fb, FW, FH))
             fprintf(stderr, "ami68x: cannot write %s\n", shot_path[i]);
+    int one = box_scene();
+    box_print();
     if (win || fake_hz > 0) present();
-    box_add(&bb_win, &bb_now);
+    if (!one) box_add(&bb_win, &bb_now);
     box_clear(&bb_now);
     if (frame_no % 100 == 0) { bb_prev = bb_win; box_clear(&bb_win); }
     if (win) poll_host();
