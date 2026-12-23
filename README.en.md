@@ -306,6 +306,16 @@ runs under ami68x) and executed by ami68x:
   `WA_NewLookMenus` (the Workbench) have the white AmigaOS 3 menus; the others
   (Ed, programs for 2.0) have the dark ones with the screen's `BlockPen`/`DetailPen`
   pens, as on an Amiga.
+* **MagicMenu**: while the commodity MagicMenu is running (and enabled:
+  Exchange can turn it off) the menus, still drawn by ami68x, follow its
+  preferences: pull-down, pop-up or by where the pointer is; button held down
+  or sticky menus, opening delay; standard, old 3D or multicolour 3D look with
+  its colours, frames, shadow, separators, arrows, centring on the entry
+  chosen last, background picture; keyboard (its hotkey, Right Amiga + Right
+  Alt, then the cursor keys, Return, Esc). *Use*, *Save* and *Test* in
+  MagicMenuPrefs take effect at once. Transparency and the soft shadow are
+  there on 15 to 32-bit screens, not on the Workbench. To have it at every
+  start MagicMenu must be in `SYS:WBStartup`.
 * **Custom screens** (`OpenScreen`/`OpenScreenTagList`, up to 256 colours,
   palette with `SetRGB4`/`LoadRGB4`/`SetRGB32`/`LoadRGB32`): each screen is a
   native window and its windows (backdrop/borderless ones too) are drawn
@@ -584,7 +594,7 @@ ami68x -A MUI=$M -A LIBS=$M/Libs -A ENV=/tmp/env $M/Demos/MUI-Demo
 ![mui](docs/mui.png)
 
 MUI needed: `keymap.library` (with a real USA KeyMap struct),
-`commodities.library` (objects without hotkeys), libraries from `LIBS:` in a
+`commodities.library` (objects without hotkeys; Exchange lists and commands the commodities), libraries from `LIBS:` in a
 subfolder (`mui/Gauge.mui`), the display mode database
 (`GetDisplayInfoData`, `FindDisplayInfo`, `NextDisplayInfo`,
 `BestModeIDA`), `WhichLayer`, the first `IDCMP_REFRESHWINDOW` after

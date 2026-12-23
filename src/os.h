@@ -170,6 +170,13 @@ int      condev_pending(uint32_t io);
 int      condev_abort(uint32_t io);
 void     condev_close(uint32_t io);
 uint32_t keymap_struct(void);            /* the default struct KeyMap (os_misc.c) */
+/* commodities (os_misc.c): the commodity MagicMenu is there and active; a key
+   is the one of an input description, such as "ramiga space" */
+int      cx_magicmenu_active(void);
+int      cx_key_match(const char *descr, int rawkey, int qual);
+enum { MM_MADE, MM_ACTIVE, MM_GONE };
+void     mm_broker(int what);            /* the commodity MagicMenu (magicmenu.inc in intuition.c) */
+extern void (*g_put_spy)(uint32_t port, uint32_t msg);   /* told of the messages PutMsg() sends, when set */
 extern void (*g_gui_pump)(int timeout_ms);   /* gfx.c: set while windows are open */
 void     os_check_break(void);
 extern volatile int g_sigint;

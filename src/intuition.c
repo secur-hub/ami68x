@@ -276,6 +276,11 @@ static struct {
     int ov;                 /* a Workbench window: the menus are shown in overlays on the desktop */
     uint64_t t0;            /* when they opened */
     int sticky;             /* pop-up menus left open by a quick click: 1 open, 2 a button is down */
+    /* MagicMenu's (magicmenu.inc): the open menu and submenu may still have to unfold */
+    int mshut, sshut;
+    uint64_t due;           /* when they do; 0: at a click */
+    int keys;               /* opened from the keyboard */
+    int lx, ly;             /* where the pointer was */
 } ms;
 
 /* the menus of a Workbench window: 0 pop-up menus at the pointer, 1 the bar on the title bar */
@@ -2344,6 +2349,8 @@ static uint32_t nth(uint32_t first, int n)
 }
 
 static void menu_base(uint32_t menu, int *bx, int *by);
+static void sub_base(uint32_t menu, uint32_t item, int *sx, int *sy);
+static void menu_begin_at(iwin_t *iw, int x, int y, int keys);
 
 static void item_pos(uint32_t menu, uint32_t item, int *x, int *y)
 {
@@ -2392,6 +2399,16 @@ static void ghost(canvas_t *cv, int x0, int y0, int x1, int y1, int p)
         for (int x = x0 + ((((y & 1) * 2) - x0) & 3); x <= x1; x += 4) cv_fill(cv, x, y, x, y, p);
 }
 
+static void menu_tick(canvas_t *cv, int x, int y, int p)         /* the check mark */
+{
+    static const uint8_t tick[7] = { 0x01, 0x02, 0x04, 0x88, 0x50, 0x20, 0x00 };
+    for (int r = 0; r < 7; r++)
+        for (int b = 0; b < 8; b++)
+            if (tick[r] & (0x80 >> b)) cv_fill(cv, x + b, y + r, x + b, y + r, p);
+}
+
+#include "magicmenu.inc"
+
 static void draw_item(canvas_t *cv, gscreen_t *s, uint32_t it, int x, int y, int hl, int enabled)
 {
     uint32_t fl = rd16(it + MI_FLAGS), fill = rd32(it + MI_FILL);
@@ -2400,12 +2417,7 @@ static void draw_item(canvas_t *cv, gscreen_t *s, uint32_t it, int x, int y, int
     if (fl & ITEMTEXT) { if (fill) print_itext(scratch_rp, fill, x, y); }
     else if (fill) gfx_rp_image(scratch_rp, fill, x, y);
     else cv_line(cv, x + 2, y + h / 2, x + w - 3, y + h / 2, mpen(s, P_BARDETAIL));   /* separator */
-    if ((fl & CHECKIT) && (fl & CHECKED)) {                     /* check mark */
-        static const uint8_t tick[7] = { 0x01, 0x02, 0x04, 0x88, 0x50, 0x20, 0x00 };
-        for (int r = 0; r < 7; r++)
-            for (int b = 0; b < 8; b++)
-                if (tick[r] & (0x80 >> b)) cv_fill(cv, x + 3 + b, y + (h - 7) / 2 + r, x + 3 + b, y + (h - 7) / 2 + r, mpen(s, P_BARDETAIL));
-    }
+    if ((fl & CHECKIT) && (fl & CHECKED)) menu_tick(cv, x + 3, y + (h - 7) / 2, mpen(s, P_BARDETAIL));
     if ((fl & COMMSEQ) && rd8(it + MI_COMMAND)) {               /* Amiga-key shortcut */
         char k = (char)rd8(it + MI_COMMAND);
         int kx = x + w - 22, ky = y + (h - 8) / 2;
@@ -2429,6 +2441,14 @@ static void draw_list(canvas_t *cv, gscreen_t *s, uint32_t first, int bx, int by
     int x0, y0, x1, y1;
     list_box(first, bx, by, &x0, &y0, &x1, &y1);
     if (x1 < x0) return;
+    if (ml.look) {                                              /* MagicMenu's 3D boxes */
+        mm_box(cv, x0 - ml.mx, y0 - ml.my, x1 + ml.mx, y1 + ml.my);
+        int k = 0;
+        for (uint32_t it = first; it; it = rd32(it + MI_NEXT), k++)
+            mm_item(cv, it, bx + (int16_t)rd16(it + MI_LEFT), by + (int16_t)rd16(it + MI_TOP), x0 - ml.mx + 1, x1 + ml.mx - 1,
+                    k == hl, enabled && (rd16(it + MI_FLAGS) & ITEMENABLED));
+        return;
+    }
     cv_fill(cv, x0 - 2, y0 - 1, x1 + 2, y1 + 1, mpen(s, P_BARBLOCK));
     cv_line(cv, x0 - 2, y0 - 1, x0 - 2, y1 + 1, mpen(s, P_BARDETAIL));
     cv_line(cv, x1 + 2, y0 - 1, x1 + 2, y1 + 1, mpen(s, P_BARDETAIL));
@@ -2455,24 +2475,83 @@ static struct { canvas_t *cv; disp_t *bar, *list; int lx, ly, lw, lh, ox, oy, bw
 #define POP_ROW 10
 static struct { int on, px, py, tw, n; } pop;
 
-static int pop_h(void) { return pop.n * POP_ROW + 4; }
+static int pop_pad(void) { return ml.look ? 3 : 2; }         /* above the first title */
+static int pop_h(void) { return pop.n * POP_ROW + 2 * pop_pad(); }
+
+static canvas_t *menu_cv(iwin_t *iw);
+
+/* MagicMenu puts the entry chosen last under the pointer: which it was, by the
+ * address of the menu strip, the menu or the item it is in */
+static struct { uint32_t of; int n; } chosen[32];
+
+static int chosen_in(uint32_t of, uint32_t first)            /* -1: none yet */
+{
+    for (int i = 0; i < 32; i++) if (of && chosen[i].of == of) return nth(first, chosen[i].n) ? chosen[i].n : -1;
+    return -1;
+}
+
+static void chosen_set(uint32_t of, int n)
+{
+    static int next;
+    int i = 0;
+    while (i < 32 && chosen[i].of != of) i++;
+    if (i == 32) { i = next; next = (next + 1) & 31; }
+    chosen[i].of = of; chosen[i].n = n;
+}
+
+/* the height that puts the entry chosen last (or the middle) of a box level with y */
+static int center_box(uint32_t of, uint32_t first, int y)
+{
+    int x0, y0, x1, y1, k = chosen_in(of, first);
+    if (k >= 0) { uint32_t it = nth(first, k); return y - (int16_t)rd16(it + MI_TOP) - (int16_t)rd16(it + MI_HEIGHT) / 2; }
+    list_box(first, 0, 0, &x0, &y0, &x1, &y1);
+    return y - (y0 + y1 + 1) / 2;
+}
 
 /* where the items of a menu are placed: under its title in the bar, or
  * beside its title in the pop-up column (kept on the desktop) */
 static void menu_base(uint32_t menu, int *bx, int *by)
 {
-    if (!pop.on) { *bx = (int16_t)rd16(menu + MN_LEFT); *by = MENU_BAR; return; }
+    if (!pop.on) {
+        *bx = (int16_t)rd16(menu + MN_LEFT);
+        *by = MENU_BAR;
+        if (ml.look) {                                   /* its box has an edge, below the bar */
+            int a, b, c2, d;
+            list_box(rd32(menu + MN_FIRSTITEM), *bx, 0, &a, &b, &c2, &d);
+            *by += ml.my - (b < 0 ? b : 0);
+            if (a <= c2 && a < ml.mx) *bx += ml.mx - a;
+        }
+        return;
+    }
     int mi = 0;
     for (uint32_t m = rd32(ms.iw->win + W_MENUSTRIP); m && m != menu; m = rd32(m + MN_NEXT)) mi++;
     int x0, y0, x1, y1;
     list_box(rd32(menu + MN_FIRSTITEM), 0, 0, &x0, &y0, &x1, &y1);
     if (x1 < x0) { x0 = y0 = 0; x1 = y1 = 0; }
-    *bx = pop.px + pop.tw + 1 - x0;
-    *by = pop.py + 2 + mi * POP_ROW - y0;
-    int cw = mo.cv ? mo.cv->w : 32767, ch = mo.cv ? mo.cv->h : 32767;
-    if (*bx + x1 + 3 > cw) *bx = pop.px - 2 - x1;        /* no room on the right: on the left */
-    if (*by + y1 + 2 > ch) *by = ch - 2 - y1;
-    if (*by + y0 - 1 < 0) *by = 1 - y0;
+    *bx = pop.px + pop.tw - 1 + ml.mx - x0;
+    *by = pop.py + pop_pad() + mi * POP_ROW - y0;
+    if (ml.t && ml.t->center && rd32(menu + MN_FIRSTITEM))
+        *by = center_box(menu, rd32(menu + MN_FIRSTITEM), pop.py + pop_pad() + mi * POP_ROW + POP_ROW / 2);
+    int cw = menu_cv(ms.iw)->w, ch = menu_cv(ms.iw)->h;
+    if (*bx + x1 + ml.mx + ml.shade + 1 > cw) *bx = pop.px - ml.mx - x1;   /* no room on the right: on the left */
+    if (*by + y1 + ml.my + ml.shade + 1 > ch) *by = ch - 1 - ml.my - ml.shade - y1;
+    if (*by + y0 - ml.my < 0) *by = ml.my - y0;
+}
+
+/* and those of a submenu: relative to its item */
+static void sub_base(uint32_t menu, uint32_t item, int *sx, int *sy)
+{
+    int x0, y0, x1, y1;
+    uint32_t first = rd32(item + MI_SUBITEM);
+    item_pos(menu, item, sx, sy);
+    if (!ml.t || !first) return;
+    int ix = *sx, cw = menu_cv(ms.iw)->w, ch = menu_cv(ms.iw)->h;
+    if (ml.t->center) *sy = center_box(item, first, *sy + (int16_t)rd16(item + MI_HEIGHT) / 2);
+    list_box(first, 0, 0, &x0, &y0, &x1, &y1);
+    if (*sx + x1 + ml.mx + ml.shade + 1 > cw) *sx = ix + 12 - ml.mx - x1;
+    if (*sx + x0 - ml.mx < 0) *sx = ml.mx - x0;
+    if (*sy + y1 + ml.my + ml.shade + 1 > ch) *sy = ch - 1 - ml.my - ml.shade - y1;
+    if (*sy + y0 - ml.my < 0) *sy = ml.my - y0;
 }
 
 /* menus are drawn on what is shown: the native window, the composed screen, or the overlays' canvas */
@@ -2502,34 +2581,36 @@ static void menu_overlays(void)
     int ox = mo.ox, oy = mo.oy;                         /* the canvas on the desktop */
     uint32_t *px;
     if (pop.on) {                                       /* the column of titles */
-        if (!mo.bar) mo.bar = disp_overlay(ox + pop.px, oy + pop.py, pop.tw, pop_h());
-        px = menu_rgb(pop.px, pop.py, pop.tw, pop_h());
-        disp_present_rgb(mo.bar, px, pop.tw, pop_h());
+        int w = pop.tw + ml.shade, h = pop_h() + ml.shade;
+        if (!mo.bar) mo.bar = disp_overlay(ox + pop.px, oy + pop.py, w, h);
+        px = menu_rgb(pop.px, pop.py, w, h);
+        disp_present_rgb(mo.bar, px, w, h);
     } else {
-        if (!mo.bar) mo.bar = disp_overlay(ox, oy, mo.bw, MENU_BAR);
-        px = menu_rgb(0, 0, mo.bw, MENU_BAR);
-        disp_present_rgb(mo.bar, px, mo.bw, MENU_BAR);
+        int h = MENU_BAR + ml.shade;
+        if (!mo.bar) mo.bar = disp_overlay(ox, oy, mo.bw, h);
+        px = menu_rgb(0, 0, mo.bw, h);
+        disp_present_rgb(mo.bar, px, mo.bw, h);
     }
     free(px);
     /* the open menu and submenu */
     uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP), menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
     int x0 = 32767, y0 = 32767, x1 = -32768, y1 = -32768;
-    if (menu) {
+    if (menu && !ms.mshut) {
         int a, b, c2, d;
         int bx, by;
         menu_base(menu, &bx, &by);
         list_box(rd32(menu + MN_FIRSTITEM), bx, by, &a, &b, &c2, &d);
-        if (c2 >= a) { x0 = a - 2; y0 = b - 1; x1 = c2 + 2; y1 = d + 1; }
+        if (c2 >= a) { x0 = a - ml.mx; y0 = b - ml.my; x1 = c2 + ml.mx + ml.shade; y1 = d + ml.my + ml.shade; }
         uint32_t item = ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
-        if (item && rd32(item + MI_SUBITEM)) {
+        if (item && rd32(item + MI_SUBITEM) && !ms.sshut) {
             int ix, iy;
-            item_pos(menu, item, &ix, &iy);
+            sub_base(menu, item, &ix, &iy);
             list_box(rd32(item + MI_SUBITEM), ix, iy, &a, &b, &c2, &d);
             if (c2 >= a) {
-                if (a - 2 < x0) x0 = a - 2;
-                if (b - 1 < y0) y0 = b - 1;
-                if (c2 + 2 > x1) x1 = c2 + 2;
-                if (d + 1 > y1) y1 = d + 1;
+                if (a - ml.mx < x0) x0 = a - ml.mx;
+                if (b - ml.my < y0) y0 = b - ml.my;
+                if (c2 + ml.mx + ml.shade > x1) x1 = c2 + ml.mx + ml.shade;
+                if (d + ml.my + ml.shade > y1) y1 = d + ml.my + ml.shade;
             }
         }
     }
@@ -2556,9 +2637,23 @@ static void menu_render(void)
     gscreen_t *s = iw->scr;
     cv_copy(cv, 0, 0, ms.saved, 0, 0, cv->w, cv->h);
     gfx_bind(scratch_rp, cv, 0, 0, 0, 0, cv->w - 1, cv->h - 1);
-    uint32_t strip = rd32(iw->win + W_MENUSTRIP);
+    uint32_t strip = rd32(iw->win + W_MENUSTRIP), lent = s->pal[MM_PEN];
     int i = 0;
-    if (pop.on) {                                      /* the titles in a column, each with its arrow */
+    if (pop.on && ml.look) {
+        int x0 = pop.px, y0 = pop.py, x1 = pop.px + pop.tw - 1;
+        mm_box(cv, x0, y0, x1, y0 + pop_h() - 1);
+        for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), i++) {
+            int y = y0 + pop_pad() + i * POP_ROW;
+            mm_title(cv, m, x0 + 5, y + 1, x0 + 2, y, x1 - 2, y + POP_ROW - 1, i == ms.menu);
+            if (ml.t->arrow && rd32(m + MN_FIRSTITEM)) mm_arrow(cv, x1 - 8, y + 2);
+        }
+    } else if (ml.look) {
+        mm_box(cv, 0, 0, ms.ov ? mo.bw - 1 : cv->w - 1, MENU_BAR - 1);
+        for (uint32_t m = strip; m; m = rd32(m + MN_NEXT), i++) {
+            int x = (int16_t)rd16(m + MN_LEFT), w = (int16_t)rd16(m + MN_WIDTH);
+            mm_title(cv, m, x + 4, 2, x, 1, x + w - 1, MENU_BAR - 2, i == ms.menu);
+        }
+    } else if (pop.on) {                               /* the titles in a column, each with its arrow */
         int x0 = pop.px, y0 = pop.py, x1 = pop.px + pop.tw - 1, y1 = pop.py + pop_h() - 1;
         cv_fill(cv, x0, y0, x1, y1, mpen(s, P_BARBLOCK));
         cv_line(cv, x0, y0, x1, y0, mpen(s, P_BARDETAIL)); cv_line(cv, x0, y1, x1, y1, mpen(s, P_BARDETAIL));
@@ -2568,7 +2663,7 @@ static void menu_render(void)
             char *name = guest_title(rd32(m + MN_NAME));
             cv_text(cv, x0 + 4, y + 1, name, (int)strlen(name), mpen(s, P_BARDETAIL), 0, 0);
             free(name);
-            for (int k = 0; k < 4; k++)                /* the arrow: a small triangle */
+            for (int k = ml.t && !ml.t->arrow ? 4 : 0; k < 4; k++)   /* the arrow: a small triangle */
                 cv_line(cv, x1 - 9 + k, y + 2 + k, x1 - 9 + k, y + 8 - k, mpen(s, P_BARDETAIL));
             if (!(rd16(m + MN_FLAGS) & MENUENABLED)) ghost(cv, x0 + 2, y, x1 - 2, y + POP_ROW - 1, mpen(s, P_BARBLOCK));
             if (i == ms.menu) cv_xor_rect(cv, x0 + 2, y, x1 - 2, y + POP_ROW - 1, menu_xor(s));
@@ -2585,23 +2680,25 @@ static void menu_render(void)
         if (i == ms.menu) cv_xor_rect(cv, x, 0, x + w - 1, MENU_BAR - 2, menu_xor(s));
     }
     }
-    uint32_t menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
+    uint32_t menu = ms.menu >= 0 && !ms.mshut ? nth(strip, ms.menu) : 0;
     if (menu) {
         int menu_en = rd16(menu + MN_FLAGS) & MENUENABLED, bx, by;
         menu_base(menu, &bx, &by);
-        draw_list(cv, s, rd32(menu + MN_FIRSTITEM), bx, by, ms.sub < 0 ? ms.item : -1, menu_en);
+        draw_list(cv, s, rd32(menu + MN_FIRSTITEM), bx, by, ms.sub < 0 || ml.look ? ms.item : -1, menu_en);
         uint32_t item = ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
-        if (item && rd32(item + MI_SUBITEM)) {
+        if (item && rd32(item + MI_SUBITEM) && !ms.sshut) {
             int ix, iy;
             item_pos(menu, item, &ix, &iy);
-            if (ms.sub >= 0) {   /* keep the parent item highlighted */
+            if (ms.sub >= 0 && !ml.look) {   /* keep the parent item highlighted */
                 int en = menu_en && (rd16(item + MI_FLAGS) & ITEMENABLED);
                 if (en && (rd16(item + MI_FLAGS) & HIGHFLAGS) != HIGHNONE)
                     cv_xor_rect(cv, ix, iy, ix + (int16_t)rd16(item + MI_WIDTH) - 1, iy + (int16_t)rd16(item + MI_HEIGHT) - 1, menu_xor(s));
             }
+            sub_base(menu, item, &ix, &iy);
             draw_list(cv, s, rd32(item + MI_SUBITEM), ix, iy, ms.sub, menu_en && (rd16(item + MI_FLAGS) & ITEMENABLED));
         }
     }
+    s->pal[MM_PEN] = lent;
     cv->dirty = 1;
     if (ms.ov) menu_overlays();
 }
@@ -2616,26 +2713,63 @@ static int hit_list(uint32_t first, int bx, int by, int x, int y)
     return -1;
 }
 
+static int in_titles(int x, int y)
+{
+    if (pop.on) return x >= pop.px && x < pop.px + pop.tw && y >= pop.py && y < pop.py + pop_h();
+    return y < MENU_BAR;
+}
+
+/* another menu, item or subitem under the pointer. MagicMenu's boxes unfold at
+ * once, when the pointer has held still for a while, or (submenus) at a click */
+static void menu_goto(int m, int it, int sb)
+{
+    if (m == ms.menu && it == ms.item && sb == ms.sub) return;
+    if (ml.t) {
+        int wait = ms.keys ? 0 : ml.t->delay;
+        if (m != ms.menu) { ms.mshut = wait > 0; ms.due = wait ? now_ms() + (uint64_t)wait : 0; }
+        if (m != ms.menu || it != ms.item) {
+            int click = ml.t->mode == MM_CLICK || ms.keys;
+            ms.sshut = it >= 0 && (click || wait > 0);
+            if (it >= 0) ms.due = click || !wait ? 0 : now_ms() + (uint64_t)wait;
+        }
+    }
+    ms.menu = m; ms.item = it; ms.sub = sb;
+    menu_render();
+}
+
+static void menu_unfold(void)
+{
+    ms.due = 0;
+    if (!ms.mshut && !ms.sshut) return;
+    if (ms.mshut) ms.mshut = 0; else ms.sshut = 0;
+    menu_render();
+}
+
+/* from the pump: a pointer that held still long enough */
+static void menu_wait(void) { if (ms.iw && ms.due && now_ms() >= ms.due) menu_unfold(); }
+
 static void menu_track(int x, int y)
 {
     uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP);
     int m = ms.menu, it = -1, sb = -1;
-    if (pop.on && x >= pop.px && x < pop.px + pop.tw && y >= pop.py && y < pop.py + pop_h()) {
-        int r = (y - pop.py - 2) / POP_ROW;
-        if (y >= pop.py + 2 && r < pop.n) m = r;
+    if (ms.due && (y != ms.ly || (!pop.on && x != ms.lx))) ms.due = now_ms() + (uint64_t)ml.t->delay;   /* a column is swept up and down */
+    ms.lx = x; ms.ly = y;
+    if (pop.on && in_titles(x, y)) {
+        int r = (y - pop.py - pop_pad()) / POP_ROW;
+        if (y >= pop.py + pop_pad() && r < pop.n) m = r;
     } else if (!pop.on && y < MENU_BAR) {
         int i = 0;
         for (uint32_t mn = strip; mn; mn = rd32(mn + MN_NEXT), i++) {
             int mx = (int16_t)rd16(mn + MN_LEFT);
             if (x >= mx && x < mx + (int16_t)rd16(mn + MN_WIDTH)) { m = i; break; }
         }
-    } else if (m >= 0) {
+    } else if (m >= 0 && !ms.mshut) {
         uint32_t menu = nth(strip, m);
-        if (ms.item >= 0) {
+        if (ms.item >= 0 && !ms.sshut) {
             uint32_t cur = nth(rd32(menu + MN_FIRSTITEM), ms.item);
             if (cur && rd32(cur + MI_SUBITEM)) {
                 int ix, iy;
-                item_pos(menu, cur, &ix, &iy);
+                sub_base(menu, cur, &ix, &iy);
                 sb = hit_list(rd32(cur + MI_SUBITEM), ix, iy, x, y);
                 if (sb >= 0) it = ms.item;
             }
@@ -2643,24 +2777,24 @@ static void menu_track(int x, int y)
         int bx, by;
         menu_base(menu, &bx, &by);
         if (sb < 0) it = hit_list(rd32(menu + MN_FIRSTITEM), bx, by, x, y);
-        if (it < 0 && sb < 0 && ms.item >= 0) {
+        if (it < 0 && sb < 0 && ms.item >= 0 && !ms.sshut) {
             /* between the item and its submenu: keep the submenu open */
             uint32_t cur = nth(rd32(menu + MN_FIRSTITEM), ms.item);
             if (cur && rd32(cur + MI_SUBITEM)) {
                 int ix, iy, x0, y0, x1, y1;
-                item_pos(menu, cur, &ix, &iy);
+                sub_base(menu, cur, &ix, &iy);
                 list_box(rd32(cur + MI_SUBITEM), ix, iy, &x0, &y0, &x1, &y1);
                 if (x >= x0 - 3 && x <= x1 + 3 && y >= y0 - 2 && y <= y1 + 2) it = ms.item;
             }
         }
     }
-    if (m != ms.menu || it != ms.item || sb != ms.sub) {
-        ms.menu = m; ms.item = it; ms.sub = sb;
-        menu_render();
-    }
+    menu_goto(m, it, sb);
 }
 
-static void menu_begin(iwin_t *iw, int x, int y)
+static void menu_begin(iwin_t *iw, int x, int y) { menu_begin_at(iw, x, y, 0); }
+
+/* keys: opened by MagicMenu's hotkey, for the cursor keys */
+static void menu_begin_at(iwin_t *iw, int x, int y, int keys)
 {
     ms.iw = iw;
     menu_oldlook = !(rd32(iw->win + W_FLAGS) & WFLG_NEWLOOKMENUS);
@@ -2669,9 +2803,23 @@ static void menu_begin(iwin_t *iw, int x, int y)
     ms.sticky = 0;
     const char *mv = getenv("AMI68X_MENUS");
     pop.on = ms.ov && !g_menu_bar && !(mv && !strcasecmp(mv, "bar"));
+    int mm_menus = mm_on();
+    ms.mshut = ms.sshut = 0;
+    ms.due = 0;
+    ms.keys = keys;
+    if (mm_menus) {                                    /* its kinds of menu; with both, the title bar has the pull-down ones */
+        int wx = 0, wy = 0;
+        if (ms.ov) disp_position(iw->cv->disp, &wx, &wy);
+        pop.on = mm.type == 1 || (mm.type == 2 && !(y >= wy && y < wy + (iw->own && iw->bt > MENU_BAR ? iw->bt : MENU_BAR)));
+    }
+    mm_nolook();
     if (pop.on) {                                      /* x, y: on the desktop */
         int ux, uy, uw, uh;
-        if (!disp_usable(iw->cv->disp, &ux, &uy, &uw, &uh)) {   /* no desktop to ask: around the window */
+        if (!ms.ov) {                                  /* a custom screen: on it */
+            ux = uy = 0;
+            uw = iw->scr->cv->w;
+            uh = iw->scr->cv->h;
+        } else if (!disp_usable(iw->cv->disp, &ux, &uy, &uw, &uh)) {   /* no desktop to ask: around the window */
             int wx, wy;
             disp_position(iw->cv->disp, &wx, &wy);
             ux = uy = 0;
@@ -2687,16 +2835,25 @@ static void menu_begin(iwin_t *iw, int x, int y)
             free(name);
             if (w > pop.tw) pop.tw = w;
         }
+        x -= ux; y -= uy;
+        if (ms.ov) {
+            mo.cv = canvas_new(uw, uh, iw->scr);
+            memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);
+        }
+        if (mm_menus) mm_look(menu_cv(iw), 1, ms.ov);
         /* the pointer on the first title */
-        pop.px = x - ux - 8;
-        pop.py = y - uy - 6;
-        if (pop.px + pop.tw > uw) pop.px = uw - pop.tw;
-        if (pop.py + pop_h() > uh) pop.py = uh - pop_h();
+        pop.px = x - 8;
+        pop.py = y - 4 - pop_pad();
+        if (ml.t && ml.t->center) {                    /* or on the one chosen last, or the middle */
+            uint32_t strip = rd32(iw->win + W_MENUSTRIP);
+            int k = chosen_in(strip, strip);
+            pop.px = x - pop.tw / 2;
+            pop.py = y - pop_pad() - (k < 0 ? pop.n / 2 : k) * POP_ROW - POP_ROW / 2;
+        }
+        if (pop.px + pop.tw + ml.shade > uw) pop.px = uw - pop.tw - ml.shade;
+        if (pop.py + pop_h() + ml.shade > uh) pop.py = uh - pop_h() - ml.shade;
         if (pop.px < 0) pop.px = 0;
         if (pop.py < 0) pop.py = 0;
-        x -= mo.ox; y -= mo.oy;
-        mo.cv = canvas_new(uw, uh, iw->scr);
-        memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);
     } else if (ms.ov) {                                /* x, y: on the desktop */
         disp_position(iw->cv->disp, &mo.ox, &mo.oy);
         /* the bar is as wide as the window, or as its titles if they need more */
@@ -2719,13 +2876,20 @@ static void menu_begin(iwin_t *iw, int x, int y)
         mo.cv = canvas_new(cw + iw->w, iw->scr->h + iw->h, iw->scr);   /* menus may reach past the window */
         memset(mo.cv->pix, MENU_UNDRAWN, (size_t)mo.cv->w * mo.cv->h);   /* nothing drawn yet: see-through */
     }
+    if (mm_menus && !pop.on) mm_look(menu_cv(iw), 0, ms.ov);
     if (iw->layered) gfx_present_all();                /* compose the screen first */
     canvas_t *mc = menu_cv(iw);
     ms.saved = canvas_new(mc->w, mc->h, mc->scr);
+    if (mc->rgb) canvas_want_rgb(ms.saved);
     cv_copy(ms.saved, 0, 0, mc, 0, 0, mc->w, mc->h);
     ms.menu = ms.item = ms.sub = -1;
+    ms.lx = x; ms.ly = y;
     menu_render();
-    menu_track(x, y);
+    if (!keys) { menu_track(x, y); return; }
+    uint32_t strip = rd32(iw->win + W_MENUSTRIP);
+    int k = chosen_in(strip, strip);
+    ms.sticky = 1;
+    menu_goto(k < 0 ? 0 : k, -1, -1);
 }
 
 static void menu_cancel(void)
@@ -2738,7 +2902,6 @@ static void menu_cancel(void)
         canvas_free(mo.cv);
         memset(&mo, 0, sizeof mo);
         ms.ov = 0;
-        pop.on = 0;
     } else {
         cv_copy(mc, 0, 0, ms.saved, 0, 0, mc->w, mc->h);
         mc->dirty = 1;
@@ -2747,6 +2910,9 @@ static void menu_cancel(void)
     canvas_free(ms.saved);
     ms.saved = NULL;
     ms.iw = NULL;
+    pop.on = 0;
+    ms.due = 0;
+    mm_nolook();
 }
 
 /* select an item: check marks, mutual exclusion, NextSelect */
@@ -2785,8 +2951,110 @@ static void menu_finish(void)
             }
         }
     }
+    if (code != MENUNULL) {
+        chosen_set(strip, ms.menu);
+        chosen_set(menu, ms.item);
+        if (ms.sub >= 0) chosen_set(item, ms.sub);
+    }
     menu_cancel();
     post(iw, IDCMP_MENUPICK, code, 0, 0);
+}
+
+static void menu_nothing(void)                         /* closed with nothing chosen */
+{
+    iwin_t *iw = ms.iw;
+    menu_cancel();
+    post(iw, IDCMP_MENUPICK, MENUNULL, 0, 0);
+}
+
+/* what is chosen now can be: an item with no submenu, or one of a submenu */
+static int menu_ready(void)
+{
+    uint32_t menu = ms.menu >= 0 ? nth(rd32(ms.iw->win + W_MENUSTRIP), ms.menu) : 0;
+    uint32_t item = menu && ms.item >= 0 ? nth(rd32(menu + MN_FIRSTITEM), ms.item) : 0;
+    if (!item || !(rd16(menu + MN_FLAGS) & MENUENABLED) || !(rd16(item + MI_FLAGS) & ITEMENABLED)) return 0;
+    if (!rd32(item + MI_SUBITEM)) return 1;
+    uint32_t sub = ms.sub >= 0 ? nth(rd32(item + MI_SUBITEM), ms.sub) : 0;
+    return sub && (rd16(sub + MI_FLAGS) & ITEMENABLED);
+}
+
+/* the buttons in MagicMenu's menus. Hold and release: letting go of the right
+ * one chooses. The sticky ones stay, the left button chooses (or opens) and
+ * the right one closes them */
+static void menu_button(const disp_event_t *ev, int x, int y)
+{
+    menu_track(x, y);
+    if (ml.t->mode == MM_HOLD && !ms.sticky) {
+        if (ev->button == 3 && !ev->down) menu_finish();
+        return;
+    }
+    if (ev->button == 3) {
+        if (ev->down) ms.sticky = 2;
+        else if (ms.sticky == 2) menu_nothing();
+        else ms.sticky = 1;
+    } else if (ev->button == 1 && !ev->down) {
+        if (menu_ready()) menu_finish();
+        else if (ms.item >= 0 || in_titles(x, y)) menu_unfold();
+        else menu_nothing();
+    }
+}
+
+/* the next entry that can be chosen, or n itself */
+static int menu_step(uint32_t first, int n, int d)
+{
+    int count = 0;
+    for (uint32_t it = first; it && count < 64; it = rd32(it + MI_NEXT)) count++;
+    for (int i = 0, k = n < 0 && d < 0 ? 0 : n; i < count; i++) {
+        k = (k + d + count) % count;
+        uint32_t it = nth(first, k);
+        if ((rd16(it + MI_FLAGS) & ITEMENABLED) && ((rd16(it + MI_FLAGS) & ITEMTEXT) || rd32(it + MI_FILL))) return k;
+    }
+    return n;
+}
+
+/* the keys in MagicMenu's menus */
+static void menu_key(int raw)
+{
+    uint32_t strip = rd32(ms.iw->win + W_MENUSTRIP), menu = ms.menu >= 0 ? nth(strip, ms.menu) : 0;
+    uint32_t items = menu ? rd32(menu + MN_FIRSTITEM) : 0, item = ms.item >= 0 ? nth(items, ms.item) : 0;
+    int n = 0, up = raw == 0x4C || raw == 0x4F, d = up ? -1 : 1;
+    int along = pop.on ? raw == 0x4C || raw == 0x4D : raw == 0x4E || raw == 0x4F;    /* the way the titles go */
+    for (uint32_t m = strip; m && n < 32; m = rd32(m + MN_NEXT)) n++;
+    ms.keys = 1;
+    if (raw == 0x45) { menu_nothing(); return; }                                 /* Esc */
+    if (raw == 0x44 || raw == 0x43 || raw == 0x40) {                             /* Return, Enter, Space */
+        if (menu_ready()) { menu_finish(); return; }
+        raw = item ? 0x4E : pop.on ? 0x4E : 0x4D;                                /* into what it opens */
+        along = 0; d = 1;
+    }
+    if (raw < 0x4C || raw > 0x4F || !n) return;
+    if (ms.sub >= 0) {
+        if (raw == 0x4F) menu_goto(ms.menu, ms.item, -1);
+        else if (raw != 0x4E) menu_goto(ms.menu, ms.item, menu_step(rd32(item + MI_SUBITEM), ms.sub, d));
+    } else if (item && raw == 0x4E && rd32(item + MI_SUBITEM)) {
+        ms.sshut = 0;
+        ms.sub = menu_step(rd32(item + MI_SUBITEM), -1, 1);
+        menu_render();
+    } else if (item && pop.on && raw == 0x4F) menu_goto(ms.menu, -1, -1);
+    else if (along && (!item || !pop.on)) menu_goto(ms.menu < 0 ? 0 : (ms.menu + d + n) % n, -1, -1);
+    else if (item ? raw == 0x4C || raw == 0x4D : raw == (pop.on ? 0x4E : 0x4D)) {
+        int k = !item && ml.t->center ? chosen_in(menu, items) : -1;
+        menu_goto(ms.menu, k >= 0 ? k : menu_step(items, ms.item, d), -1);
+    }
+}
+
+/* MagicMenu's keys to open the menus of a window: its hotkey, and Right Amiga
+ * with Right Alt, in whichever order they go down */
+static int menu_hotkey(iwin_t *iw, const disp_event_t *ev)
+{
+    if (!mm_on() || !mm.kc || !ev->down || ev->rawkey < 0 || !rd32(iw->win + W_MENUSTRIP) || (rd32(iw->win + W_FLAGS) & WFLG_RMBTRAP)) return 0;
+    if (!(mm.kc_alt && (ev->rawkey == 0x65 || ev->rawkey == 0x67) && (ev->qual & 0xA0) == 0xA0) &&
+        !cx_key_match(mm.key, ev->rawkey, ev->qual)) return 0;
+    int x = 0, y = 0;                                  /* the bar, or the pop-up column inside the window */
+    if (iw->own) disp_position(iw->cv->disp, &x, &y);
+    if (mm.type == 1) { x += iw->x * !iw->own + iw->w / 2; y += iw->y * !iw->own + iw->h / 2; }
+    menu_begin_at(iw, x, y, 1);
+    return 1;
 }
 
 /* Right-Amiga + key */
@@ -3512,7 +3780,10 @@ static void handle_event(const disp_event_t *ev)
             disp_mouse_global(ev->d, ev->x, ev->y, &gx, &gy);
             mx = gx - mo.ox; my = gy - mo.oy;
         }
-        if (ev->type == DE_MOTION) menu_track(mx, my);
+        if (ev->type == DE_MOTION) {
+            if (mx != ms.lx || my != ms.ly) { ms.keys = 0; menu_track(mx, my); }
+        } else if (ml.t && ev->type == DE_BUTTON) menu_button(ev, mx, my);
+        else if (ml.t && ev->type == DE_KEY) { if (ev->down) menu_key(ev->rawkey); }
         else if (ev->type == DE_BUTTON && ms.sticky) {   /* left open: the next click chooses (or closes) */
             menu_track(mx, my);
             if (ev->down) ms.sticky = 2;
@@ -3758,6 +4029,7 @@ static void handle_event(const disp_event_t *ev)
     case DE_KEY: {
         uint32_t idcmp = rd32(iw->win + W_IDCMPFLAGS);
         if (con_of(iw)) { if (ev->down) con_key(con_of(iw), ev->vanilla, ev->rawkey, (uint32_t)ev->qual); break; }
+        if (menu_hotkey(iw, ev)) break;
         /* Right-Amiga (host: Win/Cmd key, or AltGr) + key: menu shortcut */
         if (ev->down && (ev->qual & 0xA0) && ev->key && rd32(iw->win + W_MENUSTRIP) && menu_shortcut(iw, ev->key)) break;
         if (iw->pressed == 5 && ev->rawkey >= 0) {     /* an active custom gadget gets the keys */
@@ -3841,6 +4113,10 @@ static void scripted(void)
             ev.type = DE_BUTTON; ev.button = f[1][0] == 'r' ? 3 : 1; ev.down = dn; handle(&ev);
         } else if (!strcmp(f[1], "amiga") && nf > 2) {          /* Right-Amiga + key */
             ev.type = DE_KEY; ev.down = 1; ev.qual = 0x80; ev.key = (unsigned char)f[2][0]; handle(&ev);
+            ev.down = 0; handle(&ev);
+        } else if (!strcmp(f[1], "raw") && nf > 2) {           /* a raw key code and the qualifiers, hexadecimal */
+            ev.type = DE_KEY; ev.down = 1; ev.rawkey = (int)strtol(f[2], NULL, 16);
+            ev.qual = nf > 3 ? (int)strtol(f[3], NULL, 16) : 0; handle(&ev);
             ev.down = 0; handle(&ev);
         } else if (!strcmp(f[1], "key") && nf > 2) {
             static const struct { const char *n; int raw, van; } named[] = {
@@ -3940,6 +4216,7 @@ static void intui_pump(int timeout_ms)
     fresh_refresh();
     reclaim();
     scripted();
+    menu_wait();
     gfx_present_all();
     disp_event_t ev;
     if (disp_poll(&ev, timeout_ms)) {

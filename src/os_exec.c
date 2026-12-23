@@ -487,7 +487,13 @@ void exec_reply_msg(uint32_t msg)
     else put_msg(rp, msg, NT_REPLYMSG);
 }
 
-NATIVE(ex_PutMsg) { put_msg(A(0), A(1), NT_MESSAGE); return 0; }
+void (*g_put_spy)(uint32_t port, uint32_t msg);
+NATIVE(ex_PutMsg)
+{
+    if (g_put_spy && A(0) && A(1)) g_put_spy(A(0), A(1));
+    put_msg(A(0), A(1), NT_MESSAGE);
+    return 0;
+}
 
 NATIVE(ex_GetMsg)
 {

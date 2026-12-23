@@ -830,23 +830,122 @@ NATIVE(km_MapANSI)
 
 /* ------------------------------------------------------------------ */
 /* commodities.library: objects exist and can be linked, but no input  */
-/* reaches them (no hotkeys); InvertKeyMap, ParseIX and MatchIX work.  */
+/* reaches them (no hotkeys). Brokers are known by name: Exchange lists */
+/* them and sends them commands. InvertKeyMap, ParseIX, MatchIX work.  */
 
-#define CXO_SIZE 32                    /* Node, type, error, pri, the head of a child list */
+#define CXO_SIZE 32                    /* Node, type, error, pri, the head of a child list, active */
+#define CXO_ACTIVE 30
+#define CXM_SIZE 32                    /* Message, type, ID, data */
+#define CXM_COMMAND 0x40
+#define CXCMD_UNIQUE 25
+#define CXCMD_LIST_CHG 27
+
+typedef struct { uint32_t obj, port, task; int flags; char name[25], title[41], descr[41]; } broker_t;
+static broker_t brokers[64];
+
+static broker_t *broker_find(const char *name)
+{
+    for (int i = 0; i < 64; i++) if (brokers[i].obj && !strcmp(brokers[i].name, name)) return &brokers[i];
+    return NULL;
+}
+
+static broker_t *broker_of(uint32_t obj)
+{
+    for (int i = 0; obj && i < 64; i++) if (brokers[i].obj == obj) return &brokers[i];
+    return NULL;
+}
+
+/* "Magic Menu" is the name of its broker, "MagicMenu" that of its port */
+static int is_magicmenu(const broker_t *b)
+{
+    return !strncmp(b->name, "Magic", 5) && !strncmp(b->name + 5 + (b->name[5] == ' '), "Menu", 4);
+}
+
+int cx_magicmenu_active(void)
+{
+    for (int i = 0; i < 64; i++)
+        if (brokers[i].obj && is_magicmenu(&brokers[i]) && rd8(brokers[i].obj + CXO_ACTIVE)) return 1;
+    return 0;
+}
+
+/* a command for a commodity, as a CxMsg on its port: 0, or -1 no such
+   commodity, -2 it has no port, -3 no memory */
+static int broker_command(broker_t *b, uint32_t id)
+{
+    static uint32_t sent[32];                          /* replied to nobody: freed here once they are */
+    if (!b) return -1;
+    if (!b->port) return -2;
+    int k = -1;
+    for (int i = 0; i < 32; i++) {
+        if (sent[i] && rd8(sent[i] + LN_TYPE) == NT_FREEMSG) { mem_free(sent[i], CXM_SIZE); sent[i] = 0; }
+        if (!sent[i]) k = i;
+    }
+    uint32_t m = k < 0 ? 0 : mem_alloc(CXM_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!m) return -3;
+    sent[k] = m;
+    wr16(m + MN_LENGTH, CXM_SIZE);
+    wr32(m + 20, CXM_COMMAND);
+    wr32(m + 24, id);
+    exec_put_msg(b->port, m);
+    return 0;
+}
+
+static void brokers_changed(void) { broker_command(broker_find("Exchange"), CXCMD_LIST_CHG); }
+
+static void broker_gone(uint32_t obj)
+{
+    broker_t *b = broker_of(obj);
+    if (!b) return;
+    if (is_magicmenu(b)) mm_broker(MM_GONE);
+    memset(b, 0, sizeof *b);
+    brokers_changed();
+}
 
 NATIVE(cx_CreateCxObj)
 {
     uint32_t o = mem_alloc(CXO_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
-    if (o) { wr32(o + 14, D(0)); list_init(o + 18); }
+    if (o) { wr32(o + 14, D(0)); list_init(o + 18); wr8(o + CXO_ACTIVE, 1); }
     D(0) = o;
     return 0;
 }
 
+static void copy_str(uint32_t a, char *d, size_t max)
+{
+    char *s = a ? host_str(a) : NULL;
+    snprintf(d, max, "%s", s ? s : "");
+    free(s);
+}
+
+/* CxBroker(NewBroker, error): with NBU_UNIQUE a name can be there once, and
+   with NBU_NOTIFY the one there is told; a broker starts inactive */
 NATIVE(cx_CxBroker)
 {
-    uint32_t o = mem_alloc(CXO_SIZE, MEMF_PUBLIC | MEMF_CLEAR), err = D(0);
-    if (o) { wr32(o + 14, 1); list_init(o + 18); }     /* CX_BROKER */
-    if (err) wr32(err, o ? 0 : 3);                    /* CBERR_OK / CBERR_SYSERR */
+    uint32_t nb = A(0), err = D(0), o = 0, e = 1;                       /* CBERR_SYSERR */
+    broker_t n, *b = NULL;
+    memset(&n, 0, sizeof n);
+    if (nb) {
+        copy_str(rd32(nb + 2), n.name, sizeof n.name);
+        copy_str(rd32(nb + 6), n.title, sizeof n.title);
+        copy_str(rd32(nb + 10), n.descr, sizeof n.descr);
+        n.flags = rd16(nb + 16) & 4;                                    /* COF_SHOW_HIDE */
+        n.port = rd8(nb) >= 5 ? rd32(nb + 20) : 0;
+        n.task = g_this_task;
+        broker_t *old = broker_find(n.name);
+        int unique = rd16(nb + 14);
+        if (old && (unique & 2)) broker_command(old, CXCMD_UNIQUE);
+        if (old && (unique & 1)) e = 2;                                 /* CBERR_DUP */
+        else o = mem_alloc(CXO_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+    }
+    if (o) {
+        wr32(o + 14, 6);                                                /* CX_BROKER */
+        list_init(o + 18);
+        for (int i = 0; i < 64 && !b; i++) if (!brokers[i].obj) b = &brokers[i];
+        if (b) { *b = n; b->obj = o; }
+        e = 0;
+        if (b && is_magicmenu(b)) mm_broker(MM_MADE);
+        brokers_changed();
+    }
+    if (err) wr32(err, e);
     D(0) = o;
     return 0;
 }
@@ -855,16 +954,73 @@ static void cx_free_all(uint32_t o)
 {
     if (!o) return;
     for (uint32_t c; (c = list_remhead(o + 18));) cx_free_all(c);
+    broker_gone(o);
     mem_free(o, CXO_SIZE);
 }
 
-NATIVE(cx_DeleteCxObj) { if (A(0)) { if (rd32(A(0)) && rd32(A(0) + 4)) list_remove(A(0)); mem_free(A(0), CXO_SIZE); } return 0; }
+NATIVE(cx_DeleteCxObj) { if (A(0)) { if (rd32(A(0)) && rd32(A(0) + 4)) list_remove(A(0)); broker_gone(A(0)); mem_free(A(0), CXO_SIZE); } return 0; }
 NATIVE(cx_DeleteCxObjAll) { if (A(0)) { if (rd32(A(0)) && rd32(A(0) + 4)) list_remove(A(0)); cx_free_all(A(0)); } return 0; }
 NATIVE(cx_AttachCxObj) { if (A(0) && A(1)) list_addtail(A(0) + 18, A(1)); return 0; }
 NATIVE(cx_RemoveCxObj) { if (A(0) && rd32(A(0)) && rd32(A(0) + 4)) { list_remove(A(0)); wr32(A(0), 0); wr32(A(0) + 4, 0); } return 0; }
 NATIVE(cx_CxObjType) { D(0) = A(0) ? rd32(A(0) + 14) : 0; return 0; }
 NATIVE(cx_Zero) { D(0) = 0; return 0; }
-NATIVE(cx_ActivateCxObj) { D(0) = 0; return 0; }    /* "was inactive" */
+
+/* ActivateCxObj(object, active): whether it was */
+NATIVE(cx_ActivateCxObj)
+{
+    uint32_t o = A(0), on = D(0) != 0;
+    D(0) = 0;
+    if (!o) return 0;
+    D(0) = rd8(o + CXO_ACTIVE);
+    wr8(o + CXO_ACTIVE, on);
+    broker_t *b = broker_of(o);
+    if (b && on && is_magicmenu(b)) mm_broker(MM_ACTIVE);
+    if (b && on != D(0)) brokers_changed();
+    return 0;
+}
+
+/* the private calls of Exchange: a copy of the list of brokers (nodes of 132
+   bytes: name, title, description, task, port, flags) and commands by name */
+#define BC_SIZE 132
+
+static void free_broker_list(uint32_t list) { for (uint32_t n; (n = list_remhead(list));) mem_free(n, BC_SIZE); }
+
+NATIVE(cx_CopyBrokerList)
+{
+    uint32_t list = A(0);
+    int n = 0;
+    free_broker_list(list);
+    for (int i = 0; i < 64; i++) {
+        broker_t *b = &brokers[i];
+        uint32_t c = b->obj ? mem_alloc(BC_SIZE, MEMF_PUBLIC | MEMF_CLEAR) : 0;
+        if (!c) continue;
+        guest_strncpy(c + 14, b->name, 24);
+        guest_strncpy(c + 38, b->title, 40);
+        guest_strncpy(c + 78, b->descr, 40);
+        wr32(c + 118, b->task);
+        wr32(c + 122, b->port);
+        wr32(c + 128, (uint32_t)b->flags | (rd8(b->obj + CXO_ACTIVE) ? 2 : 0));     /* COF_ACTIVE */
+        wr32(c + LN_NAME, c + 14);
+        list_addtail(list, c);
+        n++;
+    }
+    D(0) = (uint32_t)n;
+    return 0;
+}
+
+NATIVE(cx_FreeBrokerList) { free_broker_list(A(0)); return 0; }
+
+NATIVE(cx_BrokerCommand)
+{
+    char name[64];
+    copy_str(A(0), name, sizeof name);
+    D(0) = (uint32_t)broker_command(broker_find(A(0) ? name : "Exchange"), D(0));
+    return 0;
+}
+
+NATIVE(cx_CxMsgType) { D(0) = A(0) ? rd32(A(0) + 20) : 0; return 0; }
+NATIVE(cx_CxMsgID) { D(0) = A(0) ? rd32(A(0) + 24) : 0; return 0; }
+NATIVE(cx_CxMsgData) { D(0) = A(0) ? rd32(A(0) + 28) : 0; return 0; }
 
 /* InvertKeyMap(ansi, event, keymap): the raw key that types a character */
 NATIVE(cx_InvertKeyMap)
@@ -923,19 +1079,19 @@ static const ixword_t *ix_find(const ixword_t *t, const char *w)
     return NULL;
 }
 
-/* ParseIX(description, ix): 0, or -1 for a word that is none of those, -2 without a description */
-NATIVE(cx_ParseIX)
+typedef struct { int cls, code, cmask, qual, qmask, same; } ix_t;
+
+/* 0, or -1 for a word that is none of those */
+static int ix_parse(const char *s, ix_t *ix)
 {
-    uint32_t s = A(0), ix = A(1);
     int cls = 1, code = 0, cmask = 0, qual = 0, qmask = 0x7FFF, same = 0, key = 0, updown = 0, err = 0;
-    if (!s || !ix) { D(0) = (uint32_t)-2; return 0; }
     for (int first = 1; !err; first = 0) {
         int ch, dash = 0, n = 0;
         char raw[32], w[32];
-        while ((ch = rd8(s)) == ' ' || ch == 9) s++;
+        while ((ch = (uint8_t)*s) == ' ' || ch == 9) s++;
         if (!ch) break;
-        if (ch == '-' && rd8(s + 1) && rd8(s + 1) != ' ') { dash = 1; s++; }
-        while ((ch = rd8(s)) && ch != ' ' && ch != 9) { if (n < 31) { raw[n] = (char)ch; w[n++] = (char)tolower(ch); } s++; }
+        if (ch == '-' && s[1] && s[1] != ' ') { dash = 1; s++; }
+        while ((ch = (uint8_t)*s) && ch != ' ' && ch != 9) { if (n < 31) { raw[n] = (char)ch; w[n++] = (char)tolower(ch); } s++; }
         raw[n] = w[n] = 0;
         const ixword_t *k;
         if (key) err = -1;                                     /* words after the key */
@@ -961,14 +1117,43 @@ NATIVE(cx_ParseIX)
     }
     if (key) cmask = 0xFF7F;                                   /* without a key, any one */
     if ((key && !updown) || (code & 0x80)) cmask |= 0x80;      /* "-upstroke": pressed or let go */
-    wr8(ix + 1, (uint32_t)cls);
-    wr16(ix + 2, (uint32_t)code);
-    wr16(ix + 4, (uint32_t)cmask);
-    wr16(ix + 6, (uint32_t)qual);
-    wr16(ix + 8, (uint32_t)qmask);
-    wr16(ix + 10, (uint32_t)same);
-    D(0) = (uint32_t)err;
+    *ix = (ix_t){ cls, code, cmask, qual, qmask, same };
+    return err;
+}
+
+/* ParseIX(description, ix): also -2 without a description */
+NATIVE(cx_ParseIX)
+{
+    uint32_t ix = A(1);
+    ix_t v;
+    if (!A(0) || !ix) { D(0) = (uint32_t)-2; return 0; }
+    char *s = host_str(A(0));
+    D(0) = (uint32_t)ix_parse(s, &v);
+    free(s);
+    wr8(ix + 1, (uint32_t)v.cls);
+    wr16(ix + 2, (uint32_t)v.code);
+    wr16(ix + 4, (uint32_t)v.cmask);
+    wr16(ix + 6, (uint32_t)v.qual);
+    wr16(ix + 8, (uint32_t)v.qmask);
+    wr16(ix + 10, (uint32_t)v.same);
     return 0;
+}
+
+static int ix_match(const ix_t *v, int code, int q)
+{
+    if ((v->same & IXSYM_SHIFT) && (q & 3)) q |= 3;
+    if ((v->same & IXSYM_CAPS) && (q & 7)) q |= 7;
+    if ((v->same & IXSYM_ALT) && (q & 0x30)) q |= 0x30;
+    return !((code ^ v->code) & v->cmask) && !((q ^ v->qual) & v->qmask);
+}
+
+/* a host key: AltGr also stands for Right Amiga, as in the menu shortcuts
+   (on some keyboards it comes with a Control of its own) */
+int cx_key_match(const char *descr, int rawkey, int qual)
+{
+    ix_t v;
+    if (ix_parse(descr, &v) || v.cls != 1 || !v.cmask) return 0;
+    return ix_match(&v, rawkey, qual) || ((qual & 0x20) && ix_match(&v, rawkey, (qual & ~0x28) | 0x80));
 }
 
 /* MatchIX(event, ix) */
@@ -977,13 +1162,8 @@ NATIVE(cx_MatchIX)
     uint32_t ie = A(0), ix = A(1);
     D(0) = 0;
     if (!ie || !ix || rd8(ie + 4) != rd8(ix + 1)) return 0;
-    uint32_t q = rd16(ie + 8), same = rd16(ix + 10);
-    if ((same & IXSYM_SHIFT) && (q & 3)) q |= 3;
-    if ((same & IXSYM_CAPS) && (q & 7)) q |= 7;
-    if ((same & IXSYM_ALT) && (q & 0x30)) q |= 0x30;
-    if ((rd16(ie + 6) ^ rd16(ix + 2)) & rd16(ix + 4)) return 0;
-    if ((q ^ rd16(ix + 6)) & rd16(ix + 8)) return 0;
-    D(0) = 1;
+    ix_t v = { rd8(ix + 1), rd16(ix + 2), rd16(ix + 4), rd16(ix + 6), rd16(ix + 8), rd16(ix + 10) };
+    D(0) = (uint32_t)ix_match(&v, rd16(ie + 6), rd16(ie + 8));
     return 0;
 }
 
@@ -993,9 +1173,10 @@ static const native_def_t cx_natives[] = {
     { "CxObjError", cx_Zero }, { "ClearCxObjError", cx_Zero }, { "SetCxObjPri", cx_Zero },
     { "AttachCxObj", cx_AttachCxObj }, { "EnqueueCxObj", cx_AttachCxObj }, { "InsertCxObj", cx_AttachCxObj },
     { "RemoveCxObj", cx_RemoveCxObj }, { "SetTranslate", cx_Zero }, { "SetFilter", cx_Zero }, { "SetFilterIX", cx_Zero },
-    { "ParseIX", cx_ParseIX }, { "CxMsgType", cx_Zero }, { "CxMsgData", cx_Zero }, { "CxMsgID", cx_Zero },
+    { "ParseIX", cx_ParseIX }, { "CxMsgType", cx_CxMsgType }, { "CxMsgData", cx_CxMsgData }, { "CxMsgID", cx_CxMsgID },
     { "DivertCxMsg", cx_Zero }, { "RouteCxMsg", cx_Zero }, { "DisposeCxMsg", cx_Zero },
     { "InvertKeyMap", cx_InvertKeyMap }, { "AddIEvents", cx_Zero }, { "MatchIX", cx_MatchIX },
+    { "CopyBrokerList", cx_CopyBrokerList }, { "FreeBrokerList", cx_FreeBrokerList }, { "BrokerCommand", cx_BrokerCommand },
     { 0, 0 }
 };
 

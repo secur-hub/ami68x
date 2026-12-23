@@ -13,11 +13,11 @@ for d in "$V" "$T" "$N"; do
 done
 W=$(mktemp -d)
 R=$PWD
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/risoluzione.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/magico.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/risoluzione.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi risoluzione pittura temi richiesta vista mezzetinte protezione; do
+for p in finestra schermo menu magico gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi risoluzione pittura temi richiesta vista mezzetinte protezione; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
-        "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
+        "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >vc.log 2>&1 || { echo "FAIL: vc $p"; cat vc.log; exit 1; }
 done
 # an AmigaDOS handler, built without vbcc's startup code: AmigaDOS starts it
 "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
@@ -72,6 +72,76 @@ unset AMI68X_MENUS
 EV3P="300:rdown:40:40;350:move:41:41;400:move:150:50;500:rup:150:50;700:rclick:40:40;800:move:41:51;900:move:150:50;1000:click:150:50;1300:amiga:q"
 check menu "menu 0 voce 1 sub 31: Apri" "$EV3P"
 check menu "menu 1 voce 0 sub 31: Taglia" "$EV3P"
+# a commodity called MagicMenu: the menus follow its preferences, while it is active.
+# mm "name=value;..." events [argument]: what the program printed, in $out
+mkdir -p mmenv mmsnap
+mm() {
+    { printf 'MagicMenu/2:\n\tMenuType=0x02\n\tEnabled=Yes\n\tKCEnabled=Yes\n\tKCKeyStr="ramiga space"\n\tPDCenterBox=0x01\n\tPUCenterBox=0x01\n'
+      printf '%s\n' "$1" | tr ';' '\n' | sed 's/^/\t/'; echo '#'; } > mmenv/MagicMenu.prefs
+    out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_REQUEST=0 AMI68X_SNAPDIR="$W/mmsnap" AMI68X_EVENTS="$2" timeout 30 "$A" -A ENV="$W/mmenv" magico $3 2>/dev/null)
+}
+mmis() {   # name, the menu messages expected
+    got=$(echo "$out" | grep -E "^(menu|nessuna|preferenze|comando|esito)" | tr '\n' ';')
+    if [ "$got" = "$2" ]; then echo "ok    magico: $1"; else echo "FAIL  magico: $1: $got"; echo "$out"; status=1; fi
+}
+U="comando: tipo 64, 25;"     # the second broker of the same name: the first is told
+MC="PDLook=0x02;PULook=0x02;PUDrawFrames=0x02;PUCastShadows=0x02;PUShadowDist=0x03;PUShadowInt=0x32"
+MC="$MC;Background.R=0x20202020;Background.G=0x40404040;Background.B=0x80808080;Fill.R=0xA0A0A0A0;Fill.G=0x30303030;Fill.B=0x10101010"
+MC="$MC;LightEdge.R=0xFFFFFFFF;LightEdge.G=0xFFFFFFFF;LightEdge.B=0x00000000;ShadowCol.R=0x01010101;ShadowCol.G=0x02020202;ShadowCol.B=0x03030303"
+mm "$MC" "300:rclick:40:60;600:rdown:40:40;650:move:60:41;700:move:150:50;800:rup:150:50;1000:rdown:20:5;1050:move:30:5;1100:move:30:20;1200:rup:30:20;1500:close"
+mmis "tieni premuto: il clic veloce chiude, a comparsa e a tendina" "${U}nessuna voce;menu 0 voce 1 sub 31: Apri;menu 0 voce 0 sub 31: Nuovo;"
+for e in "broker: si, errore 0, tipo 6" "attivo prima: 0, poi: 1" "doppione: no, errore 2" \
+         'elenco: 1, Magic Menu "Una prova" "Non fa nulla" stato 2' "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    magico: $e"; else echo "FAIL  magico: expected \"$e\""; echo "$out"; status=1; fi
+done
+mm "$MC;PUMode=0x01" "300:rdown:40:40;400:rup:40:40;500:move:41:51;600:move:150:50;800:click:150:50;1200:rclick:40:40;1300:rclick:45:45;1500:rclick:40:40;1600:move:41:51;1700:move:150:76;1800:move:205:78;1900:click:220:88;2200:close"
+mmis "persistente: sceglie il tasto sinistro, il destro chiude" "${U}menu 1 voce 0 sub 31: Taglia;nessuna voce;menu 1 voce 3 sub 1: Lento;"
+mm "$MC;PUMode=0x02" "300:rclick:40:40;400:move:41:51;500:move:150:76;600:move:300:200;700:click:300:200;900:rclick:40:40;1000:move:41:51;1050:move:150:76;1100:click:150:76;1200:move:190:76;1250:move:205:78;1300:click:220:88;1600:close"
+mmis "il sottomenu si apre al clic" "${U}nessuna voce;menu 1 voce 3 sub 1: Lento;"
+mm "$MC;PUOpenDelay=0x0A" "300:rdown:40:40;400:move:150:50;500:rup:150:50;800:rdown:40:40;2400:move:150:50;2500:rup:150:50;2800:close"
+mmis "ritardo di apertura" "${U}nessuna voce;menu 0 voce 1 sub 31: Apri;"
+mm "$MC" "300:key:t;600:rclick:40:60;700:move:30:5;800:move:30:20;900:click:30:20;1200:close"
+mmis "preferenze nuove da un messaggio: solo a tendina, persistente" "${U}preferenze nuove;menu 0 voce 0 sub 31: Nuovo;"
+mm "$MC" "300:key:d;600:rclick:40:40;700:move:41:51;800:click:150:50;1000:key:e;1300:rclick:40:40;1600:key:x;1900:rclick:40:40;2000:click:150:50;2300:close"
+mmis "disattivato o tolto: i menu di ami68x" "${U}esito 0;comando: tipo 64, 15;menu 1 voce 0 sub 31: Taglia;esito 0;comando: tipo 64, 17;nessuna voce;comando a nessuno: -1;menu 0 voce 1 sub 31: Apri;"
+mm "$MC" "300:raw:40:80;400:raw:4E;500:raw:4D;600:raw:4D;700:raw:4E;800:raw:4D;900:raw:44;1100:raw:40:80;1200:raw:45;1500:close"
+mmis "da tastiera" "${U}menu 1 voce 3 sub 1: Lento;nessuna voce;"
+mm "$MC;Enabled=No" "300:rclick:40:40;400:click:150:50;700:close"
+mmis "non abilitato nelle preferenze" "${U}menu 0 voce 1 sub 31: Apri;"
+mm "$MC" "300:rdown:40:40;400:move:130:40;500:snap:mm;600:rup:130:40;900:close"
+if python3 -c "import PIL" 2>/dev/null; then
+    # from the corner of the column of titles, wherever the window is on the desktop:
+    # the edge, the title and the entry chosen, the others, the shadow of both boxes
+    python3 -I - mmsnap/mm-menu.bmp <<'PY' || status=1
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+d = im.tobytes()
+at = lambda x, y: d[(y * w + x) * 3:(y * w + x) * 3 + 3].hex()
+x0, y0 = next(((x, y) for x in range(w) for y in range(h) if at(x, y) == "ffff00"), (0, 0))
+got = [at(x0 + x, y0 + y) for x, y in ((0, 10), (73, 7), (148, 7), (4, 15), (148, 17), (5, 28), (190, 37), (148, 41))]
+want = ["ffff00", "a03010", "a03010", "204080", "204080", "010203", "010203", "010203"]
+print("ok    magico: colori, cornice e ombra delle preferenze" if got == want else "FAIL  magico: colori da %d,%d: %s" % (x0, y0, got))
+sys.exit(got != want)
+PY
+    # on a true-colour screen: seen through, and the shadow darkens what is there
+    mm "$MC;PUBackground=0x02" "300:rdown:40:40;400:move:130:40;500:snap:mmtc;600:rup:130:40;900:close" schermo
+    mmis "a comparsa su uno schermo a 24 bit" "${U}menu 0 voce 0 sub 31: Nuovo;"
+    python3 -I - mmsnap/mmtc.bmp <<'PY' || status=1
+import sys
+from PIL import Image
+px = Image.open(sys.argv[1]).convert("RGB").getpixel
+c = px((290, 130))
+near = lambda a, b: all(abs(x - y) <= 2 for x, y in zip(a, b))
+bad = 0
+for n, at, want in (("trasparenza", (200, 70), [(x + y) // 2 for x, y in zip(c, (0x20, 0x40, 0x80))]), ("ombra", (242, 90), [x // 2 for x in c])):
+    ok = near(px(at), want)
+    bad |= not ok
+    print("%s  magico: %s a 24 bit%s" % ("ok  " if ok else "FAIL", n, "" if ok else ": %s, expected %s" % (px(at), want)))
+sys.exit(bad)
+PY
+fi
 # GadTools: button, checkbox (disables the button), cycle, mx, string, integer,
 # slider drag, scroller arrow, listview, palette
 EV4="300:click:65:25;400:click:212:25;450:click:65:25;500:click:212:25;600:click:355:25;700:click:77:66"
