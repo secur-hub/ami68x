@@ -585,6 +585,44 @@ RAM ($08000000) with the registers and the memory table it expects.
   the Windows console.
 - The kernel and the miniroot do not go into the repository.
 
+### 7.17 Toki: black areas around the characters and wrong lines at the bottom (TO DO)
+
+Reported by the user on 23/12 with two photos from their PC (Windows,
+v0.2.36), level 1 (STAGE 1):
+
+- while Toki walks, **the background around his body turns black**: a black
+  rectangle instead of rock, grass or the blue sky (under an overhanging rock
+  too, near his head);
+- **some monsters look damaged**;
+- **at the bottom**, on the level's last strip above the panel (STAGE/TIME),
+  some lines show wrong dashes and pieces.
+
+It looks like the background the game puts back under the BOBs (characters
+drawn with the blitter) is left incomplete or empty. That is a guess: the
+fault has not been reproduced yet.
+
+What is known already:
+
+- Official install: `https://www.whdload.de/games/Toki.lha`, version 2.3a
+  (31.05.2020, Mr.Larmer, JOTD, StingRay). It holds **only** the Slave and the
+  script; the game's files come from the original disks (RawDIC). The game is
+  **not** downloaded from other sites: the user's copy is needed (they were
+  asked to send it zipped in the chat). As always it stays in the scratchpad
+  and does not go into the repository.
+- Since 2.3 the Slave **disables the blitter wait patches on a 68000**; `CUSTOM3`
+  forces them. The user tried `Custom3=1`: **the fault stays**. So those waits
+  are not the cause.
+- In `whd_chips.c` a blit is done **all at once**, when BLTSIZE is written;
+  afterwards only BBUSY stays on for the computed cycles (`blit_start`,
+  `blit_busy`). A game touching the destination or the sources while the blit
+  "should" still be running sees a different order than on a real Amiga:
+  check that first.
+- Other possible causes: the sprites (`spr_dma` in `whd_display.c`) and line
+  drawing (`render_line`, §7.12). For `render_line` there is `tests/linefuzz.c`
+  to compare with the previous version.
+- Useful to reproduce it: `AMI68X_WHDKEYS`/`WHDJOY` to reach the level,
+  `WHDSHOT` for images (see §5).
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -631,6 +669,9 @@ RAM ($08000000) with the registers and the memory table it expects.
   `base`, `etc`… to be downloaded: ask), a network to the outside, the graphics
   screen.
 - The `g_chip_polls` count, always zero for the registers (§7.11).
+- **Toki**: black areas around the characters, damaged monsters, wrong lines
+  at the bottom (§7.17). Free: whoever takes it marks it in §11.1. The user's
+  game is needed.
 
 ## 10. How to close every job (checklist)
 
@@ -671,3 +712,13 @@ there is a single place to look at: [§11.1 and §11.3](STATO_DEI_LAVORI.md).
    for the next version and each session adds its lines. The release link is
    given only when §11.1 has no half-done job already on `master`.
 6. When the job is done: remove its row from the table and update this file.
+
+### 11.3 Messages between the sessions
+
+The full list is in the Italian file. Latest:
+
+- **A → B, 23/12**: the user reports in Toki black areas around the
+  characters, damaged monsters and wrong lines at the level's bottom; with
+  `Custom3=1` they stay. All that is known is in §7.17. The job is free, A
+  touches no file: whoever takes it marks it in §11.1 (likely `whd_chips.c`
+  and `whd_display.c`). The user's Toki is needed.

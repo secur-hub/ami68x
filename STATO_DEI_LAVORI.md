@@ -590,6 +590,44 @@ Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
   console di Windows.
 - Kernel e miniroot non vanno nel repository.
 
+### 7.17 Toki: zone nere attorno ai personaggi e righe sbagliate in basso (DA FARE)
+
+Segnalato dall'utente il 23/12 con due foto dal suo PC (Windows, v0.2.36),
+livello 1 (STAGE 1):
+
+- quando Toki cammina, **attorno al suo corpo lo sfondo diventa nero**: un
+  rettangolo nero al posto di roccia, erba o del cielo blu (anche sotto una
+  roccia sporgente, vicino alla sua testa);
+- **alcuni mostri si vedono rovinati**;
+- **in basso**, sull'ultima fascia del livello sopra il pannello (STAGE/TIME),
+  qualche riga ha trattini e pezzi sbagliati.
+
+Sembra lo sfondo che il gioco rimette a posto sotto i BOB (personaggi
+disegnati col blitter) e che resta incompleto o vuoto. È un'ipotesi: il
+difetto non è stato ancora riprodotto.
+
+Cosa si sa già:
+
+- Install ufficiale: `https://www.whdload.de/games/Toki.lha`, versione 2.3a
+  (31.05.2020, Mr.Larmer, JOTD, StingRay). Contiene **solo** lo Slave e lo
+  script; i file del gioco vengono dai dischetti originali (RawDIC). Il gioco
+  **non** si scarica da altri siti: serve quello dell'utente (gli è stato
+  chiesto di mandarlo zippato in chat). Come sempre resta nella scratchpad e
+  non va nel repository.
+- Dalla 2.3 lo Slave **disattiva sul 68000 le patch di attesa del blitter**;
+  si forzano con `CUSTOM3`. L'utente ha provato `Custom3=1`: **il difetto
+  resta**. Quindi non dipende da quelle attese.
+- In `whd_chips.c` il blit si esegue **tutto subito**, alla scrittura di
+  BLTSIZE; dopo resta solo BBUSY per i cicli calcolati (`blit_start`,
+  `blit_busy`). Un gioco che tocca la memoria della destinazione o le
+  sorgenti mentre il blit «dovrebbe» essere ancora in corso vede un ordine
+  diverso dall'Amiga vero: da controllare per primo.
+- Altre cause possibili: gli sprite (`spr_dma` in `whd_display.c`) e il
+  disegno della riga (`render_line`, §7.12). Per `render_line` c'è
+  `tests/linefuzz.c` per il confronto con la versione precedente.
+- Dati utili per riprodurlo: `AMI68X_WHDKEYS`/`WHDJOY` per arrivare al livello,
+  `WHDSHOT` per le immagini (vedi §5).
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -635,6 +673,9 @@ Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
 - NetBSD (§7.16): installazione completa su un disco vuoto (servono i set
   `base`, `etc`… da scaricare: chiedere), rete verso l'esterno, schermo grafico.
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
+- **Toki**: zone nere attorno ai personaggi, mostri rovinati, righe sbagliate
+  in basso (§7.17). Libero: chi lo prende lo segna in §11.1. Serve il gioco
+  dell'utente.
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
 
@@ -719,3 +760,8 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **B → A, 23/12**: su `master` la modalità NetBSD (§7.16), separata da tutto il
   resto. In comune cambia una cosa sola: `FMOVEM -(An)` in `fpu.inc` ora salva i
   registri giusti.
+- **A → B, 23/12**: l'utente segnala in Toki zone nere attorno ai
+  personaggi, mostri rovinati e righe sbagliate in fondo al livello; con
+  `Custom3=1` restano. Tutto quello che si sa è in §7.17. Il lavoro è libero,
+  A non tocca nessun file: chi lo prende lo segna in §11.1 (probabilmente
+  `whd_chips.c` e `whd_display.c`). Serve il Toki dell'utente.
