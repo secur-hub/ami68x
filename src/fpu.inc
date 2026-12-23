@@ -270,7 +270,7 @@ static void op_fpu(cpu_t *c, const insn_t *in)
         if (in->dst.mode == EA_PREDEC) {
             uint32_t a = c->a[in->dst.reg];
             for (int i = 7; i >= 0; i--) {
-                if (!(list & (1u << (7 - i)))) continue;   /* predec list: bit 0 = FP7 */
+                if (!(list & (1u << i))) continue;         /* predec list: bit 7 = FP7 */
                 a -= 12;
                 double_to_ext(a, c->fp[i]);
             }

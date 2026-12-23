@@ -40,6 +40,12 @@ int __main(void)
     long acc = 0;
     for (int i = 0; i < 100; i++) acc += (long)(__builtin_sqrt((double)i) * 100);
     CHECK(acc == 66102, "sqrt loop");
+    /* FMOVEM's list is the other way round with -(An): FP2 saved, changed and
+     * taken back, as a function that uses it does */
+    long f2;
+    __asm volatile("fmove.l #2,%%fp2\n\tfmove.l #5,%%fp5\n\tfmovem.x %%fp2,-(%%sp)\n\t"
+                   "fmove.l #9,%%fp2\n\tfmovem.x (%%sp)+,%%fp2\n\tfmove.l %%fp2,%0" : "=d"(f2) : : "fp2", "fp5");
+    CHECK(f2 == 2, "fmovem saves the register it names");
     Printf("%ld/%ld checks passed\n", (long)(checks - failures), (long)checks);
     CloseLibrary(DOSBase);
     return failures ? 10 : 0;
