@@ -36,6 +36,7 @@ extern void (*g_chip_wr_hook)(uint32_t reg, uint16_t v);   /* after every regist
 extern int g_beam_lof;
 extern int (*g_blit_hook)(uint32_t cycles);       /* WHDLoad mode: a blit started, lasting cycles; 1 = it raises BLIT */
 extern int (*g_blit_busy)(void);                  /* DMACONR's BBUSY */
+extern void (*g_blit_save)(int w, int h);         /* WHDLoad mode: before an area blit changes anything */
 extern uint16_t (*g_input_rd)(uint32_t reg);     /* WHDLoad mode: JOY0DAT, JOY1DAT, POTGOR */
 uint16_t chip_dmacon(void);                       /* DMACON as it is (no side effects) */
 uint16_t chip_adkcon(void);                       /* ADKCON */

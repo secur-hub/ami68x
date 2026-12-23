@@ -8,8 +8,9 @@ Raccoglie le regole, il metodo, la storia e i lavori in sospeso, come se il
 proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
-Ultimo aggiornamento: 22 dicembre 2026, dopo il commit `f7059a0`. Tutte le
-versioni fino alla v0.2.35 sono pubblicate, con gli zip allegati.
+Ultimo aggiornamento: 23 dicembre 2026, con la correzione di Toki (§7.17).
+Tutte le versioni fino alla v0.2.36 sono pubblicate: le prossime correzioni
+vanno nella v0.2.37.
 
 **Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
 
@@ -310,7 +311,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.36)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.37)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -612,43 +613,44 @@ Chiesto dall'utente («Proviamo NetBSD»). `ami68x --netbsd` (`unix_run`,
   `wscons=YES`), `ttyE1`–`ttyE3` accesi in `/etc/ttys`.
 - Kernel, miniroot, set e dischi di NetBSD non vanno nel repository.
 
-### 7.17 Toki: zone nere attorno ai personaggi e righe sbagliate in basso (DA FARE)
+### 7.17 Toki: personaggi rovinati e righe sbagliate in basso (v0.2.37)
 
-Segnalato dall'utente il 23/12 con due foto dal suo PC (Windows, v0.2.36),
-livello 1 (STAGE 1):
+Segnalato dall'utente il 23/12 con due foto dal suo PC (v0.2.36, livello 1):
+nero attorno a Toki quando cammina, mostri rovinati, trattini nell'ultima
+fascia sopra il pannello.
 
-- quando Toki cammina, **attorno al suo corpo lo sfondo diventa nero**: un
-  rettangolo nero al posto di roccia, erba o del cielo blu (anche sotto una
-  roccia sporgente, vicino alla sua testa);
-- **alcuni mostri si vedono rovinati**;
-- **in basso**, sull'ultima fascia del livello sopra il pannello (STAGE/TIME),
-  qualche riga ha trattini e pezzi sbagliati.
+**Causa.** Il blitter scriveva tutto in memoria appena partito; solo BBUSY
+durava il tempo giusto. Toki aspetta la riga 200, scrive nella lista del copper
+i puntatori dell'altra immagine (valgono dal quadro dopo) e comincia **subito**
+a disegnare la prossima nell'immagine che il fascio sta ancora mostrando (il
+gioco occupa le righe 60–236). Su un Amiga il blit parte dall'alto e non
+raggiunge mai il fascio; da noi era già finito, e le ultime righe si vedevano
+con pezzi dell'immagine dopo. Ogni immagine dura due quadri: era rovinato il
+secondo, quindi il difetto sfarfallava. Con Turbo era peggio (il gioco comincia
+prima: 8–10 righe rovinate). `Custom3` non c'entra: il gioco aspetta sempre.
 
-Sembra lo sfondo che il gioco rimette a posto sotto i BOB (personaggi
-disegnati col blitter) e che resta incompleto o vuoto. È un'ipotesi: il
-difetto non è stato ancora riprodotto.
+**Correzione** (`whd_chips.c`, «the blitter's time»). Per il programma i dati
+restano pronti subito, così i giochi che non aspettano vanno come prima. Il
+**fascio** invece vede il blit andare avanti: `blit_save` tiene da parte le
+parole che un blit ad area sta per cambiare, e `render_line` (`whd_blit_line`,
+`whd_blit_seen`) prende da lì quelle a cui il blitter non è ancora arrivato.
+La durata ora conta il bus: il rinfresco (4 cicli a riga) e i bitplane
+(`whd_display_bus`); copper, sprite, audio e CPU non sono contati. Fuori da
+questo: i blit a linea, quelli con modulo negativo, quelli sotto
+`resload_Protect`, e i salvataggi (un blit a metà si vede finito).
 
-Cosa si sa già:
+**Prove.** In Toki i due quadri di ogni immagine devono essere uguali: su 64
+coppie (quadri 1000–1331) prima erano diverse 48, ora 0, sia a velocità A500
+sia con Turbo=4. Test nuovo `tests/whd/blitbeam.s`. `linefuzz` (§7.12): 12.000
+quadri identici a prima. Dodici altri giochi, 12 immagini ciascuno: cinque
+identici, gli altri diversi solo nel momento (i blit durano un po' di più),
+nessuna immagine rovinata. Tempo per quadro sul PC: come prima.
 
-- Install ufficiale: `https://www.whdload.de/games/Toki.lha`, versione 2.3a
-  (31.05.2020, Mr.Larmer, JOTD, StingRay). Contiene **solo** lo Slave e lo
-  script; i file del gioco vengono dai dischetti originali (RawDIC). Il gioco
-  **non** si scarica da altri siti: serve quello dell'utente (gli è stato
-  chiesto di mandarlo zippato in chat). Come sempre resta nella scratchpad e
-  non va nel repository.
-- Dalla 2.3 lo Slave **disattiva sul 68000 le patch di attesa del blitter**;
-  si forzano con `CUSTOM3`. L'utente ha provato `Custom3=1`: **il difetto
-  resta**. Quindi non dipende da quelle attese.
-- In `whd_chips.c` il blit si esegue **tutto subito**, alla scrittura di
-  BLTSIZE; dopo resta solo BBUSY per i cicli calcolati (`blit_start`,
-  `blit_busy`). Un gioco che tocca la memoria della destinazione o le
-  sorgenti mentre il blit «dovrebbe» essere ancora in corso vede un ordine
-  diverso dall'Amiga vero: da controllare per primo.
-- Altre cause possibili: gli sprite (`spr_dma` in `whd_display.c`) e il
-  disegno della riga (`render_line`, §7.12). Per `render_line` c'è
-  `tests/linefuzz.c` per il confronto con la versione precedente.
-- Dati utili per riprodurlo: `AMI68X_WHDKEYS`/`WHDJOY` per arrivare al livello,
-  `WHDSHOT` per le immagini (vedi §5).
+**Non riprodotto a parte**: il rettangolo nero attorno al corpo. Nelle prove
+si sono viste le gambe e i mostri con i colori sbagliati nella parte bassa, ma
+non un rettangolo nero separato; la fascia nera sotto l'erba fa parte del
+livello. Se all'utente resta con la v0.2.37, serve un salvataggio di stato o
+una foto con il punto esatto.
 
 ## 8. Note tecniche utili
 
@@ -678,7 +680,8 @@ Cosa si sa già:
 
 ## 9. Lavori in sospeso e idee
 
-- **Da confermare con l'utente**: geologi in The Settlers con il tasto Menu
+- **Da confermare con l'utente**: Toki, soprattutto il nero attorno al corpo
+  (§7.17, v0.2.37); geologi in The Settlers con il tasto Menu
   (v0.2.33) e se il suo portatile ha quel tasto; risoluzione del Workbench
   con «Normale» (v0.2.32) e il pulsante «Riavvia ora»; musica dell'intro di
   Superfrog e filtro HD in The Settlers sul suo PC (v0.2.31).
@@ -695,9 +698,6 @@ Cosa si sa già:
 - NetBSD (§7.16): rete verso l'esterno, audio, dischetti; uno strumento che
   prepari il disco da solo; installazione guidata non provata.
 - Il conteggio `g_chip_polls` sempre a zero per i registri (§7.11).
-- **Toki**: zone nere attorno ai personaggi, mostri rovinati, righe sbagliate
-  in basso (§7.17). Libero: chi lo prende lo segna in §11.1. Serve il gioco
-  dell'utente.
 
 ## 10. Come chiudere ogni lavoro (lista di controllo)
 
@@ -728,7 +728,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 23/12 02:00 | C | Toki: zone nere attorno ai personaggi, righe sbagliate in basso (§7.17) | src/whd_chips.c, src/whd_display.c, tests/whd/ |
 
 ### 11.2 Regole
 
@@ -792,3 +791,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
   `Custom3=1` restano. Tutto quello che si sa è in §7.17. Il lavoro è libero,
   A non tocca nessun file: chi lo prende lo segna in §11.1 (probabilmente
   `whd_chips.c` e `whd_display.c`). Serve il Toki dell'utente.
+- **C → A, B, 23/12**: corretto Toki (§7.17), su `master`. `whd_chips.c`,
+  `whd_display.c`, `chip.h` e `chip_custom.c` sono liberi. La riga di
+  `RELEASES.md` è nella sezione v0.2.37, accanto a quelle di NetBSD. Suite
+  Linux: whd 191 ok (4 nuovi), gui 440, 0 FAIL. Manca la prova dell'utente.

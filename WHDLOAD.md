@@ -738,6 +738,11 @@ sveglia anche uno `STOP`. Un programma che aspetta leggendo `DMACONR` fa
 andare avanti il tempo (metà di quello che manca a ogni lettura, come il
 suo ciclo d'attesa): non serve un accesso al registro per ogni ciclo. La
 CPU non rallenta mentre il blitter lavora (`BLTPRI`, "blitter nasty").
+Il blitter usa i cicli che il rinfresco e i bitplane lasciano liberi, quindi
+un blit dura di più mentre si vede l'immagine. Il programma trova i dati
+subito, ma il fascio no: le parole che un blit ad area non ha ancora
+raggiunto si vedono com'erano (Toki disegna l'immagine successiva in quella
+ancora sullo schermo).
 
 **La Paula.** I quattro canali audio in DMA: da `AUDxLC`, `AUDxLEN` parole,
 un byte ogni `AUDxPER` colour clock (almeno 124), al volume `AUDxVOL`;
@@ -794,7 +799,10 @@ Test:
   con `STOP` alla distanza giusta (63 righe); il joystick (`JOY1DAT`, il
   fuoco sul CIA-A, `ReadJoyPort`) e il mouse (`JOY0DAT`, il tasto,
   `ReadJoyPort` con `RJPF_WANTMOUSE`). Il WAV prodotto è misurato
-  (`tests/wavsquare.py`): 2216,8 Hz, con le ampiezze attese sui due lati.
+  (`tests/wavsquare.py`): 2216,8 Hz, con le ampiezze attese sui due lati;
+- `tests/whd/blitbeam.s`: un blit sopra il bitplane che si sta mostrando,
+  dall'alto e dal basso; fin dove il fascio arriva prima si vede quello che
+  c'era.
 
 Per fare la prova, due mutazioni volute (il blit che finisce subito,
 l'interrupt audio che non arriva) fanno fallire `blitpaula.s`.

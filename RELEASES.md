@@ -6,6 +6,9 @@ Per ogni versione le note in italiano e in inglese. / For every release, the not
 
 ### Italiano
 
+Correzioni:
+- WHDLoad: **Toki si vede bene**. Nella parte bassa dello schermo Toki e i mostri avevano pezzi con i colori sbagliati, e sopra il pannello comparivano righe di trattini. Il gioco disegna l'immagine successiva mentre la precedente è ancora sullo schermo: ora il blitter ci mette il suo tempo anche per l'immagine, come su un Amiga. Vale per ogni gioco che disegna così.
+
 Novità sperimentale:
 - **NetBSD/amiga completo, con lo schermo e il server X**: `ami68x --netbsd netbsd-WSCONS.gz <disco> -g` apre lo schermo dell'Amiga in una finestra (640×400, 256 colori), con tastiera e mouse; `startx` avvia le finestre. F11 lascia il mouse, F12 mette a schermo intero. I tasti della tastiera vera scrivono il loro carattere, lettere accentate escluse.
 - NetBSD: provata l'installazione di tutti i set di NetBSD 11.1, compilatore C e X compresi, su un disco da 2 GB. Istruzioni e limiti nel README. I file di NetBSD vanno scaricati a parte.
@@ -14,6 +17,9 @@ Novità sperimentale:
 Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
 
 ### English
+
+Fixes:
+- WHDLoad: **Toki looks right**. In the lower part of the screen Toki and the monsters had pieces in the wrong colours, and lines of dashes appeared above the panel. The game draws the next picture while the previous one is still on the screen: now the blitter takes its time for the picture too, as on an Amiga. This holds for every game that draws that way.
 
 Experimental:
 - **The complete NetBSD/amiga, with its screen and the X server**: `ami68x --netbsd netbsd-WSCONS.gz <disk> -g` opens the Amiga's screen in a window (640×400, 256 colours), with keyboard and mouse; `startx` starts the windows. F11 lets the mouse go, F12 is full screen. The real keyboard's keys type their own character, except accented letters.

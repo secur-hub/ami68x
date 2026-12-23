@@ -448,9 +448,166 @@ static void turbo_frame(void)
 }
 
 /* everything up to the emulated time cyc */
-/* a blit started (chip_custom.c): the data are there at once, BBUSY and
- * the BLIT interrupt follow its time */
-static int blit_start(uint32_t cycles) { blit_end = cyc + cycles; return 1; }
+/* ---- the blitter's time ----
+ *
+ * The blitter works in the colour clocks the chips' other DMA leaves free:
+ * the memory refresh has 4 a line and the bitplanes theirs (5 lores planes
+ * of 320 pixels take 100 of a line's 227), so a blit lasts longer while the
+ * picture is on the screen. The copper, the sprites, Paula and the CPU are
+ * not counted. */
+static uint32_t bus_free(const whd_bplbus_t *b, uint32_t line, int h0, int h1)
+{
+    int n = h1 - h0, r0 = h0 < 8 ? h0 : 8, r1 = h1 < 8 ? h1 : 8;
+    n -= r1 / 2 - r0 / 2;                                    /* the refresh */
+    if ((int)line >= b->v0 && (int)line < b->v1) {
+        int a = h0 > b->h0 ? h0 : b->h0, z = h1 < b->h1 ? h1 : b->h1;
+        if (z > a) n -= (z - b->h0) * b->num / b->den - (a - b->h0) * b->num / b->den;
+    }
+    return n > 0 ? (uint32_t)n : 0;
+}
+
+/* the emulated time at which n free clocks have gone by since t */
+static uint64_t bus_after(const whd_bplbus_t *b, uint64_t t, uint64_t n)
+{
+    uint64_t c = t > frame_start ? (t - frame_start) / 2 : 0;
+    uint32_t line = (uint32_t)(c / g_whd_line_cc);
+    int h = (int)(c % g_whd_line_cc), lcc = (int)g_whd_line_cc;
+    for (;;) {
+        uint32_t f = bus_free(b, line % g_whd_lines, h, lcc);
+        if (f >= n) break;
+        n -= f;
+        t += (uint64_t)(lcc - h) * 2;
+        h = 0;
+        line++;
+    }
+    int lo = h, hi = lcc;
+    while (lo < hi) {
+        int m = (lo + hi) / 2;
+        if (bus_free(b, line % g_whd_lines, h, m) >= n) hi = m; else lo = m + 1;
+    }
+    return t + (uint64_t)(lo - h) * 2;
+}
+
+/* the free clocks from t0 to t1 */
+static uint64_t bus_between(const whd_bplbus_t *b, uint64_t t0, uint64_t t1)
+{
+    uint64_t c = t0 > frame_start ? (t0 - frame_start) / 2 : 0, z = t1 > frame_start ? (t1 - frame_start) / 2 : 0, n = 0;
+    while (c < z) {
+        uint64_t l = c / g_whd_line_cc, e = (l + 1) * g_whd_line_cc;
+        if (e > z) e = z;
+        n += bus_free(b, (uint32_t)(l % g_whd_lines), (int)(c - l * g_whd_line_cc), (int)(e - l * g_whd_line_cc));
+        c = e;
+    }
+    return n;
+}
+
+/* What the beam sees of a blit. The data of a blit are in memory at once,
+ * and the program finds them there; but on the chip the blitter gets to a
+ * word after another, and the beam that goes by before it still shows what
+ * was there. Toki starts to draw the next picture at line 200, in the
+ * buffer the beam is still showing the last 36 lines of: the blit starts
+ * from the top and never reaches the beam. So the words an area blit is
+ * about to change are kept, with the time it takes, until it is over, and
+ * the bitplane fetch (whd_display.c) takes the ones not written yet from
+ * there. A blit started when the one before is not over yet (a program
+ * that does not wait) ends that one. */
+#define SEEN_N   8
+#define SEEN_MAX 0x40000u                    /* words: a blit larger than this is seen at once */
+static struct {
+    uint16_t *old;
+    uint32_t room, d, w, h, stride;          /* old: words allocated; the destination, its rows' distance in bytes */
+    int desc;
+    uint64_t t0, end;                        /* from, to (0: free) */
+    uint64_t t, done;                        /* free clocks gone by at t */
+    uint64_t n, d0, d1;                      /* clocks in all; the words written when the line's fetch starts, ends */
+    whd_bplbus_t bus;
+} seen[SEEN_N];                              /* the newest first */
+static int seen_new;                         /* one just kept: blit_start gives it its time */
+static int seen_any;
+
+static void blit_save(int w, int h)
+{
+    seen_new = 0;
+    const uint16_t *L = chip_latch();
+    if (!(L[0x040 / 2] & 0x100) || (chip_dmacon() & 0x0300) != 0x0300) return;    /* no D, or no picture */
+    if (whd_prot_active()) return;                           /* resload_Protect: only the blitter's own accesses */
+    int32_t stride = w * 2 + (h > 1 ? (int16_t)L[0x066 / 2] : 0);
+    uint32_t d = (uint32_t)L[0x054 / 2] << 16 | (L[0x056 / 2] & 0xFFFE), n = (uint32_t)w * (uint32_t)h;
+    if (stride < w * 2 || n > SEEN_MAX) return;
+    int desc = (L[0x042 / 2] & 2) != 0;
+    uint32_t last = (uint32_t)(h - 1) * (uint32_t)stride + (uint32_t)w * 2 - 2;
+    if (d >= CHIP_SIZE || (desc ? last > d : last >= CHIP_SIZE - d)) return;
+    __typeof__(seen[0]) s = seen[SEEN_N - 1];
+    if (s.room < n) {
+        uint16_t *p = realloc(s.old, n * sizeof *p);
+        if (!p) return;
+        s.old = p; s.room = n;
+    }
+    memmove(&seen[1], &seen[0], sizeof seen - sizeof seen[0]);
+    s.d = d; s.w = (uint32_t)w; s.h = (uint32_t)h; s.stride = (uint32_t)stride; s.desc = desc;
+    s.end = 0;
+    uint16_t *o = s.old;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t off = (uint32_t)y * (uint32_t)stride + (uint32_t)x * 2;
+            *o++ = (uint16_t)rd16(desc ? d - off : d + off);
+        }
+    seen[0] = s;
+    seen_new = 1;
+}
+
+/* a blit started (chip_custom.c): the data are there at once for the
+ * program, BBUSY and the BLIT interrupt follow its time, and the beam sees
+ * it go on */
+static int blit_start(uint32_t cycles)
+{
+    whd_bplbus_t bus;
+    whd_display_bus(&bus);
+    for (int i = seen_new; i < SEEN_N; i++) if (seen[i].end > cyc) seen[i].end = 0;
+    blit_end = bus_after(&bus, cyc, cycles / 2);
+    if (seen_new) {
+        seen[0].t0 = seen[0].t = cyc; seen[0].end = blit_end;
+        seen[0].done = 0; seen[0].n = cycles / 2;
+        seen[0].bus = bus;
+        seen_any = 1;
+    }
+    seen_new = 0;
+    return 1;
+}
+
+int whd_blit_line(int line, int h0, int h1)
+{
+    if (!seen_any) return 0;
+    uint64_t t = frame_start + ((uint64_t)(uint32_t)line * g_whd_line_cc + (uint64_t)(uint32_t)h0) * 2, z = t + (uint64_t)(uint32_t)(h1 - h0) * 2;
+    int any = 0;
+    seen_any = 0;
+    for (int i = 0; i < SEEN_N; i++) {
+        __typeof__(seen[0]) *s = &seen[i];
+        if (!s->end) continue;
+        if (t >= s->end) { s->end = 0; continue; }           /* over, for this line and the next ones */
+        seen_any = any = 1;
+        if (t > s->t) { s->done += bus_between(&s->bus, s->t, t); s->t = t; }
+        uint64_t all = (uint64_t)s->w * s->h, e = z > s->t ? s->done + bus_between(&s->bus, s->t, z) : s->done;
+        s->d0 = s->done >= s->n ? all : s->done * all / s->n;
+        s->d1 = z >= s->end || e >= s->n ? all : e * all / s->n;
+    }
+    return any;
+}
+
+uint16_t whd_blit_seen(uint32_t a, uint16_t v, int w, int words)
+{
+    for (int i = 0; i < SEEN_N; i++) {
+        __typeof__(seen[0]) *s = &seen[i];
+        if (!s->end) continue;
+        uint32_t off = s->desc ? s->d - a : a - s->d;        /* before it: a large number */
+        if (off >= s->h * s->stride) continue;
+        uint32_t y = off / s->stride, x = off % s->stride / 2;
+        if (x >= s->w) continue;
+        uint32_t k = y * s->w + x;
+        if (k >= s->d0 + (s->d1 - s->d0) * (uint32_t)w / (uint32_t)words) v = s->old[k];
+    }
+    return v;
+}
 
 /* DMACONR read while the blitter is busy: the program waits for it, so
  * time goes on (half of what is left each read, as the waiting loop would) */
@@ -576,6 +733,7 @@ void whd_chips_setup(void)
 {
     g_blit_hook = blit_start;
     g_blit_busy = blit_busy;
+    g_blit_save = blit_save;
     const char *f = getenv("AMI68X_WHDFAST");
     fast = f && *f == '1';
     due_ns = host_ns();
@@ -630,5 +788,9 @@ void whd_chips_state(whd_sio_t *s)
     WHD_SIO(s, key_ready); WHD_SIO(s, key_wait_hs);
     WHD_SIO(s, g_whd_line_cc); WHD_SIO(s, g_whd_lines);
     WHD_SIO(s, turbo_now); WHD_SIO(s, idle_seen); WHD_SIO(s, last_idle); WHD_SIO(s, last_late);
-    if (whd_sio_loading(s)) { kq_head = kq_tail = 0; due_ns = host_ns(); }
+    if (whd_sio_loading(s)) {
+        kq_head = kq_tail = 0; due_ns = host_ns();
+        for (int i = 0; i < SEEN_N; i++) seen[i].end = 0;    /* a blit going on is seen as over */
+        seen_any = 0;
+    }
 }

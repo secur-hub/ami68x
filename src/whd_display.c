@@ -239,6 +239,26 @@ static void cop_bpl_setup(int line)
     cop_bpl.mask = m;
 }
 
+/* the bus the bitplanes take, for the blitter's time (whd_chips.c): with the
+ * registers as they are now */
+void whd_display_bus(whd_bplbus_t *b)
+{
+    uint16_t con0 = REG(0x100), diwstrt = REG(0x08E), diwstop = REG(0x090), dh = REG(0x1E4);
+    int res = (con0 & 0x40) ? 2 : (con0 >> 15) & 1;
+    int fm = g_whd.aga ? REG(0x1FC) & 3 : 0, fw = fm == 0 ? 1 : fm == 3 ? 4 : 2;
+    b->v0 = diwstrt >> 8; b->v1 = (diwstop >> 8) | ((diwstop & 0x8000) ? 0 : 0x100);
+    if (diwhigh_on) { b->v0 = (diwstrt >> 8) | (dh & 7) << 8; b->v1 = (diwstop >> 8) | ((dh >> 8) & 7) << 8; }
+    int bpu = (con0 >> 12) & 7;
+    if (g_whd.aga && (con0 & 0x10)) bpu = 8;
+    if (!g_whd.aga && bpu > 6) bpu = 6;
+    if ((dmacon() & (DMACON_EN | BPLEN)) != (DMACON_EN | BPLEN)) bpu = 0;
+    b->h0 = REG(0x092) & 0xFC; b->h1 = fetch_end();
+    if (b->h0 < 0x18) b->h0 = 0x18;                    /* the chip's limits: some of each line is always free */
+    if (b->h1 > 0xE0) b->h1 = 0xE0;
+    b->num = bpu; b->den = (8 >> res) * fw;            /* each plane once in a unit of 8, 4 or 2 clocks, more with FMODE */
+    if (b->num > b->den) b->num = b->den;
+}
+
 /* the first odd colour clock from h the copper can use */
 static int cop_slot(int h)
 {
@@ -588,6 +608,7 @@ static void render_line(int line)
         int words = ((ddfstop - ddfstrt + blk - 1) / blk + 1) * (blk * (2 << res) / 16);
         if (words > 128) words = 128;
         int first = res ? ddfstrt * 2 + 9 : ddfstrt * 2 + 17;          /* lores position of the first pixel */
+        int blitting = whd_blit_line(line, ddfstrt, fetch_end());     /* a blit going on: the words it has not got to yet */
         for (int p = 0; p < bpu; p++) {
             uint32_t pt = (uint32_t)REG(0x0E0 + p * 4) << 16 | (REG(0x0E2 + p * 4) & 0xFFFE);
             int scroll = (p & 1) ? (con1 >> 4) & 15 : con1 & 15;           /* odd planes (1, 3, 5, 7): PF1 */
@@ -601,6 +622,7 @@ static void render_line(int line)
             int wpx = pw ? 16 * pw : 8;                /* picture pixels a word; only the words that touch the picture */
             for (int w = x <= -wpx ? -x / wpx : 0; w < words && x + w * wpx < FW; w++) {
                 uint16_t d = pt + (uint32_t)w * 2 < CHIP_SIZE ? (uint16_t)rd16(pt + (uint32_t)w * 2) : 0;
+                if (blitting) d = whd_blit_seen(pt + (uint32_t)w * 2, d, w, words);
                 if (d) plane_word(pix + x + w * wpx, d, p, pw);
             }
             int16_t mod = (int16_t)REG((p & 1) ? 0x10A : 0x108);

@@ -7,8 +7,8 @@ person or another assistant) that gets **only Git access**. It gathers the
 rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
-Last update: 22 December 2026, after commit `f7059a0`. Every version up to
-v0.2.35 is published, with its zips attached.
+Last update: 23 December 2026, with the fix for Toki (§7.17). Every version up
+to v0.2.36 is published: the next fixes go into v0.2.37.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -306,7 +306,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.36)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.37)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -607,43 +607,44 @@ RAM ($08000000) with the registers and the memory table it expects.
   `wscons=YES`), `ttyE1`–`ttyE3` on in `/etc/ttys`.
 - NetBSD's kernel, miniroot, sets and disks do not go into the repository.
 
-### 7.17 Toki: black areas around the characters and wrong lines at the bottom (TO DO)
+### 7.17 Toki: damaged characters and wrong lines at the bottom (v0.2.37)
 
-Reported by the user on 23/12 with two photos from their PC (Windows,
-v0.2.36), level 1 (STAGE 1):
+Reported by the user on 23/12 with two photos from their PC (v0.2.36, level 1):
+black around Toki while he walks, damaged monsters, dashes on the last strip
+above the panel.
 
-- while Toki walks, **the background around his body turns black**: a black
-  rectangle instead of rock, grass or the blue sky (under an overhanging rock
-  too, near his head);
-- **some monsters look damaged**;
-- **at the bottom**, on the level's last strip above the panel (STAGE/TIME),
-  some lines show wrong dashes and pieces.
+**Cause.** The blitter wrote everything to memory as soon as it started; only
+BBUSY lasted the right time. Toki waits for line 200, writes the other
+picture's pointers in the copper list (they count from the next frame) and
+starts **at once** to draw the next one in the picture the beam is still
+showing (the game takes lines 60–236). On an Amiga the blit starts from the top
+and never reaches the beam; here it was over already, and the last lines
+showed pieces of the next picture. Each picture lasts two frames: the second
+was damaged, so the fault flickered. With Turbo it was worse (the game starts
+earlier: 8–10 damaged lines). `Custom3` has no part in it: the game always waits.
 
-It looks like the background the game puts back under the BOBs (characters
-drawn with the blitter) is left incomplete or empty. That is a guess: the
-fault has not been reproduced yet.
+**Fix** (`whd_chips.c`, "the blitter's time"). For the program the data are
+still there at once, so games that do not wait run as before. The **beam**
+instead sees the blit go on: `blit_save` keeps the words an area blit is about
+to change, and `render_line` (`whd_blit_line`, `whd_blit_seen`) takes from
+there the ones the blitter has not got to yet. The time now counts the bus: the
+refresh (4 clocks a line) and the bitplanes (`whd_display_bus`); the copper,
+the sprites, audio and the CPU are not counted. Left out: line blits, those
+with a negative modulo, those under `resload_Protect`, and
+saved states (a blit half done is seen as over).
 
-What is known already:
+**Checks.** In Toki the two frames of each picture must be equal: of 64 pairs
+(frames 1000–1331) 48 differed before, 0 do now, both at an A500's speed and
+with Turbo=4. New test `tests/whd/blitbeam.s`. `linefuzz` (§7.12): 12,000 frames
+the same as before. Twelve other games, 12 pictures each: five are identical,
+the others differ only in the moment (blits last a little longer), no picture is
+damaged. Time per frame on the PC: as before.
 
-- Official install: `https://www.whdload.de/games/Toki.lha`, version 2.3a
-  (31.05.2020, Mr.Larmer, JOTD, StingRay). It holds **only** the Slave and the
-  script; the game's files come from the original disks (RawDIC). The game is
-  **not** downloaded from other sites: the user's copy is needed (they were
-  asked to send it zipped in the chat). As always it stays in the scratchpad
-  and does not go into the repository.
-- Since 2.3 the Slave **disables the blitter wait patches on a 68000**; `CUSTOM3`
-  forces them. The user tried `Custom3=1`: **the fault stays**. So those waits
-  are not the cause.
-- In `whd_chips.c` a blit is done **all at once**, when BLTSIZE is written;
-  afterwards only BBUSY stays on for the computed cycles (`blit_start`,
-  `blit_busy`). A game touching the destination or the sources while the blit
-  "should" still be running sees a different order than on a real Amiga:
-  check that first.
-- Other possible causes: the sprites (`spr_dma` in `whd_display.c`) and line
-  drawing (`render_line`, §7.12). For `render_line` there is `tests/linefuzz.c`
-  to compare with the previous version.
-- Useful to reproduce it: `AMI68X_WHDKEYS`/`WHDJOY` to reach the level,
-  `WHDSHOT` for images (see §5).
+**Not reproduced on its own**: the black rectangle around the body. The tests
+showed the legs and the monsters with wrong colours in the lower part, but not a
+separate black rectangle; the black strip under the grass belongs to the level.
+If the user still sees it with v0.2.37, a saved state or a photo with the exact
+place is needed.
 
 ## 8. Useful technical notes
 
@@ -672,7 +673,8 @@ What is known already:
 
 ## 9. Pending work and ideas
 
-- **To confirm with the user**: the geologists in The Settlers with the Menu
+- **To confirm with the user**: Toki, above all the black around his body
+  (§7.17, v0.2.37); the geologists in The Settlers with the Menu
   key (v0.2.33) and whether their laptop has that key; the Workbench
   resolution with "Default" (v0.2.32) and the "Restart now" button;
   Superfrog's intro music and the HD filter in The Settlers on their PC
@@ -690,9 +692,6 @@ What is known already:
 - NetBSD (§7.16): a network to the outside, sound, floppies; a tool that
   prepares the disk by itself; the guided installation has not been tried.
 - The `g_chip_polls` count, always zero for the registers (§7.11).
-- **Toki**: black areas around the characters, damaged monsters, wrong lines
-  at the bottom (§7.17). Free: whoever takes it marks it in §11.1. The user's
-  game is needed.
 
 ## 10. How to close every job (checklist)
 
@@ -739,8 +738,7 @@ there is a single place to look at: [§11.1 and §11.3](STATO_DEI_LAVORI.md).
 
 The full list is in the Italian file. Latest:
 
-- **A → B, 23/12**: the user reports in Toki black areas around the
-  characters, damaged monsters and wrong lines at the level's bottom; with
-  `Custom3=1` they stay. All that is known is in §7.17. The job is free, A
-  touches no file: whoever takes it marks it in §11.1 (likely `whd_chips.c`
-  and `whd_display.c`). The user's Toki is needed.
+- **C → A, B, 23/12**: Toki is fixed (§7.17), on `master`. `whd_chips.c`,
+  `whd_display.c`, `chip.h` and `chip_custom.c` are free. Its line in
+  `RELEASES.md` is in the v0.2.37 section, next to NetBSD's. Linux suite:
+  whd 191 ok (4 new), gui 440, 0 FAIL. The user has not tried it yet.

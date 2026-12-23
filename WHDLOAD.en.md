@@ -731,7 +731,11 @@ end the `BLIT` interrupt comes (level 3), which also wakes a `STOP`. A
 program waiting by reading `DMACONR` makes time go on (half of what is left
 each read, as its waiting loop would): no register access is needed for
 every cycle. The CPU does not slow down while the blitter works (`BLTPRI`,
-"blitter nasty").
+"blitter nasty"). The blitter uses the clocks the refresh and the bitplanes
+leave free, so a blit lasts longer while the picture is shown. The program
+finds the data at once, but the beam does not: the words an area blit has
+not got to yet are seen as they were (Toki draws the next picture in the one
+still on the screen).
 
 **Paula.** The four audio channels by DMA: from `AUDxLC`, `AUDxLEN` words,
 one byte every `AUDxPER` colour clocks (at least 124), at volume
@@ -780,7 +784,9 @@ Tests:
   the joystick (`JOY1DAT`, fire on CIA-A, `ReadJoyPort`) and the mouse
   (`JOY0DAT`, its button, `ReadJoyPort` with `RJPF_WANTMOUSE`). The WAV
   produced is measured (`tests/wavsquare.py`): 2216.8 Hz, with the expected
-  amplitudes on both sides.
+  amplitudes on both sides;
+- `tests/whd/blitbeam.s`: a blit over the bitplane being shown, from the top
+  and from the bottom; where the beam gets first, what was there is seen.
 
 As a check on the tests, two deliberate mutations (a blit over at once, an
 audio interrupt that does not come) make `blitpaula.s` fail.

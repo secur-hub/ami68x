@@ -255,6 +255,14 @@ void whd_sio(whd_sio_t *s, void *p, size_t n);
 #define WHD_SIO(s, x) whd_sio((s), &(x), sizeof(x))
 int  whd_sio_loading(const whd_sio_t *s);
 void chip_whd_state(whd_sio_t *s);                           /* chip_custom.c: the registers */
+/* the bus the bitplanes take from the blitter (whd_display.c): on the lines
+ * [v0, v1), from colour clock h0 to h1, num clocks in every den */
+typedef struct { int v0, v1, h0, h1, num, den; } whd_bplbus_t;
+void whd_display_bus(whd_bplbus_t *b);
+/* a line's bitplane fetch, colour clocks h0 to h1: 1 when the beam meets a
+ * blit not over yet; then each word as the beam sees it (whd_chips.c) */
+int  whd_blit_line(int line, int h0, int h1);
+uint16_t whd_blit_seen(uint32_t a, uint16_t v, int w, int words);
 void whd_chips_state(whd_sio_t *s);                          /* the clock, the CIAs */
 void whd_display_state(whd_sio_t *s);                        /* copper, sprites, palette */
 void whd_paula_state(whd_sio_t *s);

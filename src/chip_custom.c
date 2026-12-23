@@ -220,6 +220,7 @@ int chip_irq_level(void)
 /* WHDLoad mode: the blit takes its time (whd_chips.c); 1 = BLIT comes later */
 int (*g_blit_hook)(uint32_t cycles);
 int (*g_blit_busy)(void);
+void (*g_blit_save)(int w, int h);          /* before an area blit: what the beam still sees (whd_chips.c) */
 uint16_t (*g_input_rd)(uint32_t reg);       /* WHDLoad mode: JOY0DAT, JOY1DAT, POTGOR (whd_input.c) */
 
 /* CPU cycles a blit takes: memory cycles a word by the channels in use
@@ -255,6 +256,7 @@ static void blit(int w, int h)
     on_screen = n && gfx_chip_begin(lo, hi, n);
     if (g_chip_log) warn("blitter: %s", on_screen ? "on a screen" : "in memory");
     g_chip_in_blit = 1;
+    if (g_blit_save && !(con1 & 1)) g_blit_save(w, h);
     if (con1 & 1) blit_line(h);
     else blit_area(w, h);
     g_chip_in_blit = 0;

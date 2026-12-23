@@ -11,6 +11,7 @@
 #     tests/whd/cpu.s for the CPU (M4: exceptions, trace, interrupts, STOP),
 #     tests/whd/chips.s for the clock (M5: VBL, CIAs, keyboard, Delay),
 #     tests/whd/display.s for the picture (M6: copper, bitplanes, sprites),
+#     tests/whd/blitbeam.s for a blit over the picture being shown,
 #     tests/whd/blitpaula.s for M7 (the blitter's time, audio DMA, ports),
 #     a game's icon (M8: its tool types; from the Workbench and the Shell,
 #     with tests/whdicon.py and tests/whd/shellcmd.s),
@@ -188,6 +189,23 @@ sys.stdout.buffer.write(out)" > "$W/data/pack.tpwm"
             clean=$(xdftool "$W/g.hdf" fsck 2>&1 | grep -c "Filesystem is clean")
             if [ $rc = 0 ] && [ "$got" = ok ] && [ "$clean" = 1 ]; then echo "ok   whd icon on an HDF: ami68x ${t%% *} ... (copied back, the disk clean)"
             else echo "FAIL whd icon on an HDF: ami68x $t (exit $rc, clean $clean): $got"; echo "$out"; status=1; fi
+        done
+    fi
+    # the blitter against the beam: blitbeam.s, a blit over the plane being shown (frame 50 saved)
+    cp tests/whd/blitbeam.s "$W"/
+    if ! (cd "$W" && "$OLDPWD/ami68x" "$V/bin/vasmm68k_mot" -quiet -Fhunkexe -nosym -o blitbeam.slave blitbeam.s >/dev/null); then
+        echo "FAIL whd blitbeam.s: vasm"; status=1
+    else
+        for t in "0|300,92=0000FF 300,232=0000FF 300,312=0000FF 300,392=FF0000 300,532=FF0000" \
+                 "1|300,92=0000FF 300,232=0000FF 300,280=0000FF 300,332=FF0000 300,532=FF0000"; do
+            n=${t%%|*}; want=${t#*|}
+            for turbo in 1 4; do
+                rm -f "$W/shot.bmp"
+                out=$(cd "$W" && SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_WHDNODISP=1 AMI68X_WHDSHOT=50:shot.bmp AMI68X_WHDKEYS=52:59 AMI68X_LANG=en timeout 30 "$OLDPWD/ami68x" --whdload blitbeam.slave Custom1=$n Turbo=$turbo 2>&1); rc=$?
+                got=$(python3 -I tests/bmppix.py "$W/shot.bmp" $want 2>&1)
+                if [ $rc = 0 ] && [ "$got" = ok ]; then echo "ok   whd blitbeam.s Custom1=$n Turbo=$turbo (a blit seen by the beam)"
+                else echo "FAIL whd blitbeam.s Custom1=$n Turbo=$turbo (exit $rc): $got"; echo "$out"; status=1; fi
+            done
         done
     fi
     # M7: blitpaula.s, the CPU's cycles, the blitter's time, Paula's audio DMA (the WAV measured), joystick and mouse
