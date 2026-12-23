@@ -2,6 +2,32 @@
 
 Per ogni versione le note in italiano e in inglese. / For every release, the notes in Italian and in English.
 
+## v0.2.39
+
+### Italiano
+
+Novità:
+- Giochi WHDLoad: **sei slot per gli stati salvati**. «Salva stato» e «Carica stato» aprono un pannello con immagine, data e ora di ogni slot, con il gioco in pausa; prima di sostituire uno stato o di caricarne uno chiede conferma. A schermo intero `Maiusc+F12` salva e `Maiusc+F11` carica. Gli stati già salvati restano validi.
+- Giochi WHDLoad: **riprendere da dove si era rimasti**. Quando un gioco ha uno stato salvato, all'avvio ami68x chiede se riprendere da lì; con la casella «Fai sempre così per tutti i giochi» non lo chiede più (si cambia nelle Impostazioni, o con `Resume=Ask|Yes|No`).
+- Workbench: **MagicMenu funziona**. Quando è attivo, i menu del Workbench e dei programmi seguono le sue preferenze: a tendina o a comparsa, aspetto, colori, ombra, uso dei tasti. Usa, Salva e Prova hanno effetto subito. Exchange elenca, disattiva e rimuove le commodity.
+
+Correzioni:
+- Workbench: **la risoluzione scelta in ScreenMode vale subito**, con Usa e con Salva, senza riavviare, e i modi danno grandezze diverse (prima molti davano lo stesso risultato). Su Windows con lo schermo al 125% o al 150% il Workbench usa i pixel veri dello schermo.
+
+Download: ami68x-windows.zip (Windows x64) e ami68x-macos.zip (macOS: Intel, e Apple Silicon con Rosetta 2), allegati automaticamente
+
+### English
+
+New:
+- WHDLoad games: **six slots for the saved states**. "Save state" and "Load state" open a panel with each slot's picture, date and time, the game paused; it asks before replacing a state or loading one. In full screen `Shift+F12` saves and `Shift+F11` loads. States saved before still work.
+- WHDLoad games: **go on from where you were**. When a game has a saved state, ami68x asks at the start whether to resume from it; with the box "Always do this, for every game" it asks no more (to change it: the Settings, or `Resume=Ask|Yes|No`).
+- Workbench: **MagicMenu works**. While it is active, the menus of the Workbench and of programs follow its preferences: pull-down or pop-up, look, colours, shadow, buttons. Use, Save and Test take effect at once. Exchange lists, disables and removes commodities.
+
+Fixes:
+- Workbench: **the resolution chosen in ScreenMode applies at once**, with Use and with Save, with no restart, and the modes give different sizes (many used to give the same result). On Windows with the display at 125% or 150% the Workbench uses the display's real pixels.
+
+Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
+
 ## v0.2.38
 
 ### Italiano

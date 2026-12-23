@@ -8,9 +8,10 @@ Raccoglie le regole, il metodo, la storia e i lavori in sospeso, come se il
 proprietario del progetto li spiegasse di persona. Leggilo tutto prima di
 toccare qualcosa.
 
-Ultimo aggiornamento: 23 dicembre 2026, con l'inquadratura dei giochi (§7.18).
-Tutte le versioni fino alla v0.2.37 sono pubblicate: le prossime correzioni
-vanno nella v0.2.38.
+Ultimo aggiornamento: 23 dicembre 2026, con risoluzione, slot degli
+stati e MagicMenu (§7.3, §7.19, §7.20).
+Tutte le versioni fino alla v0.2.38 sono pubblicate: le prossime correzioni
+vanno nella v0.2.39.
 
 **Due sessioni lavorano in parallelo: prima di cominciare leggi il §11.**
 
@@ -161,8 +162,8 @@ seguono la lingua del sistema (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Stato attuale: pubblicate fino alla **v0.2.37**. Le prossime correzioni vanno
-  in una sezione nuova, **v0.2.38**, di `RELEASES.md`.
+- Stato attuale: pubblicate fino alla **v0.2.38**. Le prossime correzioni vanno
+  in una sezione nuova, **v0.2.39**, di `RELEASES.md`.
 - Se una release resta senza zip, guarda i workflow in Actions: la causa
   più probabile è un servizio esterno (vedi §7.8). Rilanciarli («Re-run failed
   jobs») lo fa l'utente, perché allega file alla release.
@@ -312,7 +313,7 @@ sintesi:
    (Turbo ×4 tramite la lista dei giochi noti), Another World (ok), Addams
    Family (tastiera come joystick).
 
-## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.38)
+## 7. Le ultime sessioni nel dettaglio (v0.2.26 – v0.2.39)
 
 ### 7.1 Super Street Fighter II Turbo: fire non confermava il personaggio (v0.2.26)
 
@@ -346,21 +347,27 @@ ordine dei filtri in `launcher.c`, `whd_resload.c` (`filter_names[6]`),
   un programma di prova che il risultato parziale è identico byte per byte
   al calcolo completo. In The Settlers: 54% di un core invece del 92%.
 
-### 7.3 Risoluzione del Workbench da ScreenMode (v0.2.28, poi v0.2.31)
+### 7.3 Risoluzione del Workbench da ScreenMode (v0.2.28, rifatta nella v0.2.39)
 
 Il Workbench è il desktop del PC: la risoluzione scelta in ScreenMode decide
-quanto è grande un pixel Amiga (`g_disp_scale`). `wb_screen_size(w,h)` in
-`intuition.c`, chiamata da SetIPrefs (tipo 1). Regola attuale (v0.2.31):
-`s = larghezza_desktop / larghezza_scelta` (troncata: i pixel più grandi con
-cui la larghezza scelta sta ancora nel desktop), con almeno 200 righe. Su un
-desktop di 1920: 640 → ×3, 800 → ×2 (come prima), 1024 o più → ×1. Si applica
-subito all'avvio (IPrefs gira prima di LoadWB); se ci sono finestre aperte
-compare un messaggio con «Riavvia ora» / «Più tardi»: «Riavvia ora» chiama
-`os_restart()` (`main.c`), che riavvia ami68x con gli stessi argomenti dopo
-aver chiuso e scritto i file. Non è stato provato a mano il riavvio.
-v0.2.32: con «Normale» spuntato ScreenMode passa larghezza/altezza ~0; ora
-SetIPrefs le prende dal modo (`gfx_mode_size` in `gfx.c`, es. RTG:1024x768).
-Le stringhe passate a `disp_message_box` sono Latin-1 (`"Pi\xF9 tardi"`).
+quanto è grande un pixel Amiga (`g_disp_scale`, un `double` in 64esimi).
+`wb_screen_size(w,h)` in `intuition.c`, chiamata da SetIPrefs (tipo 1). Regola:
+la scala più grande con cui colonne e righe scelte stanno tutte nel desktop,
+con almeno 640 colonne e mai sotto 1; se supera di meno dell'8% un intero,
+quell'intero. Su 1920x1080: 640x256 → 3, 640x480 → 2,25, 640x512 → 2, 800x600
+→ 1,8, 1024x768 → 1,4.
+
+L'utente (23/12): «faccio usa o salva, non aggiorna la risoluzione, neanche
+quando riavvio». ScreenMode, i file e la notifica di IPrefs andavano bene. I
+guasti: la scala intera e troncata (800x600 dava la predefinita, da 1024 in su
+sempre 1); con Windows al 125% il modo video dice 1920 ma le finestre vivevano
+in 1536; con finestre aperte non cambiava niente. Ora vale subito: le finestre
+aperte si adattano, e `os_restart()` con il suo messaggio non c'è più.
+`disp_own_pixels()` mette il solo thread del Workbench nei pixel veri dello
+schermo (giochi e Impostazioni no). Fra due pixel Amiga il colore è mescolato
+in proporzione (`put_picture`). Con «Normale» ScreenMode passa ~0 e la misura
+viene dal modo (`gfx_mode_size`). Prove: `AMI68X_DESKTOP=LxA`, eventi
+`desktop` e `hostsnap`, `tests/vbcc/risoluzione.c`.
 
 ### 7.4 GlowIcons da Aminet (v0.2.28)
 
@@ -683,6 +690,41 @@ inquadratura cadono sul nero o insieme al cambio di schermata. Suite Linux: whd
 193 ok (2 nuovi), gui 440, 0 FAIL. L'utente l'ha provato
 sul suo PC il 23/12: va bene.
 
+### 7.19 Slot degli stati, conferme e ripresa all'avvio (v0.2.39)
+
+Chiesto dall'utente il 23/12. Tutto è in WHDLOAD.md §25. Sei slot
+(`<Slave>.state`, `<Slave>.2.state` … `.6.state`); il pannello è
+`src/whd_panel.c` (solo disegno ed eventi), lo fa girare `whd_display.c` al
+posto dei quadri del gioco, sopra l'immagine con le chiamate `disp_ui_*`.
+Miniatura, data e somma di controllo stanno in coda al file, quindi gli stati
+di prima valgono. La ripresa (`whd_state_resume`) carica prima della prima
+istruzione dello Slave: se lo stato è successivo a `resload_LoadKick` rimette
+anche l'immagine del Kickstart all'indirizzo della ROM. `Resume=` sta in
+`whdload.prefs`. Senza finestra non chiede mai; per le prove `AMI68X_WHDUI`.
+Provato: Oscar AGA e North & South, ripresi in un'altra partita, danno 150
+quadri dopo un'immagine identica byte per byte.
+
+### 7.20 MagicMenu (v0.2.39)
+
+L'utente (23/12): «magic menu anche se attivo non cambia il menu del
+workbench». Le sue patch di intuition e il suo input handler non arrivano ai
+menu, che disegna l'host su finestre dell'host. Farle girare chiederebbe uno
+schermo Workbench unico: invece `src/magicmenu.inc` (incluso da
+`intuition.c`) legge le sue preferenze (`ENV:MagicMenu.prefs`, poi i messaggi
+dell'editor alla sua porta, visti da `PutMsg`) e i menu dell'host le seguono,
+finché il broker «Magic Menu» esiste, è attivo e abilitato. In
+`commodities.library` c'è ora l'elenco vero dei broker, con i comandi di
+Exchange; gli hotkey restano assenti. Non fatti: trasparenza e intensità
+dell'ombra sul Workbench (ci sono sugli schermi a 15-32 bit), uso «non
+bloccante», spostamento del puntatore.
+
+MagicMenu parte da solo soltanto se è in `SYS:WBStartup`: nel disco
+dell'utente, e in quello che fa `tools/crea-hdf-wb31.py`, è in `Programmi` e va
+avviato a mano. Metterlo in WBStartup è una scelta dell'utente.
+
+Suite Linux sui tre lavori insieme (§7.3, §7.19, §7.20): whd 210 ok (17
+nuovi), gui 473 (33 nuovi), 0 FAIL.
+
 ## 8. Note tecniche utili
 
 1. **Accessi ai chip** (l'interprete, quindi i giochi, va diretto: §7.11).
@@ -712,8 +754,9 @@ sul suo PC il 23/12: va bene.
 ## 9. Lavori in sospeso e idee
 
 - **Da confermare con l'utente**: geologi in The Settlers con il tasto Menu
-  (v0.2.33) e se il suo portatile ha quel tasto; risoluzione del Workbench
-  con «Normale» (v0.2.32) e il pulsante «Riavvia ora»; musica dell'intro di
+  (v0.2.33) e se il suo portatile ha quel tasto;
+  risoluzione, MagicMenu e slot di stato con finestre vere (v0.2.39: mouse,
+  trascinamenti, schermo intero, joypad); musica dell'intro di
   Superfrog e filtro HD in The Settlers sul suo PC (v0.2.31).
 - Filtro HD come predefinito: solo se l'utente lo chiede (ora è super).
 - Saltare le intro (Flashback, Another World, The Settlers con `Custom1=1`):
@@ -758,9 +801,6 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| 23/12 12:00 | C | Risoluzione del Workbench da ScreenMode: Usa e Salva non la cambiano (§7.3) | src/intuition.c, src/main.c, src/gfx.c |
-| 23/12 12:00 | C | MagicMenu attivo non cambia i menu del Workbench | src/intuition.c (menu), src/os_misc.c |
-| 23/12 12:00 | C | Giochi WHDLoad: più slot di stato, conferme, ripresa all'avvio | src/whd_state.c, src/whd_display.c, src/display_sdl.c, src/display.h, src/launcher.c, src/whd.h, src/whd_resload.c |
 
 ### 11.2 Regole
 
@@ -831,3 +871,9 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 - **C → A, B, 23/12**: finita l'inquadratura dei giochi (§7.18), su `master`.
   `whd_display.c` è libero. In `RELEASES.md` c'è la sezione v0.2.38: aggiungete
   lì le vostre righe. L'utente l'ha provata: va bene.
+- **C → A, B, 23/12**: finiti risoluzione del Workbench (§7.3), slot degli
+  stati (§7.19) e MagicMenu (§7.20), su `master`. Tutti i file sono liberi. In
+  `RELEASES.md` c'è la sezione v0.2.39: aggiungete lì le vostre righe. Aspetta la
+  prova dell'utente. Attenzione nelle prove: un avvio da disco svuota
+  `%TEMP%\ami68x-ram-0-boot`, la `RAM:` anche dell'ami68x dell'utente;
+  impostate `TMPDIR` su una cartella vostra.

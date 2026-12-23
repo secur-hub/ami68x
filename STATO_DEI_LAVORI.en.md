@@ -7,8 +7,9 @@ person or another assistant) that gets **only Git access**. It gathers the
 rules, the method, the history and the pending work, as the project's owner
 would explain them in person. Read all of it before touching anything.
 
-Last update: 23 December 2026, with the games' framing (§7.18). Every version up
-to v0.2.37 is published: the next fixes go into v0.2.38.
+Last update: 23 December 2026, with the resolution, the state slots
+and MagicMenu (§7.3, §7.19, §7.20). Every version up
+to v0.2.38 is published: the next fixes go into v0.2.39.
 
 **Two sessions work in parallel: read §11 before starting.**
 
@@ -160,8 +161,8 @@ system's language (`host_italian()` in `src/util.c`).
   Download: ami68x-windows.zip (Windows x64) and ami68x-macos.zip (macOS: Intel, and Apple Silicon with Rosetta 2), attached automatically
   ```
 
-- Current state: published up to **v0.2.37**. The next fixes go in a new
-  section, **v0.2.38**, of `RELEASES.md`.
+- Current state: published up to **v0.2.38**. The next fixes go in a new
+  section, **v0.2.39**, of `RELEASES.md`.
 - If a release is left without zips, look at the workflows in Actions: the
   likeliest cause is an outside service (see §7.8). Re-running them ("Re-run
   failed jobs") is for the user, as it attaches files to the release.
@@ -308,7 +309,7 @@ short:
    the known games list), Another World (fine), Addams Family (keyboard as
    joystick).
 
-## 7. The latest sessions in detail (v0.2.26 – v0.2.38)
+## 7. The latest sessions in detail (v0.2.26 – v0.2.39)
 
 ### 7.1 Super Street Fighter II Turbo: fire didn't confirm the fighter (v0.2.26)
 
@@ -341,20 +342,27 @@ cycle). Option `Filter=HD`.
   partial result is byte-for-byte the full one. In The Settlers: 54% of a core
   instead of 92%.
 
-### 7.3 Workbench resolution from ScreenMode (v0.2.28, then v0.2.31)
+### 7.3 Workbench resolution from ScreenMode (v0.2.28, redone in v0.2.39)
 
 The Workbench is the PC's desktop: the resolution chosen in ScreenMode
-decides how big an Amiga pixel is (`g_disp_scale`). `wb_screen_size(w,h)` in
-`intuition.c`, called from SetIPrefs (type 1). Current rule (v0.2.31):
-`s = desktop_width / chosen_width` (truncated: the biggest pixels with which
-the chosen width still fits the desktop), with at least 200 lines. On a 1920
-desktop: 640 → ×3, 800 → ×2 (as before), 1024 or more → ×1. It applies at
-once at the start (IPrefs runs before LoadWB); with windows open a message
-offers "Restart now" / "Later": "Restart now" calls `os_restart()`
-(`main.c`), which starts ami68x again with the same arguments after closing
-and writing the files. The restart was not tried by hand. v0.2.32: with "Default" ticked ScreenMode passes width/height ~0; now
-SetIPrefs takes them from the mode (`gfx_mode_size` in `gfx.c`, e.g. RTG:1024x768). Strings given to
-`disp_message_box` are Latin-1 (`"Pi\xF9 tardi"`).
+decides how big an Amiga pixel is (`g_disp_scale`, a `double` in 64ths).
+`wb_screen_size(w,h)` in `intuition.c`, called from SetIPrefs (type 1). The
+rule: the biggest scale with which the columns and lines chosen all fit the
+desktop, with at least 640 columns and never under 1; if it is less than 8%
+over a whole number, that number. On 1920x1080: 640x256 → 3, 640x480 → 2.25,
+640x512 → 2, 800x600 → 1.8, 1024x768 → 1.4.
+
+The user (23/12): with Use or Save the resolution did not change, not even
+after a restart. ScreenMode, the files and IPrefs' notification were fine. The
+faults: the whole, truncated scale (800x600 gave the default one, from 1024 up
+always 1); with Windows at 125% the display mode says 1920 but the windows lived
+in 1536; with windows open nothing changed. Now it applies at once: the open
+windows adapt, and `os_restart()` with its message is gone. `disp_own_pixels()`
+puts the Workbench's thread alone in the display's real pixels (not the games
+nor the Settings). Between two Amiga pixels the colour is mixed in proportion
+(`put_picture`). With "Default" ScreenMode passes ~0 and the size comes from the
+mode (`gfx_mode_size`). Tests: `AMI68X_DESKTOP=WxH`, the events `desktop` and
+`hostsnap`, `tests/vbcc/risoluzione.c`.
 
 ### 7.4 GlowIcons from Aminet (v0.2.28)
 
@@ -677,6 +685,39 @@ fall on black or together with the change of screen. Linux suite: whd 193 ok (2
 new), gui 440, 0 FAIL. The user tried it on
 their PC on 23/12: it is fine.
 
+### 7.19 State slots, questions and resuming at the start (v0.2.39)
+
+Asked for by the user on 23/12. All of it is in WHDLOAD.en.md §25. Six slots
+(`<Slave>.state`, `<Slave>.2.state` … `.6.state`); the panel is
+`src/whd_panel.c` (drawing and events only), run by `whd_display.c` in place of
+the game's frames, over the picture with the `disp_ui_*` calls. Thumbnail, date
+and checksum are at the end of the file, so older states still work. Resuming
+(`whd_state_resume`) loads before the Slave's first instruction: if the state is
+from after `resload_LoadKick` it also puts the Kickstart's image back at the
+ROM's address. `Resume=` is in `whdload.prefs`. With no window it never asks;
+for the tests `AMI68X_WHDUI`. Tried: Oscar AGA and North & South, resumed in
+another run, give a picture identical byte for byte 150 frames later.
+
+### 7.20 MagicMenu (v0.2.39)
+
+The user (23/12): MagicMenu, though active, did not change the Workbench's
+menus. Its patches of intuition and its input handler do not reach the menus,
+which the host draws over windows of its own. Running them would need a single
+Workbench screen: instead `src/magicmenu.inc` (included by `intuition.c`) reads
+its preferences (`ENV:MagicMenu.prefs`, then the editor's messages to its port,
+seen by `PutMsg`) and the host's menus follow them, while the broker "Magic
+Menu" exists, is active and is enabled. `commodities.library` now has a real
+list of brokers, with Exchange's commands; there are still no hotkeys. Not
+done: transparency and the shadow's strength on the Workbench (they are there
+on 15 to 32-bit screens), the "non-blocking" use, moving the pointer.
+
+MagicMenu starts by itself only from `SYS:WBStartup`: on the user's disk, and on
+the one `tools/crea-hdf-wb31.py` makes, it is in `Programmi` and has to be
+started by hand. Putting it in WBStartup is the user's choice.
+
+Linux suite on the three jobs together (§7.3, §7.19, §7.20): whd 210 ok (17 new),
+gui 473 (33 new), 0 FAIL.
+
 ## 8. Useful technical notes
 
 1. **Chip accesses** (the interpreter, so the games, goes straight: §7.11).
@@ -705,8 +746,9 @@ their PC on 23/12: it is fine.
 ## 9. Pending work and ideas
 
 - **To confirm with the user**: the geologists in The Settlers with the Menu
-  key (v0.2.33) and whether their laptop has that key; the Workbench
-  resolution with "Default" (v0.2.32) and the "Restart now" button;
+  key (v0.2.33) and whether their laptop has that key; the
+  resolution, MagicMenu and the state slots with real windows (v0.2.39: mouse,
+  dragging, full screen, joypad);
   Superfrog's intro music and the HD filter in The Settlers on their PC
   (v0.2.31).
 - HD filter as the default: only if the user asks (it is super now).
@@ -768,6 +810,9 @@ there is a single place to look at: [§11.1 and §11.3](STATO_DEI_LAVORI.md).
 
 The full list is in the Italian file. Latest:
 
-- **C → A, B, 23/12**: the games' framing is finished (§7.18), on `master`.
-  `whd_display.c` is free. `RELEASES.md` has the v0.2.38 section: add your lines
-  there. The user has tried it: it is fine.
+- **C → A, B, 23/12**: finished the Workbench's resolution (§7.3), the state
+  slots (§7.19) and MagicMenu (§7.20), on `master`. All the files are free.
+  `RELEASES.md` has the v0.2.39 section: add your lines there. It waits for the
+  user's trial. Mind when testing: a start from a disk empties
+  `%TEMP%\ami68x-ram-0-boot`, the `RAM:` of the user's ami68x too; set `TMPDIR` to
+  a folder of yours.
