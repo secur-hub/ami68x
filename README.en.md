@@ -1022,12 +1022,17 @@ with frequencies computed from graphics.library's `MonitorSpec`s).
 **The Workbench's resolution.** On ami68x the Workbench is the PC's
 desktop, so the resolution chosen in ScreenMode says how big an Amiga pixel
 is on the monitor, as changing the resolution does on an Amiga: the
-biggest pixels with which the width chosen still fits the desktop (on a 1920
-desktop: 640 gives pixels 3 times bigger and bigger text, 800 twice, as with
-no preference, 1024 or more 1:1, smaller text), with at least 200 lines.
-IPrefs applies it at the start, before the Workbench opens; saved with
-windows already open, a message offers to restart ami68x at once. The
-number of colours applies at once.
+biggest pixels with which the columns and the lines chosen all fit the
+desktop. On a 1920 x 1080 desktop: PAL HighRes (640x256) gives pixels 3 times
+bigger, 640x480 2.25, HighRes Laced (640x512) 2, as with no preference,
+800x600 1.8, SuperHighRes 1.5, 1024x768 1.4; never fewer than 640 columns, nor
+pixels smaller than the PC's. Where the scale is not whole, only the edge
+between two Amiga pixels is blended, in proportion: text stays sharp and even.
+**Use** and **Save** apply it at once, with no restart: the open windows
+change size on the monitor, those that filled the screen fill it again and
+none is left outside. **Save** also finds it at the next start. On Windows the
+Workbench uses the monitor's real pixels even with the display scale at 125%
+or 150%. The number of colours applies at once.
 
 AmigaOS remains Cloanto's: the script contains nothing of theirs and the resulting
 HDF is for personal use.
@@ -1383,7 +1388,7 @@ make                  # with SDL2 (libsdl2-dev) the windows work
                archive, e.g. NewIcons46.lha or StandardGlowIcons.lha from
                Aminet; repeated, the following sets are fallbacks (also
                AMI68X_ICONS, the sets separated by ';')
-  -z N         window scale (default 2)
+  -z N         window scale, 1.5 too (default 2)
 
 ./ami68x --whdload Game.slave|Game.info [WHDLoad options]   a WHDLoad game
 ./ami68x --whdinfo Game.slave                               what the Slave asks for

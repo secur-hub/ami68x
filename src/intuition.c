@@ -222,6 +222,10 @@ static void con_window_gone(console_t *c);
 static void con_resized(console_t *c);
 static void con_window_closing(iwin_t *iw);
 static void clamp_layered(iwin_t *iw);
+static void resize_window(iwin_t *iw, int w, int h, int from_host);
+static void set_geometry(iwin_t *iw);
+static void bind_rps(iwin_t *iw);
+static uint32_t post(iwin_t *iw, uint32_t cls, uint32_t code, uint32_t qual, uint32_t iaddr);
 static int gel_shown(void);
 static int gel_disp(disp_t *d);
 static gscreen_t wb;
@@ -712,52 +716,81 @@ NATIVE(i_SetPrefs)
     return 0;
 }
 
-/* The screen mode's size (Prefs/ScreenMode): on ami68x the Workbench is
- * the PC's desktop, so the size chosen says how big a pixel of the Amiga
- * is on it, as changing the resolution does on an Amiga: the desktop's
- * width over the one chosen, rounded down unless nearly the next (640 on
- * a 1920 desktop: 3 times, 800 or 1024: 2, 1280 or more: 1), keeping at
- * least 200 lines. IPrefs gives it at the start, before LoadWB opens a
- * window, and it applies then; when ScreenMode saves it later with
- * windows open, they keep their size and a message says it applies from
- * the next start. The default size (0 or ~0) keeps the scale. */
-static void wb_screen_size(int w, int h)
+/* the Workbench screen's size: the desktop, in Amiga pixels */
+static void wb_desktop(void)
 {
-    static int told;
-    if (w <= 0 || w >= 0xFFFF || h <= 0 || h >= 0xFFFF) return;
-    int dw, dh;
-    disp_desktop_size(&dw, &dh);
-    dw *= g_disp_scale; dh *= g_disp_scale;            /* the desktop in its own pixels */
-    if (dw < 640 || dh < 400) return;
-    /* the biggest pixels with which the mode's width still fits the
-     * desktop: a mode wider than the desktop's half, pixels as the PC's */
-    int s = dw / w;
-    while (s > 1 && dh / s < 200) s--;
-    if (s < 1) s = 1;
-    if (s == g_disp_scale) return;
-    for (int i = 0; i < MAXWIN; i++)
-        if (wins[i]) {                                 /* windows open: a new start */
-            if (!told) {
-                int it = host_italian();
-                const char *b[2] = { it ? "Riavvia ora" : "Restart now", it ? "Pi\xF9 tardi" : "Later" };
-                told = 1;
-                if (disp_message_box("ScreenMode", it
-                        ? "La nuova risoluzione del Workbench vale dal prossimo avvio di ami68x."
-                        : "The Workbench's new resolution applies from ami68x's next start.", b, 2) == 0)
-                    os_restart();
-            }
-            return;
-        }
-    g_disp_scale = s;
-    disp_desktop_size(&dw, &dh);
-    wb.w = dw < 640 ? 640 : dw;
-    wb.h = dh < 200 ? 200 : dh;
+    int w, h;
+    disp_desktop_size(&w, &h);
+    wb.w = w < 640 ? 640 : w;
+    wb.h = h < 200 ? 200 : h;
     wr16(wb.guest + S_WIDTH, (uint32_t)wb.w);
     wr16(wb.guest + S_HEIGHT, (uint32_t)wb.h);
     wr16(wb.guest + S_VIEWPORT + 24, (uint32_t)wb.w);
     wr16(wb.guest + S_VIEWPORT + 26, (uint32_t)wb.h);
     wr16(wb.guest + S_BITMAP, (uint32_t)(wb.w + 15) / 16 * 2);
     wr16(wb.guest + S_BITMAP + 2, (uint32_t)wb.h);
+}
+
+/* a length n of a window that can be sized, on a screen that was "was" long
+ * and is "now": one that filled it (but for a tenth) fills it again, a longer
+ * one shrinks to it; within the window's limits */
+static int refit(int n, int was, int now, int min, int max)
+{
+    n = n * 10 >= was * 9 ? now - (was - n) : n > now ? now : n;
+    if (max && n > max) n = max;
+    return n < min ? min : n;
+}
+
+/* The screen mode's size (Prefs/ScreenMode): on ami68x the Workbench is
+ * the PC's desktop, so the size chosen says how big a pixel of the Amiga
+ * is on it, as changing the resolution does on an Amiga: the biggest with
+ * which the columns and the lines chosen all fit the desktop (on one of
+ * 1920 x 1080: 640 x 256 3 times, 640 x 480 2.25, 800 x 600 1.8, 1024 x 768
+ * 1.4), but never fewer than 640 columns (the Workbench's least) nor pixels
+ * smaller than the PC's. Just over a whole number, that one: sharper.
+ * IPrefs gives it at the start, before LoadWB opens a window, and when
+ * ScreenMode uses or saves another: the windows open then change with it, as
+ * the monitor's picture would. No size (0 or ~0) keeps the scale. */
+static void wb_screen_size(int w, int h)
+{
+    if (w <= 0 || w >= 0xFFFF || h <= 0 || h >= 0xFFFF) return;
+    int dw, dh, ow = wb.w, oh = wb.h;
+    double was = g_disp_scale;
+    g_disp_scale = 1;
+    disp_desktop_size(&dw, &dh);                       /* the desktop in its own pixels */
+    g_disp_scale = was;
+    if (dw < 640 || dh < 400) return;
+    double s = (double)dw / (w < 640 ? 640 : w);
+    if (s > (double)dh / h) s = (double)dh / h;
+    if (s < (int)s * 1.08) s = (int)s;
+    s = disp_scale_round(s);
+    if (s == was) return;
+    g_disp_scale = s;
+    wb_desktop();
+    for (int i = 0; i < 8; i++)                        /* a screen's window keeps its place */
+        if (cscreens[i] && cscreens[i]->cv && cscreens[i]->cv->disp) {
+            disp_resize(cscreens[i]->cv->disp, cscreens[i]->cv->w, cscreens[i]->cv->h);
+            gfx_screen_changed(cscreens[i]);
+        }
+    for (int i = 0; i < MAXWIN; i++) {
+        iwin_t *iw = wins[i];
+        if (!iw || !iw->own) continue;
+        int nw = iw->w, nh = iw->h, inx = iw->x + iw->w <= ow, iny = iw->y + iw->h <= oh;
+        if ((rd32(iw->win + W_FLAGS) & WFLG_SIZEGADGET) || iw->wbroot) {
+            nw = refit(nw, ow, wb.w, rd16(iw->win + W_MINWIDTH), rd16(iw->win + W_MAXWIDTH));
+            nh = refit(nh, oh, wb.h, rd16(iw->win + W_MINHEIGHT), rd16(iw->win + W_MAXHEIGHT));
+        }
+        /* one that was all on the screen stays on it */
+        if (inx && iw->x + nw > wb.w) iw->x = nw < wb.w ? wb.w - nw : 0;
+        if (iny && iw->y + nh > wb.h) iw->y = nh < wb.h ? wb.h - nh : 0;
+        disp_move(iw->cv->disp, iw->x + 16, iw->y + 16);
+        if (nw == iw->w && nh == iw->h) disp_resize(iw->cv->disp, nw, nh);
+        else resize_window(iw, nw, nh, 0);
+        set_geometry(iw);
+        bind_rps(iw);
+        post(iw, IDCMP_CHANGEWINDOW, 0, 0, 0);
+    }
+    gfx_screen_changed(&wb);
 }
 
 /* SetIPrefs (private): IPrefs hands Intuition the preferences it read.
@@ -3879,6 +3912,19 @@ static void scripted(void)
                 if (w->own) snapshot(w->cv, nm);
             }
             if (iw && !iw->own) snapshot(iw->scr->cv, f[2]);
+        } else if (!strcmp(f[1], "desktop")) {           /* the Workbench's size and its windows, on stderr */
+            fprintf(stderr, "desktop %dx%d, scale %.3f\n", wb.w, wb.h, g_disp_scale);
+            for (int k = 0; k < MAXWIN; k++) {
+                iwin_t *w = wins[k];
+                char *t = w && w->own ? guest_title(rd32(w->win + W_TITLE)) : NULL;
+                if (t) fprintf(stderr, "window %s: %d,%d %dx%d\n", t, w->x, w->y, w->w, w->h);
+                free(t);
+            }
+        } else if (!strcmp(f[1], "hostsnap") && nf > 2) {   /* the window as the host shows it, scaled */
+            const char *dir = getenv("AMI68X_SNAPDIR");
+            char path[1024];
+            gfx_present_all();
+            if (dir && snprintf(path, sizeof path, "%s/%s.bmp", dir, f[2]) < (int)sizeof path) disp_save_window(ev.d, path);
         } else if (!strcmp(f[1], "snap") && nf > 2) {
             gfx_present_all();
             snapshot(iw->own ? iw->cv : iw->scr->cv, f[2]);
@@ -3982,6 +4028,7 @@ void intui_init(void)
 {
     extern int (*g_backfill_fn)(uint32_t, int, int, int, int);
     g_backfill_fn = rp_backfill;
+    disp_own_pixels();
     hle_register("intuition.library", intuition_natives);
     hle_register("gadtools.library", gadtools_natives);
     hle_register("gadtools.library", gadtools_gadget_natives);

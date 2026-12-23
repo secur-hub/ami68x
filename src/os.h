@@ -237,7 +237,6 @@ void     dos_add_cmd_path(const char *hostdir);
 void     dos_child_exit(int code);            /* longjmps out of a child program */
 __attribute__((noreturn)) void os_exit(int code);
 __attribute__((noreturn)) void os_shutdown(int code);
-__attribute__((noreturn)) void os_restart(void);   /* again, same arguments */
 int      dos_mount(const char *dev, const char *hostfile);  /* dos_handler.inc: 0 or an error code */
 int      dos_automount_dir(const char *hostdir);           /* the ADF/HDF files in it become disks */
 int      dos_image_probe(const char *file, char *vn, size_t max);   /* -1 not AmigaDOS, 0 files, 1 has C/LoadWB */

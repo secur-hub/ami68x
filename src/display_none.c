@@ -4,7 +4,9 @@
 #include "util.h"
 #include <stddef.h>
 
-int g_disp_scale = 2;
+double g_disp_scale = 2;
+double disp_scale_round(double s) { return s < 1 ? 1 : s; }
+void disp_own_pixels(void) {}
 
 int disp_init(void)
 {
@@ -40,6 +42,7 @@ int disp_save_bmp(const char *p, const uint8_t *x, int w, int h, const uint32_t 
 void disp_beep(void) {}
 int disp_present_rgb(disp_t *d, const uint32_t *p, int w, int h) { (void)d; (void)p; (void)w; (void)h; return 1; }
 int disp_save_bmp_rgb(const char *p, const uint32_t *x, int w, int h) { (void)p; (void)x; (void)w; (void)h; return 0; }
+int disp_save_window(disp_t *d, const char *p) { (void)d; (void)p; return 0; }
 int disp_joy(void) { return 0; }
 int disp_vsync(disp_t *d) { (void)d; return 0; }
 int disp_scaled(disp_t *d) { (void)d; return 0; }

@@ -27,7 +27,13 @@ typedef struct {
     unsigned age_ms;     /* how long ago it happened on the host (0: just now) */
 } disp_event_t;
 
-extern int g_disp_scale;   /* host pixels per Amiga pixel */
+extern double g_disp_scale;   /* host pixels per Amiga pixel, 1 or more, in 64ths (disp_scale_round): the
+                                  sizes made with it are exact */
+double  disp_scale_round(double s);
+/* before the first window, for the Workbench: its windows in the display's
+ * own pixels where the host would enlarge them (Windows at 125%, 150%...);
+ * the scale grows as much, so that they keep their size */
+void    disp_own_pixels(void);
 
 int     disp_init(void);   /* 0 = no display available */
 enum { DISP_RESIZABLE = 1, DISP_BORDERLESS = 2 };
@@ -87,6 +93,7 @@ void    disp_desktop_size(int *w, int *h);              /* in Amiga pixels */
 int     disp_message_box(const char *title, const char *text, const char **buttons, int nbuttons);
 int     disp_save_bmp(const char *path, const uint8_t *pix, int w, int h, const uint32_t *pal);
 int     disp_save_bmp_rgb(const char *path, const uint32_t *rgb, int w, int h);
+int     disp_save_window(disp_t *d, const char *path);    /* the window as the host shows it, scaled */
 void    disp_beep(void);
 /* the first game controller or joystick of the host, 0 if none */
 enum { DJ_RIGHT = 1, DJ_LEFT = 2, DJ_DOWN = 4, DJ_UP = 8, DJ_FIRE = 16, DJ_FIRE2 = 32, DJ_PLAY = 64,

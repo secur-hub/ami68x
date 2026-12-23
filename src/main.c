@@ -11,6 +11,7 @@
 #include "launcher.h"
 #include "unix.h"
 #include "chip.h"
+#include "display.h"
 #include <signal.h>
 #include <strings.h>
 #include <stdlib.h>
@@ -30,23 +31,6 @@ __attribute__((noreturn)) void os_exit(int code)
     exec_linger_for("Workbench", code);   /* after LoadWB: on until the Workbench quits */
     exec_linger_for("Shell Process", code);   /* after NewShell: on until that Shell ends */
     os_shutdown(code);
-}
-
-static int main_argc;
-static char **main_argv;
-static char main_cwd[1024];
-
-static void restart_now(void)
-{
-    host_spawn_self((const char *const *)main_argv + 1, main_argc - 1, main_cwd[0] ? main_cwd : NULL);
-}
-
-/* ami68x again, with the same arguments, once this one has closed its
- * files (the Workbench's new resolution, from ScreenMode) */
-__attribute__((noreturn)) void os_restart(void)
-{
-    atexit(restart_now);
-    os_shutdown(0);
 }
 
 __attribute__((noreturn)) void os_shutdown(int code)
@@ -229,7 +213,7 @@ static void usage(void)
         "                disk image (ADF/HDF), e.g. -M DF0=disk.adf\n"
         "  -n            started from a disk, do not mount the ADF/HDF files of\n"
         "                the current directory (Work:) as further disks\n"
-        "  -z <n>        window scale: host pixels per Amiga pixel (default 2)\n"
+        "  -z <n>        window scale: host pixels per Amiga pixel, 1.5 too (default 2)\n"
         "  -I <set>      show the icons of an icon set: a directory of .info files\n"
         "                or an LhA archive, e.g. NewIcons46.lha or StandardGlowIcons.lha\n"
         "                from Aminet; repeat it to fall back to further sets\n"
@@ -393,8 +377,6 @@ int host_extract_lha(const char *arcpath, const char *dir, int quiet)
 
 int main(int argc, char **argv)
 {
-    main_argc = argc; main_argv = argv;
-    if (!getcwd(main_cwd, sizeof main_cwd)) main_cwd[0] = 0;
 #ifdef _WIN32
     win_init();
 #endif
@@ -445,7 +427,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "-P") && i + 1 < argc) dos_add_cmd_path(argv[++i]);
         else if (!strcmp(o, "-I") && i + 1 < argc && nthemes < 8) themes[nthemes++] = argv[++i];
         else if (!strcmp(o, "-M") && i + 1 < argc && nmount < 16) mounts[nmount++] = argv[++i];
-        else if (!strcmp(o, "-z") && i + 1 < argc) { extern int g_disp_scale; g_disp_scale = atoi(argv[++i]); if (g_disp_scale < 1) g_disp_scale = 1; }
+        else if (!strcmp(o, "-z") && i + 1 < argc) g_disp_scale = disp_scale_round(atof(argv[++i]));
         else usage();
     }
     if (i >= argc) usage();

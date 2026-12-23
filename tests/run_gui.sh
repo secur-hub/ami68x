@@ -13,9 +13,9 @@ for d in "$V" "$T" "$N"; do
 done
 W=$(mktemp -d)
 R=$PWD
-cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
+cp tests/vbcc/finestra.c tests/vbcc/schermo.c tests/vbcc/menu.c tests/vbcc/gadtools.c tests/vbcc/asl.c tests/vbcc/provalib.c tests/vbcc/provalib.s tests/vbcc/provadev.c tests/vbcc/provadev.s tests/vbcc/boopsi.c tests/vbcc/tastiera.c tests/vbcc/processi.c tests/vbcc/font.c tests/vbcc/livelli.c tests/vbcc/regioni.c tests/vbcc/icone.c tests/vbcc/smcflag.s tests/vbcc/bcplcon.s tests/vbcc/console.c tests/vbcc/rtg.c tests/vbcc/suono.c tests/vbcc/datatipi.c tests/vbcc/pacchetti.c tests/vbcc/priorita.c tests/vbcc/ruota.c tests/vbcc/gestore.c tests/vbcc/memoria.c tests/vbcc/start.s tests/vbcc/leggi.c tests/vbcc/disco.c tests/vbcc/sudisco.c tests/vbcc/eco.c tests/vbcc/comandi.c tests/vbcc/volumi.c tests/vbcc/colori.c tests/vbcc/sfondi.c tests/vbcc/risoluzione.c tests/vbcc/pittura.c tests/vbcc/temi.c tests/vbcc/richiesta.c tests/vbcc/vista.c tests/vbcc/mezzetinte.c tests/vbcc/protezione.c tests/vbcc/hardware.s "$W"/
 cd "$W" || exit 1
-for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi pittura temi richiesta vista mezzetinte protezione; do
+for p in finestra schermo menu gadtools asl provalib provadev boopsi tastiera processi font livelli regioni icone console rtg suono datatipi pacchetti priorita ruota gestore leggi disco sudisco eco comandi volumi colori sfondi risoluzione pittura temi richiesta vista mezzetinte protezione; do
     "$A" -A vbcc="$V" -A vincludeos3="$T/include" -A vlibos3="$T/lib" -A NDK="$N" \
         "$V/bin/vc" -c99 -Ivincludeos3: -INDK: $p.c -o $p -lamiga >/dev/null 2>&1 || { echo "FAIL: vc $p"; exit 1; }
 done
@@ -239,6 +239,35 @@ for e in "cli_Module: il comando stesso" "gadget premuto: 4" "gadget rilasciato:
          "messaggio iniziale: classe 40000000, codice 1234, richiesta giusta" "messaggio dopo DeleteFile: si" "fine"; do
     if echo "$out" | grep -qF "$e"; then echo "ok    sfondi: $e"; else echo "FAIL  sfondi: expected \"$e\""; echo "$out"; status=1; fi
 done
+
+# the Workbench's resolution (Prefs/ScreenMode, as IPrefs hands it over), on a
+# desktop of 1920 x 1080: every mode gives its own scale, at once, and the open
+# windows follow it; between two pixels at a scale not whole, a mix of them
+mkdir -p snap
+out=$(SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none AMI68X_DESKTOP=1920x1080 AMI68X_SNAPDIR="$W/snap" AMI68X_EVENTS="600:desktop;700:hostsnap:ris" timeout 30 "$A" risoluzione 2>&1)
+for e in "all'inizio: 960x540" "RTG:800x600: 1068x601, piena 0,11 1068x590, angolo 760,480 200x60" \
+         "HighRes: 640x360, piena 0,11 640x349, angolo 440,300 200x60" "RTG:1024x768: 1365x768, piena 0,11 1365x757, angolo 440,300 200x60" \
+         "HighRes Laced: 960x540, piena 0,11 960x529, angolo 440,300 200x60" "SuperHighRes Laced: 1280x720, piena 0,11 1280x709" \
+         "320x240: 640x360, piena 0,11 640x349" "1920x1200: 1920x1080, piena 0,11 1920x1069" "nessuna: 1920x1080, piena" \
+         "RTG:640x480: 853x480, piena 0,11 853x469, angolo 440,300 200x60" "IDCMP_NEWSIZE: 8" \
+         "desktop 853x480, scale 2.250" "window Angolo: 440,300 200x60" "fine"; do
+    if echo "$out" | grep -qF "$e"; then echo "ok    risoluzione: $e"; else echo "FAIL  risoluzione: expected \"$e\""; echo "$out"; status=1; fi
+done
+out=$(AMI68X_DESKTOP=1920x1080 SDL_VIDEODRIVER=dummy AMI68X_AUDIO=none timeout 30 "$A" -z 1.5 risoluzione 2>/dev/null)
+if echo "$out" | grep -qF "all'inizio: 1280x720"; then echo "ok    risoluzione: -z 1.5"; else echo "FAIL  risoluzione: -z 1.5"; echo "$out"; status=1; fi
+if python3 -c "import PIL" 2>/dev/null; then
+    python3 - "$W/snap/ris.bmp" <<'PY' || status=1
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+bg, ink = im.getpixel((40, 60))[0], im.getpixel((23, 60))[0]      # the line, column 10: host pixels 22.5 to 24.75
+want = [bg, (bg + ink) / 2, ink, bg + (ink - bg) * 0.75, bg]
+got = [im.getpixel((x, 60))[0] for x in range(21, 26)]
+good = im.size == (450, 135) and bg != ink and all(abs(a - b) <= 2 for a, b in zip(got, want))
+print("ok    risoluzione: scala 2.25, bordi in proporzione" if good else "FAIL  risoluzione: scala 2.25: %s %s, attesi %s" % (im.size, got, want))
+sys.exit(not good)
+PY
+fi
 
 # what a paint program needs: ExecBase->MemList with live free counts,
 # resources and draco.resource (no custom chips), a layer of the program's own

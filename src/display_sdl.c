@@ -17,7 +17,37 @@
 #include <math.h>
 #include <string.h>
 
-int g_disp_scale = 2;
+double g_disp_scale = 2;
+
+double disp_scale_round(double s) { return s > 1 ? floor(s * 64) / 64 : 1; }
+/* the host pixels v Amiga ones take, the last one whole (a window's size,
+ * a place); the Amiga pixel shown at a host one: apx(hpx(v)) is v */
+static int hpx(int v) { return (int)ceil(v * g_disp_scale); }
+static int apx(int v) { return (int)floor(v / g_disp_scale); }
+
+static int own_pixels;
+
+/* Windows enlarges the windows of a program that does not ask otherwise when
+ * the display is at 125%, 150%...: blurred, and its desktop of 1920 is 1536
+ * wide for them although the display mode says 1920, so that a resolution
+ * chosen in ScreenMode came out wrong. Asked for this thread only, and once the
+ * settings window is gone: that one and the games' (other processes) stay as
+ * Windows makes them */
+void disp_own_pixels(void)
+{
+    own_pixels = 1;
+#ifdef _WIN32
+    typedef HANDLE (WINAPI *ctx_t)(HANDLE);
+    typedef UINT (WINAPI *dpi_t)(void);
+    HMODULE u = GetModuleHandleA("user32.dll");
+    ctx_t set = u ? (ctx_t)(void *)GetProcAddress(u, "SetThreadDpiAwarenessContext") : NULL;   /* Windows 10 */
+    dpi_t dpi = u ? (dpi_t)(void *)GetProcAddress(u, "GetDpiForSystem") : NULL;
+    if (set && dpi && set((HANDLE)(intptr_t)-2)) {      /* DPI_AWARENESS_CONTEXT_SYSTEM_AWARE */
+        UINT n = dpi();
+        if (n > 96) g_disp_scale = disp_scale_round(g_disp_scale * n / 96);
+    }
+#endif
+}
 
 struct disp {
     SDL_Window *win;
@@ -180,7 +210,7 @@ void disp_toolbar_msg(disp_t *d, const char *text, int ms)
 /* 1 = the window surface has the size of the canvas (or stopped catching up) */
 static int surface_fits(disp_t *d, SDL_Surface *s, int w, int h)
 {
-    if (s->w == w * g_disp_scale && s->h == h * g_disp_scale) { d->stale = 0; return 1; }
+    if (s->w == hpx(w) && s->h == hpx(h)) { d->stale = 0; return 1; }
     return ++d->stale > 50;          /* the host would not give it that size: show what fits */
 }
 
@@ -224,7 +254,7 @@ void disp_warp(disp_t *d, int x, int y)
 {
     const char *drv = SDL_GetCurrentVideoDriver();
     if (d && drv && strcmp(drv, "dummy") && strcmp(drv, "offscreen"))
-        SDL_WarpMouseInWindow(d->win, x * g_disp_scale + g_disp_scale / 2, y * g_disp_scale + g_disp_scale / 2);
+        SDL_WarpMouseInWindow(d->win, (int)((x + 0.5) * g_disp_scale), (int)((y + 0.5) * g_disp_scale));
 }
 
 int disp_usable(disp_t *d, int *x, int *y, int *w, int *h)
@@ -234,8 +264,7 @@ int disp_usable(disp_t *d, int *x, int *y, int *w, int *h)
     int i = SDL_GetWindowDisplayIndex(d->win);
     SDL_Rect r;
     if (i < 0 || SDL_GetDisplayUsableBounds(i, &r) != 0 || r.w <= 0 || r.h <= 0) return 0;
-    int s = g_disp_scale;
-    *x = r.x / s; *y = r.y / s; *w = r.w / s; *h = r.h / s;
+    *x = apx(r.x); *y = apx(r.y); *w = apx(r.w); *h = apx(r.h);
     return 1;
 }
 
@@ -271,11 +300,10 @@ disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
     if (!disp_init()) return NULL;
     char t[512];
     latin1_to_utf8(title ? title : "", t, sizeof t);
-    int s = g_disp_scale;
     Uint32 fl = SDL_WINDOW_SHOWN | (flags & DISP_RESIZABLE ? SDL_WINDOW_RESIZABLE : 0) |
                 (flags & DISP_BORDERLESS ? SDL_WINDOW_BORDERLESS : 0);
-    int px = x >= 0 ? x * s : (int)SDL_WINDOWPOS_UNDEFINED, py = y >= 0 ? y * s : (int)SDL_WINDOWPOS_UNDEFINED;
-    SDL_Window *win = SDL_CreateWindow(t, px, py, w * s, h * s, fl);
+    int px = x >= 0 ? hpx(x) : (int)SDL_WINDOWPOS_UNDEFINED, py = y >= 0 ? hpx(y) : (int)SDL_WINDOWPOS_UNDEFINED;
+    SDL_Window *win = SDL_CreateWindow(t, px, py, hpx(w), hpx(h), fl);
     if (!win) { warn("cannot open window: %s", SDL_GetError()); return NULL; }
     set_icon(win);
     disp_t *d = calloc(1, sizeof *d);
@@ -291,9 +319,8 @@ disp_t *disp_open(const char *title, int x, int y, int w, int h, int flags)
 disp_t *disp_overlay(int x, int y, int w, int h)
 {
     if (!disp_init()) return NULL;
-    int s = g_disp_scale;
     SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
-    SDL_Window *win = SDL_CreateWindow("", x * s, y * s, w * s, h * s,
+    SDL_Window *win = SDL_CreateWindow("", hpx(x), hpx(y), hpx(w), hpx(h),
                                        SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALWAYS_ON_TOP | SDL_WINDOW_SKIP_TASKBAR);
     if (!win) return NULL;
 #ifdef _WIN32
@@ -329,8 +356,8 @@ void disp_position(disp_t *d, int *x, int *y)
 {
     int wx = 0, wy = 0;
     if (d) SDL_GetWindowPosition(d->win, &wx, &wy);
-    *x = wx / g_disp_scale;
-    *y = wy / g_disp_scale;
+    *x = apx(wx);
+    *y = apx(wy);
 }
 
 void disp_close(disp_t *d)
@@ -358,10 +385,10 @@ void disp_resize(disp_t *d, int w, int h)
     if (!d) return;
     d->w = w; d->h = h;
     if (d->ren && d->fs) return;                 /* full screen: the picture is scaled into it */
-    SDL_SetWindowSize(d->win, w * g_disp_scale, h * g_disp_scale + tb_height(d, w * g_disp_scale));
+    SDL_SetWindowSize(d->win, hpx(w), hpx(h) + tb_height(d, hpx(w)));
 }
 
-void disp_move(disp_t *d, int x, int y) { if (d) SDL_SetWindowPosition(d->win, x * g_disp_scale, y * g_disp_scale); }
+void disp_move(disp_t *d, int x, int y) { if (d) SDL_SetWindowPosition(d->win, hpx(x), hpx(y)); }
 void disp_raise(disp_t *d) { if (d) SDL_RaiseWindow(d->win); }
 
 void disp_lower(disp_t *d)
@@ -401,16 +428,81 @@ int disp_buttons_global(void)
  * without a real pointer (the dummy driver of the tests) */
 void disp_mouse_global(disp_t *d, int lx, int ly, int *gx, int *gy)
 {
-    int s = g_disp_scale, wx = 0, wy = 0;
+    int wx = 0, wy = 0;
     const char *drv = SDL_GetCurrentVideoDriver();
     if (drv && strcmp(drv, "dummy") && strcmp(drv, "offscreen")) {
         SDL_GetGlobalMouseState(gx, gy);
-        *gx /= s; *gy /= s;
+        *gx = apx(*gx); *gy = apx(*gy);
         return;
     }
     if (d) SDL_GetWindowPosition(d->win, &wx, &wy);
-    *gx = wx / s + lx;
-    *gy = wy / s + ly;
+    *gx = apx(wx) + lx;
+    *gy = apx(wy) + ly;
+}
+
+static uint32_t *buf_get(uint32_t **b, size_t *have, size_t n);
+
+/* the host pixel at along a line of n Amiga ones: the first of them it shows
+ * << 9 | how much of it, of 256, the next one covers; -1 past the end */
+static int split(int at, int n)
+{
+    int i = apx(at);
+    if (i >= n) return -1;
+    double over = at + 1 - (i + 1) * g_disp_scale;
+    return i << 9 | (over > 0 && i + 1 < n ? (int)(over * 256 + 0.5) : 0);
+}
+
+/* f of 256 of b, the rest a: the bytes of any 32-bit format. The see-through
+ * colour of an overlay does not mix: the larger part alone */
+static uint32_t mix(uint32_t a, uint32_t b, uint32_t f, int keyed)
+{
+    if (keyed && ((a & 0xFFFFFF) == DISP_KEY || (b & 0xFFFFFF) == DISP_KEY)) return f > 128 ? b : a;
+    uint32_t lo = ((a & 0xFF00FF) * (256 - f) + (b & 0xFF00FF) * f) >> 8 & 0xFF00FF;
+    return lo | (((a >> 8 & 0xFF00FF) * (256 - f) + (b >> 8 & 0xFF00FF) * f) & 0xFF00FF00);
+}
+
+/* the picture, w x h pens (pix, through pal) or colours (rgb), scaled into
+ * the window's surface. By a whole number, each pixel a square; else the
+ * host pixels where two of the picture's meet mix them, each for the part
+ * it covers: the strokes of the letters stay all as thick, and sharp */
+static void put_picture(SDL_Surface *s, const uint8_t *pix, const uint32_t *pal, const uint32_t *rgb, int w, int h, int keyed)
+{
+    static uint32_t *buf;
+    static size_t bufn;
+    SDL_PixelFormat *f = s->format;
+    int sw = s->w, sh = s->h;
+    if (f->BytesPerPixel != 4 || !buf_get(&buf, &bufn, (size_t)w + 3 * (size_t)sw)) return;
+    int native = f->Rmask == 0xFF0000 && f->Gmask == 0xFF00 && f->Bmask == 0xFF;
+    uint32_t map[256], *in = buf, *line[2] = { buf + w, buf + w + sw };
+    int *col = (int *)(buf + w + 2 * (size_t)sw), have[2] = { -1, -1 };
+    if (pix) for (int i = 0; i < 256; i++) map[i] = SDL_MapRGB(f, (pal[i] >> 16) & 0xFF, (pal[i] >> 8) & 0xFF, pal[i] & 0xFF);
+    for (int x = 0; x < sw; x++) col[x] = split(x, w);
+    SDL_LockSurface(s);
+    for (int y = 0; y < sh; y++) {
+        uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
+        int v = split(y, h), sy = v >> 9, part = v & 511;
+        if (v < 0) { memset(row, 0, (size_t)sw * 4); continue; }
+        if (rgb && native && g_disp_scale == 1 && sw <= w) { memcpy(row, rgb + (size_t)y * w, (size_t)sw * 4); continue; }
+        for (int k = sy; k <= sy + (part != 0); k++) {   /* the picture's lines it shows, already as wide */
+            if (have[k & 1] == k) continue;
+            have[k & 1] = k;
+            uint32_t *o = line[k & 1];
+            const uint32_t *c = in;
+            if (pix) for (int x = 0; x < w; x++) in[x] = map[pix[(size_t)k * w + x]];
+            else if (native) c = rgb + (size_t)k * w;
+            else for (int x = 0; x < w; x++) {
+                uint32_t p = rgb[(size_t)k * w + x];
+                in[x] = SDL_MapRGB(f, (p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
+            }
+            for (int x = 0; x < sw; x++) {
+                int i = col[x] >> 9, m = col[x] & 511;
+                o[x] = col[x] < 0 ? 0 : m ? mix(c[i], c[i + 1], (uint32_t)m, keyed) : c[i];
+            }
+        }
+        if (!part) memcpy(row, line[sy & 1], (size_t)sw * 4);
+        else for (int x = 0; x < sw; x++) row[x] = mix(line[sy & 1][x], line[~sy & 1][x], (uint32_t)part, keyed);
+    }
+    SDL_UnlockSurface(s);
 }
 
 int disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pal)
@@ -419,26 +511,7 @@ int disp_present(disp_t *d, const uint8_t *pix, int w, int h, const uint32_t *pa
     SDL_Surface *s = SDL_GetWindowSurface(d->win);
     if (!s) return 1;
     int fits = surface_fits(d, s, w, h);
-    int sc = g_disp_scale;
-    SDL_LockSurface(s);
-    int sw = s->w, sh = s->h;
-    SDL_PixelFormat *f = s->format;
-    uint32_t map[256];
-    for (int i = 0; i < 256; i++)
-        map[i] = SDL_MapRGB(f, (pal[i] >> 16) & 0xFF, (pal[i] >> 8) & 0xFF, pal[i] & 0xFF);
-    if (f->BytesPerPixel == 4) {
-        for (int y = 0; y < sh; y++) {
-            uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
-            int sy = y / sc;
-            if (sy >= h) { memset(row, 0, (size_t)sw * 4); continue; }
-            const uint8_t *src = pix + (size_t)sy * w;
-            for (int x = 0; x < sw; x++) {
-                int sx = x / sc;
-                row[x] = sx < w ? map[src[sx]] : 0;
-            }
-        }
-    }
-    SDL_UnlockSurface(s);
+    put_picture(s, pix, pal, NULL, w, h, 0);
     SDL_UpdateWindowSurface(d->win);
     return fits;
 }
@@ -822,31 +895,7 @@ int disp_present_rgb(disp_t *d, const uint32_t *rgb, int w, int h)
     SDL_Surface *s = SDL_GetWindowSurface(d->win);
     if (!s) return 1;
     int fits = surface_fits(d, s, w, h);
-    int sc = g_disp_scale;
-    SDL_LockSurface(s);
-    int sw = s->w, sh = s->h;
-    SDL_PixelFormat *f = s->format;
-    if (f->BytesPerPixel == 4) {
-        int native = f->Rmask == 0xFF0000 && f->Gmask == 0xFF00 && f->Bmask == 0xFF;
-        for (int y = 0; y < sh; y++) {
-            uint32_t *row = (uint32_t *)((uint8_t *)s->pixels + (size_t)y * s->pitch);
-            int sy = y / sc;
-            if (sy >= h) { memset(row, 0, (size_t)sw * 4); continue; }
-            const uint32_t *src = rgb + (size_t)sy * w;
-            if (native && sc == 1) {
-                int n = sw < w ? sw : w;
-                memcpy(row, src, (size_t)n * 4);
-                if (sw > n) memset(row + n, 0, (size_t)(sw - n) * 4);
-                continue;
-            }
-            for (int x = 0; x < sw; x++) {
-                int sx = x / sc;
-                uint32_t c = sx < w ? src[sx] : 0;
-                row[x] = native ? c : SDL_MapRGB(f, (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
-            }
-        }
-    }
-    SDL_UnlockSurface(s);
+    put_picture(s, NULL, NULL, rgb, w, h, d->overlay && disp_overlay_keyed());
     SDL_UpdateWindowSurface(d->win);
     return fits;
 }
@@ -1028,7 +1077,6 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
     if (!ok) return 0;
     int got = timeout_ms > 0 ? SDL_WaitEventTimeout(&e, timeout_ms) : SDL_PollEvent(&e);
     while (got) {
-        int s = g_disp_scale;
         ev->qual = qualifier();
         ev->age_ms = SDL_GetTicks() - e.common.timestamp;   /* the program may have been busy */
         if (ev->age_ms > 10000) ev->age_ms = 0;
@@ -1047,15 +1095,15 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
                    needs drawing at its new size */
                 if (ev->d && !ev->d->resizable) { ev->type = DE_EXPOSE; return 1; }
                 ev->type = DE_RESIZE;
-                ev->w = e.window.data1 / s; ev->h = e.window.data2 / s;
+                ev->w = apx(e.window.data1); ev->h = apx(e.window.data2);
                 if (ev->d) { ev->d->w = ev->w; ev->d->h = ev->h; }
                 return 1;
             }
             break;
         case SDL_MOUSEMOTION:
             ev->type = DE_MOTION; ev->d = from_id(e.motion.windowID);
-            ev->x = e.motion.x / s; ev->y = e.motion.y / s;
-            ev->dx = e.motion.xrel / s; ev->dy = e.motion.yrel / s;
+            ev->x = apx(e.motion.x); ev->y = apx(e.motion.y);
+            ev->dx = (int)(e.motion.xrel / g_disp_scale); ev->dy = (int)(e.motion.yrel / g_disp_scale);
             if (ev->d && ev->d->ren) {
                 disp_t *d = ev->d;
                 if (!SDL_GetRelativeMouseMode() && e.motion.y < tb_height(d, win_w(d))) {
@@ -1078,7 +1126,7 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
             return 1;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
             ev->type = DE_BUTTON; ev->d = from_id(e.button.windowID);
-            ev->x = e.button.x / s; ev->y = e.button.y / s;
+            ev->x = apx(e.button.x); ev->y = apx(e.button.y);
             if (ev->d && ev->d->ren && ev->d->tb_n && !SDL_GetRelativeMouseMode()) {
                 disp_t *d = ev->d;
                 int in_bar = e.button.y < tb_height(d, win_w(d));
@@ -1166,12 +1214,16 @@ int disp_poll(disp_event_t *ev, int timeout_ms)
 
 void disp_desktop_size(int *w, int *h)
 {
-    SDL_DisplayMode m;
+    SDL_DisplayMode m = { 0 };
+    SDL_Rect r;
+    const char *e = getenv("AMI68X_DESKTOP");           /* for the tests: a desktop of so many host pixels */
     *w = 640; *h = 480;
-    if (ok && SDL_GetDesktopDisplayMode(0, &m) == 0 && m.w > 0) {
-        *w = m.w / g_disp_scale;
-        *h = m.h / g_disp_scale;
-    }
+    if (e && sscanf(e, "%dx%d", &m.w, &m.h) == 2) {}
+    else if (!ok || SDL_GetDesktopDisplayMode(0, &m)) return;
+    else if (own_pixels && !SDL_GetDisplayBounds(0, &r)) { m.w = r.w; m.h = r.h; }   /* in the windows' pixels */
+    if (m.w <= 0 || m.h <= 0) return;
+    *w = apx(m.w);
+    *h = apx(m.h);
 }
 
 int disp_message_box(const char *title, const char *text, const char **buttons, int n)
@@ -1308,6 +1360,12 @@ int disp_save_bmp_rgb(const char *path, const uint32_t *rgb, int w, int h)
     int r = SDL_SaveBMP(s, path) == 0;
     SDL_FreeSurface(s);
     return r;
+}
+
+int disp_save_window(disp_t *d, const char *path)
+{
+    SDL_Surface *s = d && !d->ren ? SDL_GetWindowSurface(d->win) : NULL;
+    return s && SDL_SaveBMP(s, path) == 0;
 }
 
 void disp_beep(void) { fputc('\a', stderr); }

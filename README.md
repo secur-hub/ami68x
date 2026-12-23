@@ -1021,12 +1021,17 @@ con le frequenze calcolate dai `MonitorSpec` di graphics.library).
 **La risoluzione del Workbench.** In ami68x il Workbench è il desktop del
 PC, quindi la risoluzione scelta in ScreenMode dice quanto è grande un pixel
 dell'Amiga sul monitor, come cambiare risoluzione su un Amiga: i pixel più
-grandi con cui la larghezza scelta sta ancora nel desktop (su un desktop di
-1920: 640 dà pixel 3 volte più grandi e scritte più grandi, 800 2 volte, come
-senza preferenza, 1024 o più 1:1, scritte più piccole), con almeno 200 righe.
-IPrefs la applica all'avvio, prima che si apra il Workbench; salvata con le
-finestre già aperte, un messaggio offre di riavviare ami68x subito. Il numero
-di colori si applica subito.
+grandi con cui le colonne e le righe scelte stanno tutte nel desktop. Su un
+desktop di 1920 x 1080: PAL HighRes (640x256) dà pixel 3 volte più grandi,
+640x480 2,25, HighRes Laced (640x512) 2, come senza preferenza, 800x600 1,8,
+SuperHighRes 1,5, 1024x768 1,4; mai meno di 640 colonne, né pixel più piccoli
+di quelli del PC. Dove la scala non è intera, solo il bordo fra due pixel
+dell'Amiga è sfumato, in proporzione: le scritte restano nitide e regolari.
+**Usa** e **Salva** la applicano subito, senza riavviare: le finestre aperte
+cambiano dimensione sul monitor, quelle che riempivano lo schermo lo riempiono
+di nuovo e nessuna resta fuori. **Salva** la ritrova anche all'avvio seguente.
+Su Windows il Workbench usa i pixel veri del monitor anche con la scala dello
+schermo al 125% o 150%. Il numero di colori si applica subito.
 
 AmigaOS resta di Cloanto: lo script non contiene nulla di suo e l'HDF che
 ne esce è per uso personale.
@@ -1383,7 +1388,7 @@ make                  # con SDL2 (libsdl2-dev) le finestre funzionano
                LhA, es. NewIcons46.lha o StandardGlowIcons.lha da Aminet;
                ripetuto, i set seguenti fanno da riserva (anche
                AMI68X_ICONS, i set separati da ';')
-  -z N         scala delle finestre (default 2)
+  -z N         scala delle finestre, anche 1.5 (default 2)
 
 ./ami68x --whdload Gioco.slave|Gioco.info [opzioni WHDLoad]   un gioco WHDLoad
 ./ami68x --whdinfo Gioco.slave                                cosa chiede lo Slave
