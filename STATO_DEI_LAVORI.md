@@ -664,7 +664,7 @@ Una riga per lavoro, con l'ora italiana; si toglie quando il lavoro è finito.
 
 | Da quando | Sessione | Lavoro | File toccati |
 | --- | --- | --- | --- |
-| – | – | (nessun lavoro segnato) | – |
+| 23/12 01:30 | B | NetBSD: installazione completa e server X (finestra, tastiera, mouse) | src/unix_*.c, src/unix.h, src/display_sdl.c, src/display.h, src/main.c, src/win32.c, Makefile |
 
 ### 11.2 Regole
 
